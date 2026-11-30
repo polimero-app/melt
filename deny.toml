@@ -33,6 +33,7 @@ allow = [
   "Apache-2.0 WITH LLVM-exception", # target-lexicon
   "BSD-2-Clause",                 # openh264
   "BSD-3-Clause",
+  "BSL-1.0",                      # xxhash-rust via notify (Boost, GPL-compatible)
   "CC0-1.0",                      # notify
   "CDLA-Permissive-2.0",          # webpki-root-certs (data, not code)
   "IJG",                          # jpeg-encoder
