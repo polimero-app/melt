@@ -3106,6 +3106,25 @@ fn render_preview(
     Ok(response)
 }
 
+/// `spawn` succeeds even for a binary the loader then rejects (e.g. one
+/// copied out of a flatpak, missing its runtime libraries), so a slicer that
+/// exits non-zero this soon is reported as a launch failure.
+// ponytail: fixed window; a slicer that crashes later only emits
+// `slicer-process-exited`.
+const SLICER_STARTUP_GRACE: Duration = Duration::from_millis(1500);
+
+fn failed_during_startup(child: &mut std::process::Child, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            // A clean early exit means the file went to a running instance.
+            Ok(Some(status)) => return !status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            _ => return false,
+        }
+    }
+}
+
 #[tauri::command(async)]
 fn open_file_with_slicer(
     request: OpenWithSlicerRequest,
@@ -3128,10 +3147,13 @@ fn open_file_with_slicer(
         .and_then(|name| name.to_str())
         .unwrap_or("model")
         .to_owned();
-    let child = std::process::Command::new(&slicer.path)
+    let mut child = std::process::Command::new(&slicer.path)
         .arg(&absolute)
         .spawn()
         .map_err(|_| CommandError::new("slicerLaunchFailed"))?;
+    if failed_during_startup(&mut child, SLICER_STARTUP_GRACE) {
+        return Err(CommandError::new("slicerLaunchFailed"));
+    }
     let pid = child.id();
     let info = SlicerProcessInfo {
         pid,
@@ -4146,6 +4168,22 @@ mod renderer_tests {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn slicer_startup_crash_is_detected() {
+        use std::{process::Command, time::Duration};
+        let grace = Duration::from_millis(300);
+        let spawn = |script| Command::new("sh").args(["-c", script]).spawn().unwrap();
+        // A slicer whose libraries are missing dies straight away.
+        assert!(super::failed_during_startup(&mut spawn("exit 127"), grace));
+        // Handing the file to an already-running instance exits cleanly.
+        assert!(!super::failed_during_startup(&mut spawn("exit 0"), grace));
+        let mut running = spawn("sleep 5");
+        assert!(!super::failed_during_startup(&mut running, grace));
+        running.kill().unwrap();
+        running.wait().unwrap();
+    }
+
     #[test]
     fn breadcrumbs_start_at_library_folder() {
         use std::path::Path;
