@@ -138,6 +138,11 @@ publicFirmwareCatalogue: false
 
 Notifications default on. Slicer records contain `name`, executable `path`
 and `enabled`; saved choices merge with locally detected slicer applications.
+On Linux, detection searches `PATH` plus the flatpak launcher directories
+(`~/.local/share/flatpak/exports/bin`, `/var/lib/flatpak/exports/bin`). For a
+flatpak slicer, `path` must be that launcher, not the binary inside the app's
+install tree, which cannot run outside the sandbox. A slicer that exits with an
+error within 1.5 seconds of launch is reported as a launch failure.
 `libraryPath` remembers the last browsed folder. On first use, the desktop
 creates a `Melt` folder in the user's Documents directory.
 

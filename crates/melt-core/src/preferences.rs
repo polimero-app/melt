@@ -219,16 +219,48 @@ pub fn detect_slicers() -> Vec<Slicer> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn detect_path_slicers() -> Vec<Slicer> {
+    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default();
+    // Flatpak launchers (`flatpak run <app-id> "$@"`) live here and are
+    // rarely on PATH; the binary inside the app's own tree can't run on the
+    // host, so these exports are the only usable entry point.
+    if let Some(data) = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    {
+        dirs.push(data.join("flatpak/exports/bin"));
+    }
+    dirs.push(PathBuf::from("/var/lib/flatpak/exports/bin"));
+    slicers_in(dirs)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn slicers_in(dirs: Vec<PathBuf>) -> Vec<Slicer> {
     let candidates = [
-        ("Orca Slicer", &["orca-slicer", "orcaslicer"][..]),
-        ("PrusaSlicer", &["prusa-slicer", "prusaslicer"][..]),
-        ("Bambu Studio", &["bambu-studio", "bambustudio"][..]),
-        ("UltiMaker Cura", &["cura"][..]),
+        (
+            "Orca Slicer",
+            &[
+                "orca-slicer",
+                "orcaslicer",
+                "com.orcaslicer.OrcaSlicer",
+                "io.github.softfever.OrcaSlicer",
+            ][..],
+        ),
+        (
+            "PrusaSlicer",
+            &["prusa-slicer", "prusaslicer", "com.prusa3d.PrusaSlicer"][..],
+        ),
+        (
+            "Bambu Studio",
+            &["bambu-studio", "bambustudio", "com.bambulab.BambuStudio"][..],
+        ),
+        ("UltiMaker Cura", &["cura", "com.ultimaker.cura"][..]),
     ];
     candidates
         .iter()
         .filter_map(|(name, commands)| {
-            resolve_command(commands).map(|path| Slicer {
+            resolve_command(&dirs, commands).map(|path| Slicer {
                 name: (*name).to_owned(),
                 path,
                 enabled: true,
@@ -322,9 +354,9 @@ pub fn merge_slicers(saved: &[Slicer], detected: &[Slicer]) -> Vec<Slicer> {
     merged
 }
 
-fn resolve_command(commands: &[&str]) -> Option<String> {
-    let path = env::var_os("PATH")?;
-    for directory in env::split_paths(&path) {
+#[cfg(all(unix, not(target_os = "macos")))]
+fn resolve_command(dirs: &[PathBuf], commands: &[&str]) -> Option<String> {
+    for directory in dirs {
         for command in commands {
             let candidate = directory.join(command);
             if candidate.is_file() {
@@ -412,6 +444,25 @@ mod tests {
         assert!(!preferences.slicers[0].enabled);
         preferences.remove_slicer("BAMBU STUDIO").unwrap();
         assert!(preferences.slicers.is_empty());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn detects_flatpak_exported_slicers() {
+        let dir = tempdir().unwrap();
+        let launcher = dir.path().join("com.bambulab.BambuStudio");
+        fs::write(&launcher, "#!/bin/sh\n").unwrap();
+
+        let detected = slicers_in(vec![dir.path().to_path_buf()]);
+
+        assert_eq!(
+            detected,
+            vec![Slicer {
+                name: "Bambu Studio".into(),
+                path: launcher.to_string_lossy().into_owned(),
+                enabled: true,
+            }]
+        );
     }
 
     #[test]
