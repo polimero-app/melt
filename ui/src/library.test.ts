@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { supportsPreview, fileTypeLabel, LARGE_LIBRARY_THRESHOLD, nextSort, shouldDeferLibraryCards, sortedBy } from './library'
+import { canOpenInSlicer, canPrint, supportsPreview, fileTypeLabel, LARGE_LIBRARY_THRESHOLD, nextSort, shouldDeferLibraryCards, sortedBy } from './library'
 
 describe('shouldDeferLibraryCards', () => {
   it('defers rendering only after the large-library threshold', () => {
@@ -60,5 +60,19 @@ describe('supportsPreview', () => {
     for (const name of ['part.step', 'part.iges', 'part.brep', 'part.ctb', 'part.sl1', 'part.sl1s', 'part.goo', 'README']) {
       expect(supportsPreview(name)).toBe(false)
     }
+  })
+})
+
+describe('file actions', () => {
+  it('offers printing only for printable jobs', () => {
+    for (const name of ['part.gcode', 'PART.GCODE', 'plate.gcode.3mf', 'project.3mf']) expect(canPrint(name)).toBe(true)
+    for (const name of ['photo.png', 'part.stl', 'notes.txt', 'gcode', '.3mf']) expect(canPrint(name)).toBe(false)
+  })
+
+  it('offers slicers only for files they can open', () => {
+    for (const name of ['part.stl', 'Part.STEP', 'part.stp', 'part.obj', 'project.3mf', 'plate.gcode.3mf', 'part.amf', 'part.gcode']) {
+      expect(canOpenInSlicer(name)).toBe(true)
+    }
+    for (const name of ['photo.png', 'readme.pdf', 'archive.zip', 'stl']) expect(canOpenInSlicer(name)).toBe(false)
   })
 })

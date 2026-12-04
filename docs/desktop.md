@@ -179,6 +179,9 @@ package relationships. See [model previews](model-previews.md) for limits. Previ
 
 Configure enabled slicers under Configuration and open a model with the
 selected executable. Melt launches local slicer processes; it is not a slicer.
+File actions follow the file type: Print appears only for G-code and 3MF files,
+and "Open with" only for formats slicers import (3MF, STL, OBJ, STEP/STP, AMF,
+PLY, G-code). Other files, such as images, offer only Delete.
 An unsliced model must be sliced before print dispatch. For a sliced 3MF,
 the print flow inspects the package, chooses the printer and plate, checks
 materials/nozzles and destination, uploads with verification and waits for

@@ -4,9 +4,21 @@ const previewFormats = new Set(previewExtensions)
 
 /** Shared with the Rust loader; preview support does not imply printability. */
 export function supportsPreview(name: string): boolean {
-  const dot = name.lastIndexOf('.')
-  return dot > 0 && previewFormats.has(name.slice(dot + 1).toLowerCase())
+  return previewFormats.has(extension(name))
 }
+
+function extension(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+// What the print flow accepts; a `.3mf` is checked for sliced plates later.
+const printFormats = new Set(['gcode', '3mf'])
+// Formats the supported slicers import (G-code opens in their viewers).
+const slicerFormats = new Set(['3mf', 'stl', 'obj', 'step', 'stp', 'amf', 'ply', 'gcode'])
+
+export const canPrint = (name: string) => printFormats.has(extension(name))
+export const canOpenInSlicer = (name: string) => slicerFormats.has(extension(name))
 
 export const LARGE_LIBRARY_THRESHOLD = 50
 

@@ -32,7 +32,7 @@ import {
 import { linkedCameras, printerSource, type CameraSummary } from '../cameras'
 import { plugsForPrinter, type PlugObservation, type PlugSummary } from '../plugs'
 import { presentPrinterError, type HmsSeverity } from '../hms'
-import { nextSort, sortedBy, type FileSort, type SortKey, fileTypeLabel } from '../library'
+import { canPrint, nextSort, sortedBy, type FileSort, type SortKey, fileTypeLabel } from '../library'
 import { temperatureMaximums, type TemperaturePreset } from '../temperatures'
 import StatusBadge from '../components/StatusBadge.vue'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
@@ -1259,6 +1259,7 @@ onUnmounted(() => {
                   <td class="px-4 py-4 text-sm whitespace-nowrap sm:px-6">
                     <div class="flex justify-end gap-1">
                       <IconButton
+                        v-if="canPrint(file.name)"
                         class="text-cyan-600 dark:text-cyan-400"
                         :title="t('filesView.printFile')"
                         :aria-label="t('filesView.printNamed', { name: file.name })"

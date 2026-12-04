@@ -8,7 +8,7 @@ import type { PrinterBadge } from '../monitoring'
 import { formatSize, formatDate } from '../formatting'
 import { inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintPackage } from '../printing'
 import { badgeDotClasses } from '../presentation'
-import { naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
+import { canOpenInSlicer, canPrint, naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
 import SlideOver from '../components/SlideOver.vue'
 import Button from '../components/Button.vue'
@@ -212,13 +212,13 @@ const previewFile = ref<FileEntry>()
 
 function fileActionItems(file: FileEntry): ActionMenuItem[] {
   const items: ActionMenuItem[] = [
-    {
+    ...(canPrint(file.name) ? [{
       label: t('dashboard.print'),
       icon: PhPlay,
       disabled: !printers.length || printPreparing.value || printBusy.value,
       onSelect: () => requestPrint(file),
-    },
-    ...enabledSlicers.value.map((slicer) => ({
+    }] : []),
+    ...(canOpenInSlicer(file.name) ? enabledSlicers.value : []).map((slicer) => ({
       label: t('filesView.openWith', { name: slicer.name }),
       icon: PhDesktop,
       onSelect: () => void openWithSlicer(file, slicer.name),
