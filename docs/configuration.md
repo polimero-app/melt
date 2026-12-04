@@ -137,7 +137,8 @@ publicFirmwareCatalogue: false
 ```
 
 Notifications default on. Slicer records contain `name`, executable `path`
-and `enabled`; saved choices merge with locally detected slicer applications.
+and `enabled`; saved choices merge with locally detected slicer applications,
+listed alphabetically by name.
 On Linux, detection searches `PATH` plus the flatpak launcher directories
 (`~/.local/share/flatpak/exports/bin`, `/var/lib/flatpak/exports/bin`). For a
 flatpak slicer, `path` must be that launcher, not the binary inside the app's

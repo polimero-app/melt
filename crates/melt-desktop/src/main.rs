@@ -212,7 +212,10 @@ fn save_slicer(
         })
         .map_err(preferences_error)?;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]
@@ -233,7 +236,10 @@ fn set_slicer_enabled(
         .ok_or_else(|| CommandError::new("slicerNotFound"))?;
     slicer.enabled = request.enabled;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]
@@ -249,7 +255,10 @@ fn remove_slicer(
     let mut stored = preferences::Preferences::open(&dir).map_err(preferences_error)?;
     stored.remove_slicer(&name).map_err(preferences_error)?;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]

@@ -351,6 +351,7 @@ pub fn merge_slicers(saved: &[Slicer], detected: &[Slicer]) -> Vec<Slicer> {
             merged.push(slicer.clone());
         }
     }
+    merged.sort_by_key(|slicer| slicer.name.to_lowercase());
     merged
 }
 
@@ -462,6 +463,28 @@ mod tests {
                 path: launcher.to_string_lossy().into_owned(),
                 enabled: true,
             }]
+        );
+    }
+
+    #[test]
+    fn merged_slicers_are_sorted_alphabetically() {
+        let slicer = |name: &str| Slicer {
+            name: name.into(),
+            path: format!("/bin/{name}"),
+            enabled: true,
+        };
+        let merged = merge_slicers(
+            &[slicer("PrusaSlicer"), slicer("cura")],
+            &[
+                slicer("Orca Slicer"),
+                slicer("Bambu Studio"),
+                slicer("CURA"),
+            ],
+        );
+        let names: Vec<_> = merged.iter().map(|slicer| slicer.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Bambu Studio", "cura", "Orca Slicer", "PrusaSlicer"]
         );
     }
 
