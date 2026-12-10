@@ -255,6 +255,7 @@ impl Target {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let color = device.create_texture(&descriptor);
         let view = color.create_view(&Default::default());
@@ -628,7 +629,7 @@ impl Renderer {
                 });
             self.device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: submission,
                     timeout: Some(Duration::from_secs(1)),
                 })
                 .map_err(|error| error.to_string())?;
