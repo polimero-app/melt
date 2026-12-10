@@ -20,7 +20,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 url = "2"
 # ponytail: keep 3.x native backends until saved credentials are qualified on 4.x.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-serde-saphyr = { version = "2.0.0", default-features = false, features = ["serialize", "deserialize"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["serialize", "deserialize"] }
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
