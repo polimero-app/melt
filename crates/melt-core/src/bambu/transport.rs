@@ -4930,16 +4930,20 @@ impl FtpsConnection {
         set_socket_idle_timeout(data.get_ref(), transfer_timeout)?;
         let result = copy_data(source, &mut data);
         let _ = data.flush();
-        // Several printer FTPS stacks wait indefinitely for TLS close_notify.
-        // Closing the data socket and confirming the 226 control reply is the
-        // interoperable transfer boundary for affected firmware.
-        drop(data);
-        // A failed transfer has nothing left to write out, so its reply is
-        // only awaited for as long as any other command's.
         let command_timeout = self.timeout;
         if result.is_ok() {
+            // A strict FTP daemon answers 426 unless the upload ends with a
+            // TLS close_notify, so a complete one sends it; a truncated one
+            // must not pass for complete. The printer's close_notify is not
+            // awaited: several printer FTPS stacks never send one. Closing
+            // the data socket and confirming the 226 control reply is the
+            // interoperable transfer boundary for affected firmware.
+            let _ = data.shutdown();
+            // Only a complete transfer is still being written out; a failed
+            // one's reply is awaited for as long as any other command's.
             self.timeout = transfer_timeout;
         }
+        drop(data);
         let completion = self.expect(&[226, 250]);
         self.timeout = command_timeout;
         completion?;
@@ -8858,12 +8862,13 @@ mod tests {
 
     /// A logged-in control connection to a printer-side session that accepts
     /// one `STOR /cube.3mf`, reads its data channel to the end, and then lets
-    /// `finish` answer on the control channel. The server yields the bytes
-    /// it stored.
+    /// `finish` answer on the control channel. Like the affected firmware, the
+    /// server never sends a TLS close_notify of its own. It yields the bytes
+    /// it stored and whether the client ended the data channel with one.
     fn ftp_upload_session(
         timeout: Duration,
         finish: impl FnOnce(&mut SslStream<TcpStream>) + Send + 'static,
-    ) -> (FtpsConnection, thread::JoinHandle<Vec<u8>>) {
+    ) -> (FtpsConnection, thread::JoinHandle<(Vec<u8>, bool)>) {
         let acceptor = test_acceptor();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -8890,8 +8895,11 @@ mod tests {
             while let Ok(read @ 1..) = data.read(&mut chunk) {
                 stored.extend_from_slice(&chunk[..read]);
             }
+            let closed_by_tls = data
+                .get_shutdown()
+                .contains(openssl::ssl::ShutdownState::RECEIVED);
             finish(&mut control);
-            stored
+            (stored, closed_by_tls)
         });
 
         let connector = tls_connector().unwrap();
@@ -8928,7 +8936,7 @@ mod tests {
         });
         let uploaded = connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4 << 20);
         assert_eq!(uploaded.unwrap(), 4);
-        assert_eq!(server.join().unwrap(), b"G28\n");
+        assert_eq!(server.join().unwrap().0, b"G28\n");
 
         // A reply that never comes still fails the upload, and a file too
         // small to earn a longer budget is given the minimum one.
@@ -8943,6 +8951,34 @@ mod tests {
         assert!(started.elapsed() >= timeout * (FTP_TRANSFER_TIMEOUT_FACTOR - 1));
         drop(connection);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn an_upload_sends_close_notify_without_waiting_for_the_printers() {
+        let (mut connection, server) = ftp_upload_session(Duration::from_millis(100), |control| {
+            control.write_all(b"226 Transfer complete.\r\n").unwrap();
+        });
+        // Waiting for the printer's close_notify would use up this 64 s budget.
+        let started = Instant::now();
+        let uploaded = connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4 << 20);
+
+        assert_eq!(uploaded.unwrap(), 4);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(server.join().unwrap().1, "a complete upload sends one");
+
+        // A transfer cut short must not look complete to the printer.
+        struct Unreadable;
+        impl Read for Unreadable {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::InvalidData.into())
+            }
+        }
+        let (mut connection, server) = ftp_upload_session(Duration::from_millis(100), |control| {
+            let refusal = b"426 Failure reading network stream.\r\n";
+            control.write_all(refusal).unwrap();
+        });
+        assert!(connection.upload("/cube.3mf", &mut Unreadable, 4).is_err());
+        assert!(!server.join().unwrap().1, "a failed upload sends none");
     }
 
     #[test]
