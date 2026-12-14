@@ -231,7 +231,7 @@ const LEAF_COMMANDS: &[LeafCommand] = &[
         path: &["printer", "discover"],
         short: "Scan the local network for printers (mDNS, SSDP, UDP broadcast)",
         args: "[flags]",
-        flags: "      --driver string           restrict discovery to a specific driver\n  -h, --help                    help for discover\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          scan duration (default 5s) (default \"5s\")",
+        flags: "      --driver string           restrict discovery to a specific driver\n  -h, --help                    help for discover\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          scan duration (default 12s) (default \"12s\")",
     },
     LeafCommand {
         path: &["printer", "drivers"],
@@ -3109,13 +3109,14 @@ fn discover_printers(
             err,
         );
     }
-    let timeout = match drivers::parse_timeout(connection.timeout.as_deref().unwrap_or("5s")) {
-        Ok(timeout) => timeout,
-        Err(_) => {
+    let timeout = match connection.timeout.as_deref().map(drivers::parse_timeout) {
+        None => melt_core::bambu::DISCOVERY_WINDOW,
+        Some(Ok(timeout)) => timeout,
+        Some(Err(_)) => {
             return write_error(
                 "printer discover",
                 format,
-                AppError::usage("invalid --timeout: expected a positive duration such as 5s"),
+                AppError::usage("invalid --timeout: expected a positive duration such as 12s"),
                 out,
                 err,
             );

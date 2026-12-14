@@ -12,11 +12,15 @@ use url::Url;
 use super::validate_host;
 
 const BAMBU_BROADCAST_PORT: u16 = 2021;
-// ponytail: printers alternate their announcement destination between ports
-// 1990 and 2021 on a roughly 5 s period, so a 2021-only listener sees a given
-// device about every 10 s. That is inside the default scan window. Bind 1990
-// too only if a scan is observed to miss a printer, rather than doubling the
-// socket count against a ceiling nobody has hit.
+/// How long a one-shot scan listens unless the caller says otherwise. A
+/// printer is only found once it announces: an A1 mini was measured doing so
+/// on port 2021 every ten seconds and an H2C every five, so a shorter scan
+/// misses the slower one about half the time.
+// ponytail: one window for the slowest announcer seen, plus margin. A lost
+// broadcast still hides a printer for that scan, and a plain listener on port
+// 1990 heard neither model, so binding it would not shorten the wait. Listen
+// continuously if single scans turn out to be unreliable.
+pub const DISCOVERY_WINDOW: Duration = Duration::from_secs(12);
 const SSDP_MULTICAST: &str = "239.255.255.250:1900";
 const SSDP_TARGET: &str = "urn:bambulab-com:device:3dprinter:1";
 const POLL_INTERVAL: Duration = Duration::from_millis(100);

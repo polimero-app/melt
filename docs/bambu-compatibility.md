@@ -415,6 +415,12 @@ with a valid host, the form emulators send, names the host itself. The
 `NOTIFY` shape rests on provisional source evidence
 (`fixtures/bambu/discovery/notify-broadcast`), not on a physical capture.
 
+A printer is found only once it announces, so a scan has to outlast the
+announcement interval. `printer discover` and the desktop's on-demand scan
+listen for twelve seconds by default: an A1 mini was observed announcing on
+port 2021 every ten seconds and an H2C every five. Broadcasts are not
+retransmitted, so a single scan can still miss a printer on a lossy network.
+
 The `DevConnect`, `DevBind`, `Devseclink`, `DevInf` and `DevVersion` headers
 are recorded on a discovered printer and its presence entry as the connect
 mode, bind state, security link, interface and firmware the sender claims;

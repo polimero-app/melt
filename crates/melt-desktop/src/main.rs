@@ -1047,7 +1047,7 @@ fn discover_printers(
         .scan_lock
         .lock()
         .map_err(|_| CommandError::new("discoveryFailed"))?;
-    let discovered = melt_core::bambu::discover(Duration::from_secs(5))
+    let discovered = melt_core::bambu::discover(melt_core::bambu::DISCOVERY_WINDOW)
         .map_err(|_| CommandError::new("discoveryFailed"))?;
     update_presence_cache(&state, &discovered, Duration::from_secs(60));
     Ok(discovered)
