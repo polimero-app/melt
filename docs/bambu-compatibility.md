@@ -380,6 +380,15 @@ inventory holds an AMS tray. With nothing but spool holders (trays 254 and
 `filament_mapping_unresolved` is a warning and the print starts without a
 mapping.
 
+A tray satisfies a requirement when it holds the sliced material: the filament
+preset the file names, or its type when the file names none. The sliced colour
+only picks among those trays, as it does in Bambu Studio. When no tray of the
+material has that colour and exactly one tray of it is left, that tray is
+mapped and preflight adds a `filament_color_mismatch` warning without
+blocking. Several trays of the material in other colours stay ambiguous and
+block; Melt does not pick the nearest colour. A tray that matches another
+filament exactly is never taken this way.
+
 ## Print-start filament mapping
 
 `project_file` carries one `ams_mapping` entry per project filament, indexed
@@ -680,8 +689,9 @@ profile.
   sanitize and UTF-8 truncate only the remote name.
 - Reconcile sliced filament requirements deterministically against live AMS
   trays and apply mappings only when every requirement has one unambiguous
-  compatible tray. Colours compare as `RRGGBBAA`; a sliced `#RRGGBB` colour is
-  opaque.
+  compatible tray. A different colour of the sliced material is a warning, not
+  a refusal, when it is the only tray of that material. Colours compare as
+  `RRGGBBAA`; a sliced `#RRGGBB` colour is opaque.
 - Send a nozzle mapping only when every requirement carries a nozzle
   assignment; the package reader supplies none.
 - Cache observed printer capabilities and successful storage transports. Safe
