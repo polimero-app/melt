@@ -205,6 +205,13 @@ plus About/version/license information and diagnostics. Slicer and preset
 editing opens a side panel. English and Brazilian Portuguese are supported.
 Restoring default temperature presets requires confirmation because it replaces
 all presets, including custom ones, and cannot be undone.
+
+The completion notification is sent when a job runs to its end (Bambu
+`FINISH`, Klipper `complete`), and the failure notification when a printer
+enters the error state. A job the user cancelled sends neither, as long as the
+printer reports the stop as a cancel. Klipper always does. A Bambu printer
+that drops its cancel code still reads as failed; see
+[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation).
 See [configuration storage](configuration.md) for which choices persist where.
 
 The **Printers** page summarizes total, online and printing counts on one line.
