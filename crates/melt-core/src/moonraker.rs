@@ -1163,7 +1163,7 @@ fn remaining_operation(deadline: Instant) -> Result<Duration, Error> {
         .ok_or(Error::Timeout)
 }
 
-fn transfer_timeout(profile_timeout: Duration, bytes: u64) -> Duration {
+pub(crate) fn transfer_timeout(profile_timeout: Duration, bytes: u64) -> Duration {
     let estimated_millis = bytes
         .saturating_mul(1_000)
         .div_ceil(MIN_TRANSFER_BYTES_PER_SECOND)

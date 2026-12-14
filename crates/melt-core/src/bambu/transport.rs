@@ -46,6 +46,10 @@ const FILE_ROOT: &str = "sdcard";
 const MAX_MQTT_PACKET_SIZE: usize = 8 << 20;
 const MAX_FTP_REPLY_SIZE: usize = 64 << 10;
 const MAX_FTP_LISTING_SIZE: u64 = 8 << 20;
+/// An upload's stall and completion waits last at least this many command
+/// timeouts (a minute by default): storage pauses mid-file for longer than a
+/// command takes, and the final reply can trail the last byte by 30 s.
+const FTP_TRANSFER_TIMEOUT_FACTOR: u32 = 6;
 const MAX_LIST_DEPTH: u8 = 32;
 const MAX_LIST_ENTRIES: usize = 50_000;
 const PUSHALL_INTERVAL: Duration = Duration::from_secs(3);
@@ -1385,7 +1389,7 @@ impl Client {
                 return Err(Error::FileAlreadyExists);
             }
             let mut source = File::open(source).map_err(|_| Error::LocalIo)?;
-            ftp.upload(&path, &mut source)
+            ftp.upload(&path, &mut source, metadata.len())
         })();
         ftp.quit();
         self.trace_ftps("STOR", &path, result.as_ref().err());
@@ -4881,20 +4885,40 @@ impl FtpsConnection {
         result
     }
 
-    fn upload(&mut self, path: &str, source: &mut dyn Read) -> Result<u64, Error> {
+    /// Stores `source`, whose length `size` sets how long the printer is given.
+    fn upload(&mut self, path: &str, source: &mut dyn Read, size: u64) -> Result<u64, Error> {
         let socket = self.passive_socket()?;
         let reply = self.command(&format!("STOR {path}"))?;
         if !matches!(reply.code, 125 | 150) {
             return Err(Error::FileTransfer);
         }
         let mut data = self.start_data_tls(socket)?;
+        // The printer is still writing the file out when its last byte is
+        // sent. A stalled chunk and the final reply therefore get the time
+        // the file needs at the slowest rate Melt accepts: the wait grows
+        // with the file, yet a dead printer is still given up on.
+        // ponytail: no SIZE read-back, so a reply later than this fails an
+        // upload that may have landed.
+        let transfer_timeout = crate::moonraker::transfer_timeout(
+            self.timeout.saturating_mul(FTP_TRANSFER_TIMEOUT_FACTOR),
+            size,
+        );
+        set_socket_idle_timeout(data.get_ref(), transfer_timeout)?;
         let result = copy_data(source, &mut data);
         let _ = data.flush();
         // Several printer FTPS stacks wait indefinitely for TLS close_notify.
         // Closing the data socket and confirming the 226 control reply is the
         // interoperable transfer boundary for affected firmware.
         drop(data);
-        self.expect(&[226, 250])?;
+        // A failed transfer has nothing left to write out, so its reply is
+        // only awaited for as long as any other command's.
+        let command_timeout = self.timeout;
+        if result.is_ok() {
+            self.timeout = transfer_timeout;
+        }
+        let completion = self.expect(&[226, 250]);
+        self.timeout = command_timeout;
+        completion?;
         result
     }
 
@@ -8743,6 +8767,95 @@ mod tests {
         server.join().unwrap();
         assert_eq!(reply.code, 331);
         assert_eq!(records.recv().unwrap(), b"USER bblp\r\n");
+    }
+
+    /// A logged-in control connection to a printer-side session that accepts
+    /// one `STOR /cube.3mf`, reads its data channel to the end, and then lets
+    /// `finish` answer on the control channel. The server yields the bytes
+    /// it stored.
+    fn ftp_upload_session(
+        timeout: Duration,
+        finish: impl FnOnce(&mut SslStream<TcpStream>) + Send + 'static,
+    ) -> (FtpsConnection, thread::JoinHandle<Vec<u8>>) {
+        let acceptor = test_acceptor();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let mut control = acceptor.accept(listener.accept().unwrap().0).unwrap();
+            let mut command = [0; 64];
+            let read = control.read(&mut command).unwrap();
+            assert_eq!(&command[..read], b"EPSV\r\n");
+            let passive = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = passive.local_addr().unwrap().port();
+            control
+                .write_all(
+                    format!("229 Entering Extended Passive Mode (|||{port}|)\r\n").as_bytes(),
+                )
+                .unwrap();
+            let read = control.read(&mut command).unwrap();
+            assert_eq!(&command[..read], b"STOR /cube.3mf\r\n");
+            control.write_all(b"150 Ok to send data.\r\n").unwrap();
+            let mut data = acceptor.accept(passive.accept().unwrap().0).unwrap();
+            let mut stored = Vec::new();
+            let mut chunk = [0; 512];
+            // A closed data channel reads as zero bytes or as an error,
+            // depending on how the TLS library reports a missing close_notify.
+            while let Ok(read @ 1..) = data.read(&mut chunk) {
+                stored.extend_from_slice(&chunk[..read]);
+            }
+            finish(&mut control);
+            stored
+        });
+
+        let connector = tls_connector().unwrap();
+        let ssl = connector
+            .configure()
+            .unwrap()
+            .verify_hostname(false)
+            .into_ssl("SN001")
+            .unwrap();
+        let mut control = SslStream::new(ssl, TcpStream::connect(address).unwrap()).unwrap();
+        control.connect().unwrap();
+        let connection = FtpsConnection {
+            control,
+            connector,
+            profile: Profile::new("127.0.0.1", "SN001", true).unwrap(),
+            fingerprint: None,
+            timeout,
+            session: None,
+            pending: Vec::new(),
+            last_reply: String::new(),
+        };
+        (connection, server)
+    }
+
+    #[test]
+    fn an_upload_waits_out_a_late_completion_reply_but_not_a_missing_one() {
+        // The printer is still writing the file out when the last byte
+        // arrives, so its 226 trails the data channel by several command
+        // timeouts. 4 MiB at the slowest accepted rate is a 64 s budget.
+        let timeout = Duration::from_millis(100);
+        let (mut connection, server) = ftp_upload_session(timeout, move |control| {
+            thread::sleep(timeout * 4);
+            control.write_all(b"226 Transfer complete.\r\n").unwrap();
+        });
+        let uploaded = connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4 << 20);
+        assert_eq!(uploaded.unwrap(), 4);
+        assert_eq!(server.join().unwrap(), b"G28\n");
+
+        // A reply that never comes still fails the upload, and a file too
+        // small to earn a longer budget is given the minimum one.
+        let (mut connection, server) = ftp_upload_session(timeout, |control| {
+            let _ = control.read(&mut [0; 16]);
+        });
+        let started = Instant::now();
+        assert!(matches!(
+            connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4),
+            Err(Error::Timeout)
+        ));
+        assert!(started.elapsed() >= timeout * (FTP_TRANSFER_TIMEOUT_FACTOR - 1));
+        drop(connection);
+        server.join().unwrap();
     }
 
     #[test]

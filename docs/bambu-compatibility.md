@@ -452,7 +452,13 @@ per-serial transfer gate across all in-process clients. Transfers to different
 printers remain concurrent, and MQTT control—including emergency stop—does not
 acquire the storage gate. FTPS upload completion closes the data socket without
 waiting for a TLS `close_notify`, which can stall on affected firmware, then
-requires the final 226/250 control reply before reporting success.
+requires the final 226/250 control reply before reporting success. Printers
+pause mid-file while writing to storage and can confirm a large upload 30 s to
+minutes after its last byte, so a stalled chunk and that final reply are given
+a transfer budget instead of the command timeout: six command timeouts (one
+minute by default) or the time the file needs at 64 KiB/s, whichever is longer.
+A reply that does not arrive within the budget still fails the upload, which
+releases the gate.
 
 ## Compatibility diagnostics
 
