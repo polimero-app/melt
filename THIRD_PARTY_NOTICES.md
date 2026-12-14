@@ -7,7 +7,8 @@ their respective licenses.
 
 Preview selection rules and format-specific loaders are adapted from or informed
 by [ModelThumbs](https://github.com/enzoballardin/model-thumbs), revision
-`b1c03cc`, by 𝔢 𝔫 𝔷 𝔬. The upstream MIT notice is preserved in
+`b1c03cc`, by 𝔢 𝔫 𝔷 𝔬; the rule for choosing a 3MF's stored image follows
+revision `bf66616`. The upstream MIT notice is preserved in
 [LICENSES/model-thumbs-MIT.txt](LICENSES/model-thumbs-MIT.txt).
 
 Melt implements its preview pipeline in Rust and does not bundle the upstream

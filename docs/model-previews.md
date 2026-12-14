@@ -1,6 +1,6 @@
 # Model previews
 
-Last-updated: 2026-11-04
+Last-updated: 2026-12-14
 
 Melt generates static previews locally. Embedded images are preferred; models
 without one use the desktop mesh/point renderer, with CPU fallback. Preview
@@ -64,10 +64,16 @@ level of nesting. ZIP image extraction has a cumulative 64 MiB budget. Files
 with no stored image remain unavailable; these formats are not geometry loaders.
 Printer-hosted previews support STL, OBJ and 3MF. Large local 3MFs can use an
 embedded thumbnail without loading the entire archive into memory.
-3MF thumbnails follow the package thumbnail relationship first, then prefer
-thumbnail-named images and plate 1 before arbitrary images. Known helper masks
-are excluded. Invalid candidates are skipped. PNG and JPEG previews are fully
-decoded under resource limits; JPEG is normalized to PNG.
+3MF thumbnails use the largest stored preview by pixel area: the package
+thumbnail relationship often names a small copy of an image that is also
+stored at full size. Candidates are the relationship targets, thumbnail-named
+images, plate 1 and other `Metadata/` images, in that order; equal sizes keep
+the earlier candidate, so plate 1 wins over other plates. Images stored
+elsewhere, such as textures, are used only when none of those decodes. Known
+helper masks are excluded. Invalid candidates are skipped but still count
+against the 64 MiB budget and the 256-candidate limit. A PNG that cannot beat
+the current choice is skipped by its header; every returned PNG or JPEG preview
+is fully decoded under resource limits, and JPEG is normalized to PNG.
 
 3MF geometry resolves the root model through package relationships, follows
 production-extension part references inside the archive, selects build items,

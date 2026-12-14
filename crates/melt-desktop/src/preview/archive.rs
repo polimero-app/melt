@@ -1,6 +1,9 @@
 use super::{MAX_PREVIEW_BYTES, PreviewError, images};
 use quick_xml::{Reader, events::Event};
-use std::io::{Read, Seek};
+use std::{
+    collections::HashSet,
+    io::{Read, Seek},
+};
 
 pub(super) const MAX_RELATIONSHIP_BYTES: usize = 1 << 20;
 pub(super) const MAX_IMAGE_CANDIDATES: usize = 256;
@@ -142,21 +145,29 @@ pub(super) fn relationships(xml: &[u8], suffix: &str) -> Result<Vec<String>, Pre
     Ok(targets)
 }
 
-/// Relationship targets win. Fall back to thumbnail-named images, plate 1,
-/// and finally arbitrary images, excluding known slicer helper masks.
+/// Rank of images outside the places slicers store previews.
+const ELSEWHERE: u8 = 3;
+
+/// The largest stored preview wins: the declared thumbnail is often a small
+/// copy of an image the package also stores at full size. Ties keep the
+/// earlier candidate (relationship targets, thumbnail-named images, plate 1,
+/// then other `Metadata/` images), so plate 1 beats the other plates. Known
+/// slicer helper masks are excluded, and images stored elsewhere are only a
+/// last resort: a texture is not a better preview for being larger.
 pub fn extract_3mf_thumbnail(reader: impl Read + Seek) -> Option<Vec<u8>> {
     let mut zip = open(reader).ok()?;
     let relationships = read(&mut zip, "_rels/.rels", MAX_RELATIONSHIP_BYTES)
         .ok()
         .and_then(|xml| relationships(&xml, "/thumbnail").ok())
         .unwrap_or_default();
-    let mut candidates: Vec<usize> = relationships
+    let mut candidates: Vec<(u8, usize)> = relationships
         .into_iter()
         .take(MAX_IMAGE_CANDIDATES)
         .filter_map(|name| {
             package_path("", &name)
                 .ok()
                 .and_then(|name| find_index(&zip, &name))
+                .map(|index| (0, index))
         })
         .collect();
     let mut fallback: Vec<(u8, usize)> = zip
@@ -181,22 +192,43 @@ pub fn extract_3mf_thumbnail(reader: impl Read + Seek) -> Option<Vec<u8>> {
             } else if lower.starts_with("metadata/") {
                 2
             } else {
-                3
+                ELSEWHERE
             };
             Some((rank, index))
         })
         .collect();
     fallback.sort_by_key(|(rank, _)| *rank);
-    candidates.extend(fallback.into_iter().map(|(_, index)| index));
+    candidates.extend(fallback);
+    // A declared thumbnail is also found by name; read it once.
+    let mut seen = HashSet::new();
     let mut budget = 64 << 20;
-    for index in candidates.into_iter().take(MAX_IMAGE_CANDIDATES) {
-        if let Ok(bytes) = read_budgeted(&mut zip, index, MAX_PREVIEW_BYTES, &mut budget)
-            && let Ok(png) = images::normalize(&bytes)
-        {
-            return Some(png);
+    let mut best = None;
+    let mut best_area = 0;
+    for (rank, index) in candidates
+        .into_iter()
+        .filter(|(_, index)| seen.insert(*index))
+        .take(MAX_IMAGE_CANDIDATES)
+    {
+        if rank == ELSEWHERE && best.is_some() {
+            break;
+        }
+        let Ok(bytes) = read_budgeted(&mut zip, index, MAX_PREVIEW_BYTES, &mut budget) else {
+            continue;
+        };
+        // The PNG header is enough to skip, undecoded, an image that cannot win.
+        let area = images::png_area(&bytes);
+        if area != 0 && area <= best_area {
+            continue;
+        }
+        if let Ok(png) = images::normalize(&bytes) {
+            let area = images::png_area(&png);
+            if area > best_area {
+                best = Some(png);
+                best_area = area;
+            }
         }
     }
-    None
+    best
 }
 
 #[cfg(test)]
@@ -224,6 +256,62 @@ mod tests {
             package_path("3D/root.model", "Objects/part.model").unwrap(),
             "3D/Objects/part.model"
         );
+    }
+
+    #[test]
+    fn keeps_the_largest_preview_image_and_the_earlier_one_on_ties() {
+        let png = |shade: u8, side: usize| {
+            super::super::encode_png(&vec![shade; side * side * 3], (side, side)).unwrap()
+        };
+        let extract = |entries: &[(&str, &[u8])]| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (name, bytes) in entries {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            extract_3mf_thumbnail(Cursor::new(zip.finish().unwrap().into_inner()))
+        };
+        let (small, plate_1, plate_2, large) = (png(1, 1), png(2, 2), png(3, 2), png(4, 3));
+        // The declared thumbnail is a small copy of a larger stored image.
+        assert_eq!(
+            extract(&[
+                ("_rels/.rels", br#"<Relationships><Relationship Type="http://example/thumbnail" Target="/Auxiliaries/.thumbnails/thumbnail_small.png"/></Relationships>"#),
+                ("Auxiliaries/.thumbnails/thumbnail_small.png", &small),
+                ("Metadata/plate_1.png", &plate_1),
+            ]),
+            Some(plate_1.clone())
+        );
+        // Equal sizes keep the earlier candidate, whatever the archive order.
+        assert_eq!(
+            extract(&[
+                ("Metadata/plate_2.png", &plate_2),
+                ("Metadata/plate_1.png", &plate_1),
+            ]),
+            Some(plate_1.clone())
+        );
+        // Helper masks and images stored elsewhere do not win by being larger.
+        assert_eq!(
+            extract(&[
+                ("Metadata/pick_1.png", &large),
+                ("Metadata/top_1.png", &large),
+                ("Metadata/plate_no_light_1.png", &large),
+                ("3D/Textures/wood.png", &large),
+                ("Metadata/plate_1.png", &plate_1),
+            ]),
+            Some(plate_1.clone())
+        );
+        // A JPEG has no PNG header to compare, so it is decoded to be measured.
+        let mut jpeg = Cursor::new(Vec::new());
+        image::RgbImage::new(3, 3)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let chosen = extract(&[
+            ("Metadata/plate_1.png", &plate_1),
+            ("Metadata/cover.jpg", jpeg.get_ref()),
+        ])
+        .unwrap();
+        assert_eq!(images::png_area(&chosen), 9);
     }
 
     #[test]
