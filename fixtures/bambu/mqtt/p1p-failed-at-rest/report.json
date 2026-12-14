@@ -1,0 +1,12 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "FAILED",
+    "print_error": 0,
+    "print_type": "idle",
+    "mc_percent": 0,
+    "stg_cur": 0,
+    "hms": []
+  }
+}

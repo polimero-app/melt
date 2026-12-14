@@ -30,8 +30,9 @@ warnings appear as printer alerts.
 
 The app distinguishes connecting, synchronizing, live, recovering and offline
 connections from the printer's own idle/printing/paused/error state. A Bambu
-job the user cancelled leaves the printer idle, not in error, whenever the
-printer reports the stop as a cancel; see
+job that was cancelled, or that failed and has nothing left to report, leaves
+the printer idle. The error state is kept for a job whose print error the
+printer still reports; see
 [Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation). A
 Klipper host that is still starting reads as unknown rather than idle, so no
 control is offered until Klipper reports ready. Retained
@@ -214,9 +215,9 @@ all presets, including custom ones, and cannot be undone.
 
 The completion notification is sent when a job runs to its end (Bambu
 `FINISH`, Klipper `complete`), and the failure notification when a printer
-enters the error state. A job the user cancelled sends neither, as long as the
-printer reports the stop as a cancel. Klipper always does. A Bambu printer
-that drops its cancel code still reads as failed; see
+enters the error state. A cancelled job sends neither. A Bambu job that failed
+notifies while the printer reports a print error for it; when that error
+arrives a report after the failed state, the notification follows with it. See
 [Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation).
 See [configuration storage](configuration.md) for which choices persist where.
 
