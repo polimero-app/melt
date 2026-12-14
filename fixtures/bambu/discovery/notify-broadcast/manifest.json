@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "discovery-notify-broadcast-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "discovery",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "N7",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/ClusterM/open-bamboo-networking/blob/09e98c8f1d34104a036ba4678e911d9d5e83a865/research/06.01-ssdp.md",
+  "sourceRevision": "09e98c8f1d34104a036ba4678e911d9d5e83a865",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the upstream header list; no upstream file is copied.",
+    "Serial and device name are placeholders, and Location is an RFC 5737 documentation address.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "A printer announces itself on the UDP 2021 broadcast port with an HTTP-style NOTIFY text datagram, not JSON. NT names the Bambu printer target, USN carries the bare serial, Location a bare IPv4 address, and DevModel, DevName, DevConnect, DevBind, Devseclink, DevInf, DevVersion and DevCap headers under the bambu.com suffix describe the device.",
+  "qualification": "Source-derived regression input for Melt's announcement parser. The upstream notes describe one P2S observation and the upstream listener in src/ssdp.cpp reads the same headers; Melt has not captured this datagram from a physical printer.",
+  "removalCondition": "Supplement with consented physical captures scoped to model and firmware, retaining any conflicting announcement shape.",
+  "files": ["notify.txt"]
+}

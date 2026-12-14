@@ -1,6 +1,6 @@
 # Bambu compatibility and qualification
 
-Last-updated: 2026-10-23
+Last-updated: 2026-12-14
 
 Undocumented behavior and physical-printer captures follow the
 [protocol evidence policy](bambu-protocol-evidence.md). Live observations and
@@ -402,6 +402,18 @@ storage transport, storage volumes, extruder count, quirk matches — before liv
 observations are merged, so observation still wins over every default. It never
 rewrites the configured profile, in the same way discovery never rewrites an
 endpoint.
+
+Discovery reads two unauthenticated channels: replies to an SSDP search, and
+the announcements printers broadcast to UDP port 2021. An announcement is
+HTTP-style `NOTIFY` text carrying the headers of a search reply, so both go
+through one parser; a JSON announcement is still accepted. Text must name the
+`urn:bambulab-com:device:3dprinter:1` target, and an announcement must name a
+serial or a model, which drops the searches other clients broadcast to the
+same port. Printers send a bare address in `Location`; it is not followed, and
+the datagram's source address is used. Only a `Location` that is a full URL
+with a valid host, the form emulators send, names the host itself. The
+`NOTIFY` shape rests on provisional source evidence
+(`fixtures/bambu/discovery/notify-broadcast`), not on a physical capture.
 
 Desktop discovery also runs continuously on a bounded cadence. Presence is
 keyed by the normalized physical serial, retained for 60 seconds, and enriches

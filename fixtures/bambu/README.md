@@ -1,6 +1,6 @@
 # Bambu protocol fixtures
 
-Last-updated: 2026-10-12
+Last-updated: 2026-12-14
 
 Sanitized evidence is grouped under `discovery`, `mqtt`, `tunnel-6000`, `ftps`,
 and `camera`. Each evidence directory must contain a `manifest.json` validated
@@ -22,10 +22,11 @@ review, and quirk-promotion procedure in
 | Evidence ID | Provenance | Scoped assertion |
 | --- | --- | --- |
 | `tunnel-6000-upload-frag-id` | Executable test, upstream revision `7f8ba03057f394e844a6a336414425786d0a68c1`, captured 2026-08-04 | Upload `frag_id` is top-level; replies match command type and sequence |
+| `discovery-notify-broadcast-source` | Source, upstream revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | The UDP 2021 announcement is an HTTP-style `NOTIFY` with `USN`, `NT` and `Dev*.bambu.com` headers |
 
 The transcript uses a synthetic device and zeroed file bytes. Its qualified
 confidence applies to that executable assertion, not a physical model/firmware
-pair. Discovery, MQTT, FTPS and camera are supported evidence categories but
+pair. MQTT, FTPS and camera are supported evidence categories but
 currently have no checked-in manifests. No physical Bambu no-update capture
 or completed qualification row is present.
 
