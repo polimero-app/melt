@@ -415,6 +415,16 @@ with a valid host, the form emulators send, names the host itself. The
 `NOTIFY` shape rests on provisional source evidence
 (`fixtures/bambu/discovery/notify-broadcast`), not on a physical capture.
 
+The `DevConnect`, `DevBind`, `Devseclink`, `DevInf` and `DevVersion` headers
+are recorded on a discovered printer and its presence entry as the connect
+mode, bind state, security link, interface and firmware the sender claims;
+`printer discover` does not print them. `DevConnect` (`lan` or `cloud`) is the
+printer's LAN-only toggle, which does not relax command signing, and
+`Devseclink` (`secure`) is the link mode Bambu Studio passes to binding. None
+of these values reaches authorization or capability decisions. Reading
+`DevVersion` as the firmware version follows other clients and one observed
+value; Bambu Studio keeps it only as an opaque `ssdp_version`.
+
 Desktop discovery also runs continuously on a bounded cadence. Presence is
 keyed by the normalized physical serial, retained for 60 seconds, and enriches
 configured profiles with last-seen model/firmware observations. A newly
