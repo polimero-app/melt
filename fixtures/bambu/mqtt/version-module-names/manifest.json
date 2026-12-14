@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "version-module-names-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_SAMPLE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceManager.cpp#L930-L947",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the module names the upstream source names; no printer payload was copied.",
+    "Version numbers and indexes are synthetic, no serial is present, and the list combines names that one printer would not report together.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "An info.get_version module name may omit the /index suffix and carry the unit index in a separate id; accessory types include n10a and n11a (rack AMS), he<N> (rack hotend), ahbc (external AMS buffer), aps (air purifier) and ht (drying module).",
+  "qualification": "Source-derived regression input for accessory classification, from get_ams_version in the linked file, DevFirmware.h and the hotend_ams_type_string of resources/printers/N10.json and N11.json at the same revision. hc stands for a name the source does not classify. No model or firmware line is qualified.",
+  "removalCondition": "Supplement with a consented physical capture of a get_version reply that uses suffix-less names, scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["version.json"]
+}

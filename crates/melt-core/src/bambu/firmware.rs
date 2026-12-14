@@ -69,21 +69,26 @@ pub struct FirmwareModule {
     pub unknown: BTreeMap<String, Value>,
 }
 
-/// Module names that belong to attached hardware rather than to the printer.
+/// Module types that belong to attached hardware rather than to the printer.
 /// An `n3f/0` reports `AMS 2 Pro (1)` in the same `product_name` field the
 /// printer uses for its own marketing name.
-const ACCESSORY_PREFIXES: &[&str] = &["ams/", "ams_f1/", "n3f/", "n3s/"];
-const ACCESSORY_NAMES: &[&str] = &["ahb", "eef"];
+const ACCESSORY_TYPES: &[&str] = &[
+    "ams", "ams_f1", "n3f", "n3s", "n10a", "n11a", "ahb", "ahbc", "eef", "aps", "ht",
+];
 
 impl FirmwareModule {
     /// Reading a model name from an accessory makes an A1 with an AMS Lite
     /// identify as its own filament changer.
     pub fn is_accessory(&self) -> bool {
         let name = self.name.to_ascii_lowercase();
-        ACCESSORY_NAMES.contains(&name.as_str())
-            || ACCESSORY_PREFIXES
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
+        // Older firmware appends the unit index (`n3f/0`); newer firmware can
+        // send the bare type and put the index in a separate `id`.
+        let kind = name.split('/').next().unwrap_or_default();
+        // Rack hotends are `he0`, `he1`, and so on.
+        ACCESSORY_TYPES.contains(&kind)
+            || kind
+                .strip_prefix("he")
+                .is_some_and(|slot| slot.bytes().all(|byte| byte.is_ascii_digit()))
     }
 }
 
@@ -822,6 +827,40 @@ mod tests {
         assert_eq!(
             accessories,
             ["ams/0", "ams_f1/0", "n3f/0", "n3s/128", "ahb", "eef"]
+        );
+    }
+
+    /// The unit index can be a separate `id` instead of a `/N` suffix. `hc`
+    /// is a name Melt does not classify.
+    #[test]
+    fn identifies_accessory_modules_named_without_an_index_suffix() {
+        let version: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/version-module-names/version.json"
+        ))
+        .unwrap();
+        let inventory = FirmwareInventory::from_version_info(&version["info"]);
+        let accessories = inventory
+            .modules
+            .iter()
+            .filter(|module| module.is_accessory())
+            .map(|module| module.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            accessories,
+            ["n3f", "n10a", "n11a", "he0", "ahbc", "aps", "ht"]
+        );
+
+        let report = update_report(&json!({}), &inventory);
+        let ids = report
+            .components
+            .iter()
+            .map(|component| component.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "ota", "ahbc", "aps", "hc", "he0", "ht", "n10a", "n11a", "n3f"
+            ]
         );
     }
 

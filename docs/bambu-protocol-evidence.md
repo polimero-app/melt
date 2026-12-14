@@ -94,6 +94,13 @@ by hand; the bambu-bar H3C sample that shows `new_ver` beside `visible` is a
 third-party report and qualifies nothing. The core unit test
 `update_report_reads_targets_listed_on_inventory_modules` exercises it.
 
+`mqtt/version-module-names` lists `info.get_version` module names as the same
+revision recognises them: with or without an `/index` suffix, the unit index in
+a separate `id`, and the accessory types `n10a`, `n11a`, `he<N>`, `ahbc`, `aps`
+and `ht`. It is provisional `source` evidence written by hand and combines
+names one printer would not report together. The core unit test
+`identifies_accessory_modules_named_without_an_index_suffix` exercises it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

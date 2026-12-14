@@ -390,6 +390,11 @@ model is therefore resolved from four channels in a fixed trust order:
 3. The leading three characters of the configured serial
 4. The model string stored in the profile
 
+Modules of attached hardware never name the printer: `ams`, `ams_f1`, `n3f`,
+`n3s`, `n10a`, `n11a`, `ahb`, `ahbc`, `eef`, `aps`, `ht` and the rack hotends
+`he<N>`. They are recognised by type, whether firmware appends the unit index
+(`n3f/0`) or sends the bare name with a separate `id`.
+
 The serial outranks the profile because it is bound to the pinned TLS
 certificate, which carries it as the subject common name: a wrong serial makes
 the connection fail rather than misreport. A typed `--model` is the only
