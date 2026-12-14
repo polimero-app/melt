@@ -2340,7 +2340,9 @@ fn print_library_file(
         }
         options.plate = Some(preflight.selected_plate.index);
         options.display_name = Some(preflight.names.display_name.clone());
-        if let Some(mapping) = &preflight.filament_mapping {
+        if let Some(mapping) = &preflight.filament_mapping
+            && mapping.status == melt_core::bambu::MappingStatus::Exact
+        {
             options.use_ams = !mapping.ams_mapping.is_empty();
             options.ams_mapping.clone_from(&mapping.ams_mapping);
             options.nozzle_mapping.clone_from(&mapping.nozzle_mapping);
