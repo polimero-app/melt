@@ -1,6 +1,6 @@
 # Screenshot samples
 
-Last-updated: 2026-11-03
+Last-updated: 2026-12-14
 
 `state.json` contains synthetic, sanitized data for the current desktop UI's
 documentation captures. Printer/camera names, serial labels, paths, module
@@ -13,7 +13,8 @@ The `plugs` and `plugObservations` entries are sample smart plugs (hosts
 
 [`scripts/capture_screenshots.py`](../../scripts/capture_screenshots.py) renders
 the built production frontend with this isolated IPC bridge. It derives
-idle/printing scenarios, component update evidence and driver capabilities,
+idle, printing and failed-job scenarios, component update evidence and driver
+capabilities,
 and generates labeled camera scenes and model illustrations. No simulated
 response is wired into production code. Unsupported IPC actions fail rather
 than reaching real equipment.

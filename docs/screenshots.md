@@ -2,10 +2,11 @@
 
 Last-updated: 2026-12-14
 
-Fifteen captures of the current production Vue interface, including the
+Seventeen captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
-camera settings, large file preview and **Smart plugs** (list, settings, power-off
-confirmation and the offline printer view with plug controls).
+camera settings, large file preview, **Smart plugs** (list, settings, power-off
+confirmation and the offline printer view with plug controls) and a printer
+whose last job failed (control view and print dialog).
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -116,6 +117,20 @@ The sample contains no camera password or real credentials.
 An unreachable printer keeps its smart plug controls so power can be restored.
 
 ![Offline printer view with the attached smart plug controls](../screenshots/printer-control-offline.png)
+
+## Printer control — after a failed job
+
+A failed job leaves the printer in its error state, with the fault shown above
+the camera. Temperature targets, presets, motion and the print action in the
+printer files table stay available so the next job can be prepared.
+
+![Printer control view for a printer whose last job failed, with its controls available](../screenshots/printer-control-failed-job.png)
+
+## Print target — after a failed job
+
+The library's print dialog lists that printer as a normal target.
+
+![Print dialog listing three printers, including the one whose last job failed](../screenshots/print-target-failed-job.png)
 
 ## Smart plugs
 

@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-14T12:40:18+00:00",
+  "capturedAt": "2026-12-15T11:48:58+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "6cec596c670a9d722c68fa9b7e10b14e8226265e",
-  "frontendSourceSha256": "0853ddcf8b6ed2aa45de0bb71ecb62e13e1bd99c15460099dffd3f187e44cb92",
+  "sourceCommit": "fca5fa6743cc62fa439fbf8b9d1d5978b9804781",
+  "frontendSourceSha256": "50a9c74481324b90f86b4a20d40fc7c02deb0e1c925b49f791e96a2caa95f85c",
   "fixtureSha256": "898ac73b5eb016c8392df496ae4b9b6a1c0abe70977683a11eb836ab070441bb",
   "viewport": {
     "width": 1600,
@@ -177,6 +177,28 @@
         2200
       ],
       "sha256": "e5a808e60c37b644b24e2c6940121626d1e4c0f3e508ecebe4650832a35d8823",
+      "playback": []
+    },
+    {
+      "file": "printer-control-failed-job.png",
+      "view": "failed-job",
+      "size": [
+        3200,
+        3676
+      ],
+      "sha256": "96e1da14df2ffe5d0e511e359c26d25c6bb44adbb50474eae5359bb99b663de0",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
+      "file": "print-target-failed-job.png",
+      "view": "print-target",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "0cfa3cbdba5733a14c813a221137dac327d98eb48c6b8e844e778cf129e650b8",
       "playback": []
     }
   ]
