@@ -3038,7 +3038,8 @@ fn parse_status_value_with_capabilities(
         Some(_) => PrinterState::Unknown,
         None => return Err(Error::InvalidResponse),
     };
-    let nozzle = heater(print, "nozzle_temper", "nozzle_target_temper")
+    let nozzle = active_nozzle_temperature(print)
+        .or_else(|| heater(print, "nozzle_temper", "nozzle_target_temper"))
         .or_else(|| primary_nozzle_temperature(print));
     let bed = bed_temperature(print);
     let chamber = chamber_temperature(print);
@@ -3173,6 +3174,19 @@ fn usable_reported_ip(address: Ipv4Addr) -> bool {
         && !address.is_loopback()
         && !address.is_multicast()
         && address != Ipv4Addr::BROADCAST
+}
+
+/// Dual-nozzle firmware keeps publishing the flat `nozzle_temper` pair, but it
+/// does not follow the nozzle in use, so a report listing several extruders
+/// reads the active `device.extruder.info` entry instead. Single-extruder
+/// reports keep the flat pair, which also carries fractional readings.
+fn active_nozzle_temperature(print: &Map<String, Value>) -> Option<Temperature> {
+    let extruder = print.get("device")?.get("extruder")?;
+    if extruder.get("info")?.as_array()?.len() < 2 {
+        return None;
+    }
+    let entry = active_extruder(extruder)?;
+    packed_temperature(integer(entry.get("temp"))?)
 }
 
 fn primary_nozzle_temperature(print: &Map<String, Value>) -> Option<Temperature> {
@@ -4117,28 +4131,33 @@ fn ams_data(print: &Map<String, Value>) -> Option<AmsData> {
     })
 }
 
+/// `state` bits 4–7 name the active extruder. Exactly one `info` entry must
+/// carry that id.
+fn active_extruder(extruder: &Value) -> Option<&Value> {
+    let state = u32::try_from(integer(extruder.get("state"))?).ok()?;
+    let active_id = i64::from((state >> 4) & 0xf);
+    let mut matches = extruder
+        .get("info")?
+        .as_array()?
+        .iter()
+        .filter(|entry| integer(entry.get("id")) == Some(active_id));
+    let entry = matches.next()?;
+    matches.next().is_none().then_some(entry)
+}
+
 fn active_filament(print: &Map<String, Value>, units: &[AmsUnit]) -> Option<ActiveFilament> {
     if let Some(extruder) = print
         .get("device")
         .and_then(|device| device.get("extruder"))
     {
         let entries = extruder.get("info").and_then(Value::as_array);
-        if let Some(state) = extruder.get("state") {
-            let state = u32::try_from(integer(Some(state))?).ok()?;
-            let entries = entries?;
-            let active_id = i64::from((state >> 4) & 0xf);
-            let mut matches = entries
-                .iter()
-                .filter(|entry| integer(entry.get("id")) == Some(active_id));
-            let entry = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+        if extruder.get("state").is_some() {
+            let entry = active_extruder(extruder)?;
             if let Some(snow) = entry.get("snow") {
                 let snow = u16::try_from(integer(Some(snow))?).ok()?;
                 return active_from_snow(print, units, snow);
             }
-            if entries.iter().any(|entry| entry.get("snow").is_some()) {
+            if entries?.iter().any(|entry| entry.get("snow").is_some()) {
                 return None;
             }
         } else if entries
@@ -6120,6 +6139,39 @@ mod tests {
             active_filament(rack["print"].as_object().unwrap(), &[]),
             Some(ActiveFilament::None)
         );
+    }
+
+    #[test]
+    fn dual_nozzle_reports_read_the_active_extruder_temperature() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2d-active-extruder-temperature/report.json"
+        ))
+        .unwrap();
+        // The flat pair in the same report still reads the idle nozzle, 38/0.
+        let nozzle = status.temperatures.unwrap().nozzle.unwrap();
+        assert_eq!(nozzle.current_celsius, 215.0);
+        assert_eq!(nozzle.target_celsius, Some(220.0));
+
+        // Without a decidable active extruder, and on single-extruder reports,
+        // the flat pair is still the reading.
+        let hot = (220 << 16) | 215;
+        for extruder in [
+            json!({"info": [{"id": 0, "temp": 38}, {"id": 1, "temp": hot}]}),
+            json!({"state": 0x32, "info": [{"id": 0, "temp": 38}, {"id": 1, "temp": hot}]}),
+            json!({"state": 0x12, "info": [{"id": 1, "temp": hot}, {"id": 1, "temp": 38}]}),
+            json!({"state": 1, "info": [{"id": 0, "temp": hot}]}),
+        ] {
+            let status = parse_status_value(&json!({"print": {
+                "gcode_state": "IDLE",
+                "nozzle_temper": 24.5,
+                "nozzle_target_temper": 0,
+                "device": {"extruder": extruder.clone()}
+            }}))
+            .unwrap();
+            let nozzle = status.temperatures.unwrap().nozzle.unwrap();
+            assert_eq!(nozzle.current_celsius, 24.5, "{extruder}");
+            assert_eq!(nozzle.target_celsius, Some(0.0), "{extruder}");
+        }
     }
 
     #[test]

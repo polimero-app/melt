@@ -1,0 +1,18 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "RUNNING",
+    "nozzle_temper": 38,
+    "nozzle_target_temper": 0,
+    "device": {
+      "extruder": {
+        "state": 18,
+        "info": [
+          { "id": 0, "temp": 38 },
+          { "id": 1, "temp": 14418135 }
+        ]
+      }
+    }
+  }
+}
