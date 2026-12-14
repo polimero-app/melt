@@ -742,7 +742,7 @@ pub fn open_mjpeg_stream(
 ///
 /// A TLS pin or certificate-identity failure is a security signal, not
 /// evidence that the printer lacks a transport, so it ends the attempt.
-/// When both transports fail, the failure that says more is reported.
+/// When both transports fail, `failure_rank` picks the failure to report.
 fn open_with_fallback<T>(
     preferred: impl FnOnce() -> Result<T, CameraError>,
     fallback: impl FnOnce() -> Result<T, CameraError>,
@@ -760,13 +760,16 @@ fn open_with_fallback<T>(
     }
 }
 
-/// Orders the failures of a two-transport attempt by what they explain. A
-/// printer whose port 6000 is the file service rejects the classic handshake
-/// whatever the access code is, so that rejection must not hide credentials
-/// the RTSPS server refused. The rejection in turn says more than a port
-/// that did not answer.
+/// Orders the failures of a two-transport attempt. A TLS pin or
+/// certificate-identity failure comes first: no other error may hide it,
+/// whichever attempt it came from. The rest are ordered by what they explain.
+/// A printer whose port 6000 is the file service rejects the classic
+/// handshake whatever the access code is, so that rejection must not hide
+/// credentials the RTSPS server refused. The rejection in turn says more than
+/// a port that did not answer.
 fn failure_rank(error: &CameraError) -> u8 {
     match error {
+        CameraError::Pin(_) | CameraError::Identity => 3,
         CameraError::Authentication(_) => 2,
         CameraError::LiveViewRejected => 1,
         _ => 0,
@@ -1148,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn tls_trust_failures_never_reach_the_other_camera_transport() {
+    fn tls_trust_failures_end_the_attempt_and_are_never_hidden() {
         let unreachable = || -> Result<(), CameraError> {
             panic!("a TLS trust failure must not fall back to the other transport")
         };
@@ -1167,6 +1170,26 @@ mod tests {
             ))
         };
         assert!(matches!(open_with_fallback(refused, || Ok(())), Ok(())));
+
+        // A trust failure on the fallback attempt outranks whatever failed first.
+        let refused_code = || {
+            Err::<(), _>(CameraError::Authentication(
+                io::ErrorKind::PermissionDenied.into(),
+            ))
+        };
+        assert!(matches!(
+            open_with_fallback(refused_code, || Err(CameraError::Pin(
+                TlsPinError::Mismatch
+            ))),
+            Err(CameraError::Pin(TlsPinError::Mismatch))
+        ));
+        assert!(matches!(
+            open_with_fallback(
+                || Err::<(), _>(CameraError::LiveViewRejected),
+                || Err(CameraError::Identity)
+            ),
+            Err(CameraError::Identity)
+        ));
     }
 
     #[test]
