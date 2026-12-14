@@ -272,6 +272,11 @@ percentage and otherwise label the ordinal scale explicitly. An ordinal index
 is never converted to an invented percentage or percentage range; the legacy
 optional `humidityRange` field is no longer populated.
 
+The AMS Lite has no humidity sensor. A unit whose `info` word names type 2
+(AMS Lite) or 5 (the A2L's mixed AMS Lite) in bits 0–3 publishes the driest
+ordinal level with a raw value of 0 as filler, so Melt reports neither
+quantity for it. A unit that does not report `info` keeps its values.
+
 The source-derived P2S fixture identifies OTA `01.01.00.00` and is provisional
 evidence, not a new physical-printer qualification.
 
@@ -344,8 +349,11 @@ The reported path does not by itself prove physical spool or filament presence.
 
 ## AMS drying
 
-Heater-equipped AMS units (AMS 2 Pro, AMS HT) report `dry_time` (minutes
-remaining), and only those units expose a `drying` block in detailed status.
+Only heater-equipped AMS units (AMS 2 Pro, AMS HT) expose a `drying` block in
+detailed status, built from `dry_time` (minutes remaining). The classic AMS
+and the AMS Lite publish a `dry_time` of 0 without a heater, so a unit whose
+`info` word names type 1, 2 or 5 in bits 0–3 never gets a block; a unit that
+does not name its type gets one whenever it reports `dry_time`.
 The phase comes from bits 4–7 of the unit's `info` word (Off, Checking,
 Drying, Cooling, Stopping, Error, HeatOutOfControl). A cycle is active while
 time remains or the phase is Checking, Drying, or Cooling, because `dry_time`

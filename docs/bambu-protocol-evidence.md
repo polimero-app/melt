@@ -155,6 +155,12 @@ upstream note attributes to firmware `01.08.01.00`. An idle A1 reports
 provisional `source` evidence for one model; the other models without a
 chamber sensor rest on their Bambu Studio printer profiles.
 
+`mqtt/a1-ams-lite-placeholders` keeps the unit-level fields of the AMS Lite
+entry in the same Bambu Bar report. The unit names itself type 2 in `info`
+and reports ordinal humidity 5, raw humidity 0, temperature 0.0 and
+`dry_time` 0, with no `ams_type` field. It is provisional `source` evidence
+that these fields are fillers on a unit without a humidity sensor or heater.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

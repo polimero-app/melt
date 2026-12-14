@@ -3961,8 +3961,14 @@ fn stop_is_noop(drying: &AmsDrying) -> bool {
     drying.status == DryingStatus::Off && drying.minutes_remaining.is_none()
 }
 
-/// Only heater-equipped units (AMS 2 Pro, AMS HT) report `dry_time`.
+/// Only the AMS 2 Pro and AMS HT have a heater. The classic AMS (type 1) and
+/// the AMS Lite (types 2 and 5) still publish `dry_time: 0`, so a unit whose
+/// `info` names one of those gets no block. A unit that does not name its
+/// type keeps the block its `dry_time` implies.
 fn ams_drying(unit: &Value, remote_dry: bool) -> Option<AmsDrying> {
+    if matches!(ams_type(unit), Some(1 | 2 | 5)) {
+        return None;
+    }
     let minutes = integer(unit.get("dry_time"))?;
     let minutes_remaining = u32::try_from(minutes).ok().filter(|value| *value > 0);
     let status = string(unit.get("info"))
@@ -4236,14 +4242,19 @@ fn active_from_snow(
 }
 
 fn ams_unit(unit: &Value, remote_dry: bool, presence_bits: Option<u64>) -> AmsUnit {
-    let humidity = integer(unit.get("humidity")).and_then(ams_humidity);
+    // The AMS Lite (types 2 and 5) has no humidity sensor. It publishes the
+    // driest ordinal level and a raw value of 0 as filler, not a measurement.
+    let lite = matches!(ams_type(unit), Some(2 | 5));
+    let humidity = integer(unit.get("humidity"))
+        .and_then(ams_humidity)
+        .filter(|_| !lite);
     let mut parsed = AmsUnit {
         id: integer(unit.get("id"))
             .and_then(|value| value.try_into().ok())
             .unwrap_or_default(),
         kind: string(unit.get("ams_type")).filter(|value| !value.is_empty()),
         humidity_percent: number(unit.get("humidity_raw"))
-            .filter(|value| (0.0..=100.0).contains(value)),
+            .filter(|value| !lite && (0.0..=100.0).contains(value)),
         humidity_index: humidity.map(|(index, _)| index),
         humidity_range: None,
         humidity_level: humidity.map(|(_, level)| level),
@@ -5676,6 +5687,29 @@ mod tests {
     }
 
     #[test]
+    fn ams_lite_fillers_are_not_reported_as_humidity() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/a1-ams-lite-placeholders/report.json"
+        ))
+        .unwrap();
+        let unit = &status.extensions.bambu_lan.unwrap().ams.unwrap().units[0];
+        assert_eq!(unit.humidity_percent, None);
+        assert_eq!(unit.humidity_index, None);
+        assert_eq!(unit.humidity_level, None);
+        assert_eq!(unit.temperature, None);
+        assert_eq!(unit.drying, None);
+
+        // The A2L's mixed AMS Lite (type 5) publishes the same fillers.
+        let mixed = ams_unit(
+            &json!({"id": "16", "info": "30001005", "humidity": "5", "humidity_raw": "0"}),
+            false,
+            None,
+        );
+        assert_eq!(mixed.humidity_percent, None);
+        assert_eq!(mixed.humidity_index, None);
+    }
+
+    #[test]
     fn active_filament_prefers_the_reported_extruder_id_over_list_order_and_legacy() {
         let mut report: Value = serde_json::from_slice(include_bytes!(
             "../../../../fixtures/bambu/mqtt/p2s-monitoring/report.json"
@@ -6050,11 +6084,18 @@ mod tests {
 
     #[test]
     fn units_without_a_heater_report_no_drying_block() {
-        // Classic AMS and AMS Lite never send dry_time.
-        let print =
-            json!({"fun2": "20", "ams": {"ams": [{"id": "0", "info": "1001", "tray": []}]}});
-        let units = ams_data(print.as_object().unwrap()).unwrap().units;
-        assert_eq!(units[0].drying, None);
+        // Classic AMS (type 1) and AMS Lite (types 2 and 5) have no heater,
+        // whether or not their firmware publishes a `dry_time` of 0.
+        for unit in [
+            json!({"id": "0", "info": "1001", "tray": []}),
+            json!({"id": "0", "info": "1001", "dry_time": 0, "tray": []}),
+            json!({"id": "0", "info": "1002", "dry_time": 0, "tray": []}),
+            json!({"id": "16", "info": "30001005", "dry_time": 0, "dry_sf_reason": []}),
+        ] {
+            let print = json!({"fun2": "20", "ams": {"ams": [unit.clone()]}});
+            let units = ams_data(print.as_object().unwrap()).unwrap().units;
+            assert_eq!(units[0].drying, None, "{unit}");
+        }
     }
 
     #[test]
