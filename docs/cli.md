@@ -86,7 +86,8 @@ characters, and must start with a letter/digit; subsequent characters may
 also contain `.`, `_` or `-`. Names are separate namespaces.
 
 For Moonraker, the host may be an HTTP/HTTPS URL or a hostname/address; an HTTP
-host without an explicit port defaults to 7125. If an API key is needed,
+host without an explicit port defaults to 7125, while an explicit port is
+kept, including `:80` for a reverse proxy. If an API key is needed,
 provide it through `--access-code-file`. A trusted-LAN Moonraker profile can
 operate without a key.
 

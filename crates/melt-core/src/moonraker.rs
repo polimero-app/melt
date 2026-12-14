@@ -65,6 +65,14 @@ impl Profile {
         } else {
             format!("http://{host}")
         };
+        // The parser drops a port equal to the scheme default, so an explicit
+        // `:80` is only visible in the text.
+        let explicit_port = host
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split(['/', '?', '#']).next()?.rsplit_once(':'))
+            .is_some_and(|(_, port)| {
+                !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+            });
         let mut base_url = Url::parse(&host).map_err(|_| Error::InvalidProfile)?;
         if !matches!(base_url.scheme(), "http" | "https")
             || base_url.host_str().is_none()
@@ -75,7 +83,7 @@ impl Profile {
         {
             return Err(Error::InvalidProfile);
         }
-        if base_url.scheme() == "http" && base_url.port().is_none() {
+        if base_url.scheme() == "http" && base_url.port().is_none() && !explicit_port {
             base_url
                 .set_port(Some(DEFAULT_PORT))
                 .map_err(|_| Error::InvalidProfile)?;
@@ -2417,6 +2425,16 @@ mod tests {
     fn profile_validation_normalizes_the_moonraker_base_url() {
         let profile = Profile::new("http://printer.local/api/", false, DEFAULT_TIMEOUT).unwrap();
         assert_eq!(profile.base_url().as_str(), "http://printer.local:7125/api");
+        for (host, base_url) in [
+            ("printer.local", "http://printer.local:7125/"),
+            ("printer.local:80", "http://printer.local/"),
+            ("http://printer.local:80/api", "http://printer.local/api"),
+            ("http://[::1]", "http://[::1]:7125/"),
+            ("http://[::1]:80", "http://[::1]/"),
+        ] {
+            let profile = Profile::new(host, false, DEFAULT_TIMEOUT).unwrap();
+            assert_eq!(profile.base_url().as_str(), base_url, "{host}");
+        }
 
         for host in [
             "",
