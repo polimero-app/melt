@@ -107,6 +107,16 @@ pub fn preflight_print_package(
                 code: "filament_mapping_unresolved",
                 message: "the sliced filaments could not be mapped uniquely to loaded trays".into(),
             });
+        } else if mapping
+            .assignments
+            .iter()
+            .any(|assignment| assignment.color_mismatch)
+        {
+            issues.push(PackageIssue {
+                severity: PackageIssueSeverity::Warning,
+                code: "filament_color_mismatch",
+                message: "a filament is mapped to the only loaded tray of its material, whose color differs from the slice".into(),
+            });
         }
         mapping
     });
@@ -230,6 +240,32 @@ mod tests {
             preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
         assert!(!with_ams.ready);
         assert_eq!(with_ams.issues[0].severity, PackageIssueSeverity::Error);
+    }
+
+    #[test]
+    fn another_color_of_the_sliced_material_is_a_warning_not_a_refusal() {
+        let source = package();
+        let inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                trays: vec![AmsTray {
+                    tray_index: Some(0),
+                    tray_info_id: Some("GFA00".into()),
+                    color: Some("000000FF".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let preflight =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(preflight.ready);
+        assert_eq!(preflight.issues[0].code, "filament_color_mismatch");
+        assert_eq!(preflight.issues[0].severity, PackageIssueSeverity::Warning);
+        assert_eq!(
+            preflight.filament_mapping.unwrap().ams_mapping,
+            vec![-1, 0, -1]
+        );
     }
 
     #[test]

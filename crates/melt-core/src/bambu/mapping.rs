@@ -11,6 +11,7 @@ use super::{PlateManifest, package::MAX_PROJECT_FILAMENTS};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MappingStatus {
+    /// Resolved to one tray.
     Exact,
     Ambiguous,
     Unavailable,
@@ -23,6 +24,9 @@ pub struct FilamentAssignment {
     pub status: MappingStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tray_index: Option<i32>,
+    /// The tray holds the sliced material in another color; it was taken
+    /// because no other tray of that material was left.
+    pub color_mismatch: bool,
     pub candidates: Vec<i32>,
 }
 
@@ -68,33 +72,45 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
             Some((tray.tray_index?, tray, slot))
         })
         .collect::<Vec<_>>();
+    let candidates_for =
+        |requirement: &super::FilamentRequirement, claimed: &BTreeSet<i32>, by_color: bool| {
+            trays
+                .iter()
+                .filter(|(index, tray, _)| {
+                    requirement.index < MAX_PROJECT_FILAMENTS
+                        && !claimed.contains(index)
+                        && material_matches(requirement, tray)
+                        && (!by_color || color_matches(requirement, tray))
+                })
+                .map(|(index, ..)| *index)
+                .collect::<Vec<_>>()
+        };
     let mut claimed = BTreeSet::new();
     let mut assignments = Vec::with_capacity(plate.filaments.len());
 
     for requirement in &plate.filaments {
-        let candidates = trays
-            .iter()
-            .filter(|(index, tray, _)| {
-                requirement.index < MAX_PROJECT_FILAMENTS
-                    && !claimed.contains(index)
-                    && tray_matches(requirement, tray)
-            })
-            .map(|(index, ..)| *index)
-            .collect::<Vec<_>>();
-        let (status, tray_index) = match candidates.as_slice() {
-            [index] => {
-                claimed.insert(*index);
-                (MappingStatus::Exact, Some(*index))
-            }
-            [] => (MappingStatus::Unavailable, None),
-            _ => (MappingStatus::Ambiguous, None),
-        };
+        let candidates = candidates_for(requirement, &claimed, true);
+        let (status, tray_index) = resolve(&candidates, &mut claimed);
         assignments.push(FilamentAssignment {
             requirement_index: requirement.index,
             status,
             tray_index,
+            color_mismatch: false,
             candidates,
         });
+    }
+    // As in Bambu Studio, the color only picks among the trays that can feed
+    // a filament. A filament no tray matches by color takes the one tray of
+    // its material that is left; this runs after the color matches so it
+    // cannot take a tray another filament matches exactly. Unlike Studio,
+    // several such trays stay ambiguous instead of the nearest color winning.
+    for (assignment, requirement) in assignments.iter_mut().zip(&plate.filaments) {
+        if !assignment.candidates.is_empty() {
+            continue;
+        }
+        assignment.candidates = candidates_for(requirement, &claimed, false);
+        (assignment.status, assignment.tray_index) = resolve(&assignment.candidates, &mut claimed);
+        assignment.color_mismatch = assignment.tray_index.is_some();
     }
     let status = if assignments
         .iter()
@@ -156,23 +172,37 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     }
 }
 
-fn tray_matches(requirement: &super::FilamentRequirement, tray: &AmsTray) -> bool {
+/// Takes a tray only when it is the single candidate.
+fn resolve(candidates: &[i32], claimed: &mut BTreeSet<i32>) -> (MappingStatus, Option<i32>) {
+    match candidates {
+        [index] => {
+            claimed.insert(*index);
+            (MappingStatus::Exact, Some(*index))
+        }
+        [] => (MappingStatus::Unavailable, None),
+        _ => (MappingStatus::Ambiguous, None),
+    }
+}
+
+/// A tray can feed a filament when it holds the sliced material: the filament
+/// preset the file names, or its type when the file names none.
+fn material_matches(requirement: &super::FilamentRequirement, tray: &AmsTray) -> bool {
     if tray.present == Some(false) {
         return false;
     }
     if let Some(required) = normalized(requirement.tray_info_id.as_deref()) {
-        let identity_matches = [tray.tray_info_id.as_deref(), tray.setting_id.as_deref()]
+        [tray.tray_info_id.as_deref(), tray.setting_id.as_deref()]
             .into_iter()
             .filter_map(normalized)
-            .any(|candidate| candidate == required);
-        if !identity_matches {
-            return false;
-        }
-    } else if let Some(required) = normalized(requirement.filament_type.as_deref())
-        && normalized(tray.filament_type.as_deref()).as_deref() != Some(required.as_str())
-    {
-        return false;
+            .any(|candidate| candidate == required)
+    } else if let Some(required) = normalized(requirement.filament_type.as_deref()) {
+        normalized(tray.filament_type.as_deref()).as_deref() == Some(required.as_str())
+    } else {
+        true
     }
+}
+
+fn color_matches(requirement: &super::FilamentRequirement, tray: &AmsTray) -> bool {
     match normalized_color(requirement.color.as_deref()) {
         Some(required) => normalized_color(tray.color.as_deref()).as_deref() == Some(&required),
         None => true,
@@ -248,6 +278,47 @@ mod tests {
         );
         assert_eq!(mapping.status, MappingStatus::Exact);
         assert_eq!(mapping.ams_mapping, vec![1, 0]);
+    }
+
+    #[test]
+    fn takes_the_only_tray_of_the_material_when_its_color_differs() {
+        let inventory = |trays: Vec<AmsTray>| AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                trays,
+                ..Default::default()
+            }],
+        };
+        let white = || tray(0, "GFL99", "FFFFFFFF");
+        let black = || tray(1, "GFL99", "000000FF");
+
+        let only = reconcile_filaments(&plate(&[("GFL99", "#F6DA5A")]), &inventory(vec![white()]));
+        assert_eq!(only.status, MappingStatus::Exact);
+        assert_eq!(only.ams_mapping, [0]);
+        assert!(only.assignments[0].color_mismatch);
+
+        // Nothing says which of two other colors was meant.
+        let several = reconcile_filaments(
+            &plate(&[("GFL99", "#F6DA5A")]),
+            &inventory(vec![white(), black()]),
+        );
+        assert_eq!(several.status, MappingStatus::Ambiguous);
+        assert_eq!(several.assignments[0].candidates, [0, 1]);
+        assert!(!several.assignments[0].color_mismatch);
+
+        // The filament that names white keeps the white tray although the
+        // yellow one is listed first; yellow gets what is left.
+        let ordered = reconcile_filaments(
+            &plate(&[("GFL99", "#F6DA5A"), ("GFL99", "#FFFFFF")]),
+            &inventory(vec![white(), black()]),
+        );
+        assert_eq!(ordered.ams_mapping, [1, 0]);
+        assert!(ordered.assignments[0].color_mismatch);
+        assert!(!ordered.assignments[1].color_mismatch);
+
+        let other_material =
+            reconcile_filaments(&plate(&[("GFG99", "#FFFFFF")]), &inventory(vec![white()]));
+        assert_eq!(other_material.status, MappingStatus::Unavailable);
     }
 
     #[test]
