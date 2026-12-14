@@ -173,6 +173,19 @@ with blank text for the printer's model (see
 whose primary state is explicitly `error` still receives a generic error when
 no actionable event explains it.
 
+A job the user stopped rests in `gcode_state: FAILED`, the state a failed job
+also rests in, until the next job starts. Melt reads that as `idle`, with no
+error listed, when the report carries a user-cancel code: `0x0300400C` ("The
+task was canceled.") or `0x0500400E` ("Printing was cancelled.") in
+`print_error`, or in `fail_reason` once `print_error` is back to zero. Any
+other `FAILED` report stays `error` and keeps its print error. A stop command
+is confirmed when the printer leaves the job for `IDLE`, `FINISH` or `FAILED`,
+with or without the code. This rests on source-derived, provisional
+[evidence](bambu-protocol-evidence.md#checked-in-evidence). Upstream projects
+report that P1 and A1 firmware clears `print_error` a few seconds after a stop
+and publishes no `fail_reason`; such a printer then reads `error` with the
+generic explanation until its next job, although it accepts one.
+
 ## Print preparation stages
 
 Bambu stage codes 0–77 are mapped to stable identifiers and localized in the

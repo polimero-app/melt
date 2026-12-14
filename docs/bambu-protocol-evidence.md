@@ -219,6 +219,19 @@ ha-bambulab's `project_file` builder at revision
 false. It is provisional `source` evidence, reproduced by the core unit test
 `calibration_integers_follow_their_booleans`.
 
+`mqtt/h2c-user-cancel` is a hand-written subset of ha-bambulab's H2C sample at
+revision `efad4189991d19d77db24e0666e3e2fe9a5004ef` (OTA `01.01.00.00`). It
+rests in `gcode_state: FAILED` with `print_error: 0`, an empty `hms` list and
+`fail_reason: "50348044"` (`0x0300400C`, "The task was canceled."), next to
+`"mc_print_error_code": "0"`. The same revision's `pybambu/models.py` records
+that a user cancel sends `print_error: 50348044` and resets it to zero a couple
+of seconds later. Bambuddy (`_HMS_USER_ACTION_CODES`), print-farm-manager
+(`server/drivers/bambu.js`), BambuHelper (`src/hms_lookup.h`) and Kiln
+(`printers/bambu.py`) treat `FAILED` after a stop as an ended job rather than
+a fault; the second code, `0x0500400E`, comes from Bambuddy and BambuHelper.
+This is provisional `source` evidence for one model at rest, not a capture of
+a stop. The upstream MIT notice accompanies the subset.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

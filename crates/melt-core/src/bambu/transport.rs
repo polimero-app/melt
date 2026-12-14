@@ -814,7 +814,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "pause", PrinterState::Paused)
+        self.job_control(access_code, fingerprint, "pause", &[PrinterState::Paused])
     }
 
     pub fn job_resume(
@@ -822,7 +822,12 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "resume", PrinterState::Printing)
+        self.job_control(
+            access_code,
+            fingerprint,
+            "resume",
+            &[PrinterState::Printing],
+        )
     }
 
     pub fn job_cancel(
@@ -830,7 +835,14 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "stop", PrinterState::Idle)
+        // A stopped job rests in `FAILED`, which reads as `Error` until the
+        // report carries the cancel code. Either way the job has ended.
+        self.job_control(
+            access_code,
+            fingerprint,
+            "stop",
+            &[PrinterState::Idle, PrinterState::Error],
+        )
     }
 
     /// Stops the printer and waits for the report that proves it was accepted.
@@ -1454,7 +1466,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
         command: &str,
-        state: PrinterState,
+        states: &[PrinterState],
     ) -> Result<JobResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::PrintControl)?;
         let payload = json!({
@@ -1465,7 +1477,7 @@ impl Client {
         })
         .to_string();
         let report = self.exchange(access_code, fingerprint, payload, |report| {
-            report_state_is(report, &[state])
+            report_state_is(report, states)
         })?;
         Ok(JobResult {
             state: self.parse_status(&report)?.state,
@@ -3081,6 +3093,7 @@ fn parse_status_value_with_capabilities(
         Some("PRINTING" | "PREPARE" | "RUNNING" | "SLICING") => PrinterState::Printing,
         // Firmware reports PAUSE; PAUSED is accepted for third-party stacks.
         Some("PAUSE" | "PAUSED") => PrinterState::Paused,
+        Some("FAILED") if cancelled_by_user(print) => PrinterState::Idle,
         Some("FAILED") => PrinterState::Error,
         Some(_) => PrinterState::Unknown,
         None => return Err(Error::InvalidResponse),
@@ -3307,7 +3320,7 @@ fn status_errors(
 ) -> Vec<StatusError> {
     let mut errors = Vec::new();
     let mut internal_code = None;
-    if let Some(value) = print_error_code(print) {
+    if let Some(value) = print_error_code(print).filter(|code| !USER_CANCEL_CODES.contains(code)) {
         let raw_code = format!("{value:08X}");
         let description =
             super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
@@ -3365,6 +3378,19 @@ fn print_error_code(print: &Map<String, Value>) -> Option<i64> {
         .into_iter()
         .filter_map(|field| integer(print.get(field)))
         .find(|code| *code != 0)
+}
+
+/// "The task was canceled." and "Printing was cancelled.": how a job ended at
+/// the user's request, not a printer fault.
+const USER_CANCEL_CODES: [i64; 2] = [0x0300_400C, 0x0500_400E];
+
+/// A user stop leaves `gcode_state` at `FAILED`, the state a real failure also
+/// rests in. The cancel code shows in `print_error` for a few seconds; newer
+/// firmware keeps it in `fail_reason` after `print_error` returns to zero.
+fn cancelled_by_user(print: &Map<String, Value>) -> bool {
+    print_error_code(print)
+        .or_else(|| integer(print.get("fail_reason")))
+        .is_some_and(|code| USER_CANCEL_CODES.contains(&code))
 }
 
 fn status_fans(print: &Map<String, Value>) -> BTreeMap<String, u8> {
@@ -6788,6 +6814,42 @@ mod tests {
     }
 
     #[test]
+    fn a_user_cancelled_job_reads_as_idle_and_a_failed_one_as_an_error() {
+        let resting = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2c-user-cancel/report.json"
+        ))
+        .unwrap();
+        assert_eq!(resting.state, PrinterState::Idle);
+        assert!(resting.errors.is_empty());
+
+        for code in USER_CANCEL_CODES {
+            let report = format!(r#"{{"print":{{"gcode_state":"FAILED","print_error":{code}}}}}"#);
+            let cancelled = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(cancelled.state, PrinterState::Idle, "{code:08X}");
+            assert!(cancelled.errors.is_empty(), "{code:08X}");
+        }
+
+        // A real print error outranks a cancel code left in `fail_reason`.
+        let failed = parse_status(
+            br#"{"print":{"gcode_state":"FAILED","print_error":50348032,"fail_reason":"50348044"}}"#,
+        )
+        .unwrap();
+        assert_eq!(failed.state, PrinterState::Error);
+        assert_eq!(failed.errors.len(), 1);
+        assert_eq!(failed.errors[0].raw_code.as_deref(), Some("03004000"));
+
+        let unexplained = parse_status(
+            br#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"0"}}"#,
+        )
+        .unwrap();
+        assert_eq!(unexplained.state, PrinterState::Error);
+        assert_eq!(
+            unexplained.errors[0].message,
+            "printer reported an error state"
+        );
+    }
+
+    #[test]
     fn starts_project_files_from_the_printer_sd_card() {
         let payload: Value = serde_json::from_str(
             &job_start_payload(
@@ -7572,6 +7634,72 @@ mod tests {
                 .state,
             PrinterState::Paused
         );
+    }
+
+    /// Reports a running job until `stop` arrives, acknowledges it, then
+    /// answers the next pushall with `after`.
+    fn stop_broker(after: Value) -> (String, u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let acceptor = test_acceptor();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut stream = acceptor.accept(socket).unwrap();
+            assert_eq!(read_test_packet(&mut stream).kind, 0x10);
+            stream.write_all(&[0x20, 0x02, 0, 0]).unwrap();
+            let subscribe = read_test_packet(&mut stream);
+            let id = &subscribe.payload[..2];
+            stream.write_all(&[0x90, 0x03, id[0], id[1], 0]).unwrap();
+            stream.flush().unwrap();
+            let running = json!({"print": {"gcode_state": "RUNNING", "mc_percent": 40}});
+            let mut stopped = false;
+            loop {
+                let packet = read_test_packet(&mut stream);
+                if packet.kind >> 4 != 3 {
+                    continue;
+                }
+                let payload = mqtt_publish_payload(packet.kind, &packet.payload).unwrap();
+                if is_pushall_payload(&payload) {
+                    write_test_report(&mut stream, if stopped { &after } else { &running });
+                    if stopped {
+                        return;
+                    }
+                    continue;
+                }
+                let value: Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(value["print"]["command"], "stop");
+                write_test_report(
+                    &mut stream,
+                    &json!({"print": {
+                        "sequence_id": value["print"]["sequence_id"],
+                        "command": "stop", "result": "success"}}),
+                );
+                stopped = true;
+            }
+        });
+        (address.ip().to_string(), address.port(), server)
+    }
+
+    #[test]
+    fn cancel_is_confirmed_when_the_printer_settles_in_failed() {
+        for (after, state) in [
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0}}),
+                PrinterState::Error,
+            ),
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300_400C}}),
+                PrinterState::Idle,
+            ),
+        ] {
+            let (host, port, server) = stop_broker(after);
+            let client = drying_test_client(port, host);
+
+            let result = client.job_cancel(Some("access-code"), None).unwrap();
+
+            server.join().unwrap();
+            assert_eq!(result.state, state);
+        }
     }
 
     #[test]

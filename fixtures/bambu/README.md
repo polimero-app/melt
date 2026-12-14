@@ -29,6 +29,7 @@ review, and quirk-promotion procedure in
 | `ftps-cleartext-421-refusal` | Source, Bambuddy revision `16b6d5676a314adf05811c45837576117be9244e`, reviewed 2026-12-14 | A printer with no FTP session left answers port 990 with a cleartext `421` |
 | `project-file-ams-mapping-source` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | `project_file` `ams_mapping` and `ams_mapping2` are indexed by project filament; unused entries are `-1` and `255`/`255`; a spool holder is `-1` and its own id |
 | `project-file-calibration-flags-source` | Source, ha-bambulab revision `efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45`, reviewed 2026-12-14 | `project_file` `auto_bed_leveling` and `extrude_cali_flag` are 1 or 0 with their booleans |
+| `h2c-user-cancel-source` | Source, ha-bambulab revision `efad4189991d19d77db24e0666e3e2fe9a5004ef`, reviewed 2026-12-14 | An H2C rests in `FAILED` with `print_error` 0 and the user-cancel code in `fail_reason` |
 
 The transcript uses a synthetic device and zeroed file bytes. Its qualified
 confidence applies to that executable assertion, not a physical model/firmware

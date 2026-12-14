@@ -151,6 +151,11 @@ melt files upload workshop ./part.gcode.3mf sdcard:/part.gcode.3mf
 melt jobs start workshop sdcard:/part.gcode.3mf --plate 1 --yes
 ```
 
+`jobs cancel` returns once the printer has left the job. A Bambu printer rests
+in its failed state after a stop, so the command succeeds there as well: it
+reports `idle` when the printer names the stop as a user cancel and `error`
+when its report carries no such code.
+
 Uploads execute directly and reject existing destinations unless
 `--overwrite` is given. Downloads and snapshots similarly need `--overwrite`
 to replace an existing local destination; they have no `--yes` flag.
