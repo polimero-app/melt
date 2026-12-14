@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "h2c-user-cancel-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H2C",
+    "hardwareRevision": null,
+    "modules": { "ota": "01.01.00.00" }
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/blob/efad4189991d19d77db24e0666e3e2fe9a5004ef/custom_components/bambu_lab/pybambu/mock_data/MOCK-H2C.json",
+  "sourceRevision": "efad4189991d19d77db24e0666e3e2fe9a5004ef",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the source sample: only the job state, error, progress and stage fields are kept.",
+    "Omitted all serials, credentials, endpoints, the job name and every task, project, profile and model identifier.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "The H2C source sample rests in gcode_state FAILED with print_error 0, mc_print_error_code \"0\", an empty hms list and fail_reason \"50348044\" (0x0300400C, \"The task was canceled.\").",
+  "qualification": "Source-derived regression input for the status parser. It shows one model and firmware at rest; it does not show the stop itself, how long print_error carries the code, or what other models keep in fail_reason.",
+  "removalCondition": "Supplement with consented physical captures of a user stop scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["report.json", "LICENSE"]
+}

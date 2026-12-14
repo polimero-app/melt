@@ -1,6 +1,6 @@
 # Desktop guide
 
-Last-updated: 2026-11-03
+Last-updated: 2026-12-14
 
 Start the packaged `melt` executable without arguments. For a source checkout,
 use `make run` after `make ui-install`; it starts the frontend server before
@@ -29,7 +29,10 @@ thumbnail. Informational HMS events remain diagnostic; actionable errors and
 warnings appear as printer alerts.
 
 The app distinguishes connecting, synchronizing, live, recovering and offline
-connections from the printer's own idle/printing/paused/error state. Retained
+connections from the printer's own idle/printing/paused/error state. A Bambu
+job the user cancelled leaves the printer idle, not in error, whenever the
+printer reports the stop as a cancel; see
+[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation). Retained
 telemetry keeps its observation timestamp while reconnecting; it is not a
 fresh online sample. Local status polls target five-second cycles, with one
 worker per configured printer, a three-second background status budget and independent retry
