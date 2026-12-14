@@ -695,9 +695,8 @@ impl Read for MjpegStream {
 /// the camera connection and its authentication. RTSPS (port 322, H.264) is
 /// tried first since that's what H/X-series printers exclusively serve; the
 /// classic MJPEG protocol (port 6000) is only tried as a fallback, and only
-/// when the RTSPS attempt failed for a reason other than a TLS fingerprint
-/// mismatch (a pin failure is a security signal, not evidence the printer
-/// doesn't support RTSPS, so it must not be silently swallowed by a retry).
+/// when the RTSPS attempt failed for a reason other than a TLS pin or
+/// certificate-identity failure (see `open_with_fallback`).
 pub fn open_mjpeg_stream(
     profile: &Profile,
     access_code: Option<&str>,
@@ -711,32 +710,47 @@ pub fn open_mjpeg_stream(
         .checked_add(timeout)
         .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
 
-    // Discovery gives us a strong ordering hint. Unknown models still probe
-    // RTSPS first, but both attempts share one caller-supplied deadline.
-    if profile.default_capabilities().camera != CameraTransport::MjpegTls {
-        match rtsp::open_decoded_h264_stream(
+    let classic = || {
+        open_classic_mjpeg_stream(
             profile,
-            access_code,
+            Some(access_code),
             fingerprint,
             camera_time_remaining(deadline)?,
-        ) {
-            Ok(stream) => {
-                return Ok(MjpegStream {
-                    source: MjpegSource::H264(Box::new(stream)),
-                    pending: Vec::new(),
-                });
-            }
-            Err(CameraError::Pin(error)) => return Err(CameraError::Pin(error)),
-            Err(_) => {}
-        }
+        )
+    };
+    // Discovery gives us a strong ordering hint. Unknown models still probe
+    // RTSPS first, but both attempts share one caller-supplied deadline.
+    if profile.default_capabilities().camera == CameraTransport::MjpegTls {
+        return classic();
     }
-
-    open_classic_mjpeg_stream(
-        profile,
-        Some(access_code),
-        fingerprint,
-        camera_time_remaining(deadline)?,
+    open_with_fallback(
+        || {
+            rtsp::open_decoded_h264_stream(
+                profile,
+                access_code,
+                fingerprint,
+                camera_time_remaining(deadline)?,
+            )
+            .map(MjpegStream::from_h264)
+        },
+        classic,
     )
+}
+
+/// Opens the preferred camera transport and, if that fails, the other one.
+/// The one-shot path and the shared camera owner both fall back through here.
+///
+/// A TLS pin or certificate-identity failure is a security signal, not
+/// evidence that the printer lacks a transport, so it ends the attempt.
+fn open_with_fallback<T>(
+    preferred: impl FnOnce() -> Result<T, CameraError>,
+    fallback: impl FnOnce() -> Result<T, CameraError>,
+) -> Result<T, CameraError> {
+    match preferred() {
+        Ok(stream) => Ok(stream),
+        Err(error @ (CameraError::Pin(_) | CameraError::Identity)) => Err(error),
+        Err(_) => fallback(),
+    }
 }
 
 /// Opens only the classic framed-TLS MJPEG transport. Camera negotiation uses
@@ -1111,6 +1125,28 @@ mod tests {
         assert_eq!(&packet[16..20], b"bblp");
         assert_eq!(&packet[48..54], b"secret");
         assert!(packet[54..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn tls_trust_failures_never_reach_the_other_camera_transport() {
+        let unreachable = || -> Result<(), CameraError> {
+            panic!("a TLS trust failure must not fall back to the other transport")
+        };
+        assert!(matches!(
+            open_with_fallback(|| Err(CameraError::Identity), unreachable),
+            Err(CameraError::Identity)
+        ));
+        assert!(matches!(
+            open_with_fallback(|| Err(CameraError::Pin(TlsPinError::Mismatch)), unreachable),
+            Err(CameraError::Pin(TlsPinError::Mismatch))
+        ));
+        // A port that does not answer is still followed by the other transport.
+        let refused = || {
+            Err(CameraError::Connect(
+                io::ErrorKind::ConnectionRefused.into(),
+            ))
+        };
+        assert!(matches!(open_with_fallback(refused, || Ok(())), Ok(())));
     }
 
     #[test]
