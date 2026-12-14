@@ -1056,12 +1056,14 @@ impl Client {
 
     fn endpoint(&self, endpoint: &str) -> Url {
         let mut url = self.profile.base_url.clone();
-        let path = format!(
-            "{}/{}",
-            url.path().trim_end_matches('/'),
-            endpoint.trim_start_matches('/')
-        );
-        url.set_path(&path);
+        // `Url::set_path` keeps `%` and resolves `%2e%2e`, so a file name
+        // could be decoded into another name or climb out of its root.
+        // Appending segment by segment percent-encodes each one, `%` included.
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(endpoint.trim_start_matches('/').split('/'));
+        }
         url
     }
 }
@@ -2773,6 +2775,34 @@ mod tests {
                 "{path:?}"
             );
         }
+    }
+
+    #[test]
+    fn file_paths_are_percent_encoded_per_segment() {
+        let (host, requests, server) = scripted_server(vec!["G28\n", r#"{"result":{}}"#]);
+        let base = format!("{host}/proxy");
+        let client = Client::new(Profile::new(&base, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        client
+            .download_to(None, "/50%ABS/é part#1?.gcode", &mut Vec::new())
+            .unwrap();
+        client
+            .delete_file(None, "/%2e%2e/config/printer.cfg")
+            .unwrap();
+
+        server.join().unwrap();
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .starts_with("GET /proxy/server/files/gcodes/50%25ABS/%C3%A9%20part%231%3F.gcode")
+        );
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .starts_with("DELETE /proxy/server/files/gcodes/%252e%252e/config/printer.cfg")
+        );
     }
 
     #[test]
