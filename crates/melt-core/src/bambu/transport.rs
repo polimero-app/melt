@@ -4252,7 +4252,7 @@ fn ams_unit(unit: &Value, remote_dry: bool, presence_bits: Option<u64>) -> AmsUn
         id: integer(unit.get("id"))
             .and_then(|value| value.try_into().ok())
             .unwrap_or_default(),
-        kind: string(unit.get("ams_type")).filter(|value| !value.is_empty()),
+        kind: ams_kind(unit),
         humidity_percent: number(unit.get("humidity_raw"))
             .filter(|value| !lite && (0.0..=100.0).contains(value)),
         humidity_index: humidity.map(|(index, _)| index),
@@ -4423,6 +4423,19 @@ fn ams_slot_index(unit_id: i64, slot: i64, kind: Option<u8>) -> Option<i32> {
 fn ams_type(unit: &Value) -> Option<u8> {
     let info = u64::from_str_radix(unit.get("info")?.as_str()?.trim(), 16).ok()?;
     Some((info & 0xf) as u8)
+}
+
+/// Bambu Studio's product name for a decoded unit type. Reports carry no type
+/// string of their own, and a type Melt does not decode gets no invented name.
+fn ams_kind(unit: &Value) -> Option<String> {
+    let name = match ams_type(unit)? {
+        1 => "AMS",
+        2 | 5 => "AMS Lite",
+        3 => "AMS 2 Pro",
+        4 => "AMS HT",
+        _ => return None,
+    };
+    Some(name.into())
 }
 
 fn malformed_ams_type(unit: &Value) -> bool {
@@ -5707,6 +5720,29 @@ mod tests {
         );
         assert_eq!(mixed.humidity_percent, None);
         assert_eq!(mixed.humidity_index, None);
+    }
+
+    #[test]
+    fn ams_unit_kind_names_only_the_decoded_info_type() {
+        for (unit, expected) in [
+            (json!({"info": "1001"}), Some("AMS")),
+            (json!({"info": "1002"}), Some("AMS Lite")),
+            (json!({"info": "1003"}), Some("AMS 2 Pro")),
+            (json!({"info": "2004"}), Some("AMS HT")),
+            (json!({"info": "30001005"}), Some("AMS Lite")),
+            // Undecoded, malformed and absent types stay unnamed, and the
+            // `ams_type` string no report carries is not consulted.
+            (json!({"info": "1000"}), None),
+            (json!({"info": "1006"}), None),
+            (json!({"info": "zz"}), None),
+            (json!({"ams_type": "AMS HT"}), None),
+        ] {
+            assert_eq!(
+                ams_unit(&unit, false, None).kind.as_deref(),
+                expected,
+                "{unit}"
+            );
+        }
     }
 
     #[test]
