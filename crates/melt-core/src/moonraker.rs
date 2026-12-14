@@ -2311,11 +2311,16 @@ fn speed_percent(profile: &str) -> Option<u16> {
 }
 
 fn map_state(status: &BTreeMap<String, Value>) -> PrinterState {
-    if object(status, "webhooks")
+    match object(status, "webhooks")
         .and_then(|object| string(object, "state"))
-        .is_some_and(|state| matches!(state.to_ascii_lowercase().as_str(), "shutdown" | "error"))
+        .map(|state| state.to_ascii_lowercase())
+        .as_deref()
     {
-        return PrinterState::Error;
+        Some("shutdown" | "error") => return PrinterState::Error,
+        // Klipper is still starting. `print_stats` already answers `standby`,
+        // but nothing can be commanded yet.
+        Some("startup") => return PrinterState::Unknown,
+        _ => {}
     }
 
     match object(status, "print_stats")
@@ -2827,6 +2832,20 @@ mod tests {
                 recoverable: None,
             }]
         );
+    }
+
+    #[test]
+    fn klipper_that_is_still_starting_is_not_idle() {
+        let (host, _request, server) = server(
+            r#"{"result":{"status":{"webhooks":{"state":"startup","state_message":"Printer is not ready"},"print_stats":{"state":"standby"}}}}"#,
+        );
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        let status = client.status(None).unwrap();
+
+        server.join().unwrap();
+        assert_eq!(status.state, PrinterState::Unknown);
+        assert!(status.errors.is_empty());
     }
 
     #[test]

@@ -32,7 +32,9 @@ The app distinguishes connecting, synchronizing, live, recovering and offline
 connections from the printer's own idle/printing/paused/error state. A Bambu
 job the user cancelled leaves the printer idle, not in error, whenever the
 printer reports the stop as a cancel; see
-[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation). Retained
+[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation). A
+Klipper host that is still starting reads as unknown rather than idle, so no
+control is offered until Klipper reports ready. Retained
 telemetry keeps its observation timestamp while reconnecting; it is not a
 fresh online sample. Local status polls target five-second cycles, with one
 worker per configured printer, a three-second background status budget and independent retry
