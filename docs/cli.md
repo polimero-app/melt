@@ -173,6 +173,11 @@ not parked first. A narrower `--axis` is accepted but not applied: the
 confirmation prompt, the human output and the JSON `warnings` array say that
 all axes are homed. Moonraker printers home exactly the requested axes.
 
+`motion jog` on a Bambu printer runs the move inside the guards Bambu Studio
+uses for manual moves: soft endstops are switched on for every axis, and the
+endstop state and reference mode found before the move are restored after it.
+A jog can therefore stop at an axis limit short of the requested distance.
+
 ## Cameras
 
 | Command | Arguments and main options |
