@@ -3735,7 +3735,7 @@ fn stage(print: &Map<String, Value>, state: PrinterState) -> Option<&'static str
         47 => Some("bed_leveling_phase_1"),
         48 => Some("bed_leveling_phase_2"),
         49 => Some("heating_chamber"),
-        50 => Some("cooling_heatbed"),
+        50 => Some("adjusting_heatbed_temperature"),
         51 => Some("printing_calibration_lines"),
         52 => Some("checking_material"),
         53 => Some("calibrating_live_view_camera"),
@@ -3752,7 +3752,16 @@ fn stage(print: &Map<String, Value>, state: PrinterState) -> Option<&'static str
         64 => Some("preparing_hotend"),
         65 => Some("calibrating_nozzle_clumping_detection"),
         66 => Some("purifying_chamber_air"),
-        74 => Some("preparing"),
+        67 => Some("measuring_rotary_attachment"),
+        68 => Some("moving_toolhead_above_purge_chute"),
+        69 => Some("cooling_nozzle"),
+        70 => Some("moving_toolhead_to_heatbed_center"),
+        71 => Some("active_arc_fitting"),
+        72 => Some("detecting_hotend_type"),
+        73 => Some("detecting_build_plate_alignment"),
+        74 => Some("detecting_heatbed_surface_foreign_objects"),
+        75 => Some("detecting_heatbed_underside_foreign_objects"),
+        76 => Some("pre_extruding"),
         77 => Some("preparing_ams"),
         _ => None,
     }
@@ -5361,7 +5370,7 @@ mod tests {
             "bed_leveling_phase_1",
             "bed_leveling_phase_2",
             "heating_chamber",
-            "cooling_heatbed",
+            "adjusting_heatbed_temperature",
             "printing_calibration_lines",
             "checking_material",
             "calibrating_live_view_camera",
@@ -5378,6 +5387,17 @@ mod tests {
             "preparing_hotend",
             "calibrating_nozzle_clumping_detection",
             "purifying_chamber_air",
+            "measuring_rotary_attachment",
+            "moving_toolhead_above_purge_chute",
+            "cooling_nozzle",
+            "moving_toolhead_to_heatbed_center",
+            "active_arc_fitting",
+            "detecting_hotend_type",
+            "detecting_build_plate_alignment",
+            "detecting_heatbed_surface_foreign_objects",
+            "detecting_heatbed_underside_foreign_objects",
+            "pre_extruding",
+            "preparing_ams",
         ];
 
         for (code, expected) in expected.into_iter().enumerate() {
@@ -5388,21 +5408,14 @@ mod tests {
                 "stage {code}",
             );
         }
-        for (code, expected) in [(74, "preparing"), (77, "preparing_ams")] {
-            let value = serde_json::json!({ "stg_cur": code });
-            assert_eq!(
-                stage(value.as_object().unwrap(), PrinterState::Printing),
-                Some(expected),
-            );
-        }
     }
 
     #[test]
     fn preserves_unknown_active_stage_codes_but_hides_idle_sentinels() {
         let unknown =
-            parse_status(br#"{"print":{"gcode_state":"PRINTING","stg_cur":73}}"#).unwrap();
+            parse_status(br#"{"print":{"gcode_state":"PRINTING","stg_cur":82}}"#).unwrap();
         assert_eq!(unknown.stage, None);
-        assert_eq!(unknown.stage_code, Some(73));
+        assert_eq!(unknown.stage_code, Some(82));
 
         let stale_printing =
             parse_status(br#"{"print":{"gcode_state":"IDLE","stg_cur":0}}"#).unwrap();

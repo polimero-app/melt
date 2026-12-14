@@ -58,6 +58,12 @@ to UDP port 2021. The serial, name and address are placeholders. This is
 provisional `source` evidence and the regression input for the announcement
 parser; Melt has not captured the datagram from a physical printer.
 
+`mqtt/print-stage-names` records, by hand from Bambu Studio revision
+`2273faba1db5df289d62bb06884547c632bb9768`, the names its stage table gives
+`print.stg_cur` 50 and 67–76. This is provisional `source` evidence for the
+stage identifiers. It is not scoped to a model or firmware, and no physical
+capture of these stages is checked in.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

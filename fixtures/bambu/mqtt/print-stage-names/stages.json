@@ -1,0 +1,16 @@
+{
+  "field": "print.stg_cur",
+  "stages": [
+    { "code": 50, "name": "Adjusting heatbed temperature" },
+    { "code": 67, "name": "Measuring Rotary Attachment" },
+    { "code": 68, "name": "The toolhead moves above the purge chute" },
+    { "code": 69, "name": "Cooling down the nozzle" },
+    { "code": 70, "name": "The toolhead moves to the center of the heatbed" },
+    { "code": 71, "name": "Active Arc Fitting" },
+    { "code": 72, "name": "Hotend Type Detection" },
+    { "code": 73, "name": "Build plate alignment detection" },
+    { "code": 74, "name": "Heatbed surface foreign object detection" },
+    { "code": 75, "name": "Heatbed underside foreign object detection" },
+    { "code": 76, "name": "Pre-extrusion before printing" }
+  ]
+}
