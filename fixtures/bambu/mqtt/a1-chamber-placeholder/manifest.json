@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "a1-chamber-placeholder-source",
+  "capturedAt": "2026-12-14T12:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab A1",
+    "hardwareRevision": null,
+    "modules": { "ota": "01.08.01.00" }
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/rolottr/bambu-bar/blob/62e0a7511eaf1b129a71836f7665b1a35254473c/scripts/emulator/a1-sample.json",
+  "sourceRevision": "62e0a7511eaf1b129a71836f7665b1a35254473c",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal sample that keeps only the job state and the five temperature fields of the upstream report.",
+    "Omitted all serials, credentials, endpoints, task identifiers, filament inventory and RFID tag identifiers.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "An idle A1, which has no chamber temperature sensor, reports chamber_temper 5 while its nozzle and bed read room temperature; the value is a filler, not a measurement.",
+  "qualification": "Source-derived regression input for the status parser. The firmware version is the one the upstream note states for its capture. Bambu Studio's printer profiles disable the chamber temperature display for this model (support_chamber false in N2S.json).",
+  "removalCondition": "Supplement with consented physical captures scoped to model and module firmware for each model without a chamber sensor, retaining any conflicting observations.",
+  "files": ["report.json"]
+}

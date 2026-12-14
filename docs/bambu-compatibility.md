@@ -160,6 +160,15 @@ Likewise, the H2 device-tree chamber controller (`device.ctc`) establishes a
 writable chamber-temperature path when the legacy edit-support flag is absent;
 an explicitly false support flag is still honored.
 
+Printers without a chamber temperature sensor still publish a fixed filler in
+`chamber_temper` (5 on an idle A1). Melt omits the chamber reading and its
+inventory entry where Bambu Studio would not display one:
+`support_chamber_temp_display` when stated, otherwise `support_chamber`.
+Reports do not carry these keys, so they come from the
+[exact-model defaults](#exact-model-capability-defaults) of the P1P, P1S, A1,
+A1 mini and A2L. A key the printer states itself wins, and every other model,
+including an unidentified one, keeps reporting what it sends.
+
 Names follow Bambu Studio terminology: Nozzle (or Left Nozzle and Right
 Nozzle), Bed, Chamber; Parts, Aux, Hotend, Exhaust, MC Board, and Heat; and one
 logical Lamp. `chamber_light` and `chamber_light2` are combined into Lamp and
@@ -237,8 +246,13 @@ The verified P2S baseline (`resources/printers/N7.json`, Bambu Studio revision
 otherwise absent nozzle/bed bounds, auxiliary/exhaust fan support, AMS humidity,
 bed-leveling mode, flow calibration, timelapse and send-to-storage capabilities.
 The baseline is exact-model source evidence, not a claim that these are MQTT
-wire fields. Other models remain unseeded rather than inheriting family-wide
-assumptions. Additional firmware-versioned profiles need their own review.
+wire fields. The P1P, P1S, A1, A1 mini and A2L carry only the chamber keys of
+their profiles (`C11`, `C12`, `N1`, `N2S`, `N9`) at Bambu Studio revision
+`2273faba1db5df289d62bb06884547c632bb9768`: `support_chamber` is false for all
+but the P1S, whose profile sets `support_chamber_temp_display` to false
+instead. No firmware-versioned section of those profiles overrides the keys.
+Other models remain unseeded rather than inheriting family-wide assumptions.
+Additional firmware-versioned profiles need their own review.
 
 `modelDefaults` in runtime capabilities and exported diagnostics records the
 source, revision, profile version and values separately from timestamped live

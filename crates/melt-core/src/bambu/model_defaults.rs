@@ -18,10 +18,11 @@ pub struct ModelDefaults {
 impl ModelDefaults {
     pub(super) fn for_identity(identity: &ModelIdentity) -> Option<Self> {
         if identity.canonical != CanonicalModel::P2S {
-            return None;
+            return Self::chamber_display(identity.canonical);
         }
         // N7 has one manufacturer baseline, applicable from 00.00.00.00.
-        // Other models remain unseeded rather than inheriting a family guess.
+        // Other models carry at most their own chamber keys rather than
+        // inheriting a family guess.
         Some(Self {
             model_id: "N7".into(),
             profile_version: "00.00.00.00".into(),
@@ -43,6 +44,34 @@ impl ModelDefaults {
             .clone()
             .into_iter()
             .collect(),
+        })
+    }
+
+    /// Chamber keys only, for the models whose profile says there is no
+    /// chamber temperature to display while their firmware still publishes a
+    /// filler `chamber_temper`. No firmware-versioned section of these
+    /// profiles overrides the keys.
+    fn chamber_display(model: CanonicalModel) -> Option<Self> {
+        const REVISION: &str = "2273faba1db5df289d62bb06884547c632bb9768";
+        let (model_id, values) = match model {
+            CanonicalModel::P1P => ("C11", json!({"support_chamber": false})),
+            CanonicalModel::P1S => (
+                "C12",
+                json!({"support_chamber": true, "support_chamber_temp_display": false}),
+            ),
+            CanonicalModel::A1Mini => ("N1", json!({"support_chamber": false})),
+            CanonicalModel::A1 => ("N2S", json!({"support_chamber": false})),
+            CanonicalModel::A2L => ("N9", json!({"support_chamber": false})),
+            _ => return None,
+        };
+        Some(Self {
+            model_id: model_id.into(),
+            profile_version: "00.00.00.00".into(),
+            source_url: format!(
+                "https://github.com/bambulab/BambuStudio/blob/{REVISION}/resources/printers/{model_id}.json"
+            ),
+            source_revision: REVISION.into(),
+            values: values.as_object()?.clone().into_iter().collect(),
         })
     }
 }
