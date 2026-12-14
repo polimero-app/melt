@@ -1,0 +1,16 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "device": {
+      "extruder": {
+        "state": 3,
+        "info": [
+          { "id": 0 },
+          { "id": 1 },
+          { "id": 2 }
+        ]
+      }
+    }
+  }
+}
