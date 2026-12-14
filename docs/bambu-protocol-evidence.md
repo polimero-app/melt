@@ -202,10 +202,12 @@ from Bambu Studio's mapping builder
 (`SelectMachineDialog::get_ams_mapping_result`) at revision
 `2273faba1db5df289d62bb06884547c632bb9768`. It records that `ams_mapping` is
 indexed by zero-based project filament, with `-1` for a filament the plate
-does not use. This is provisional `source` evidence: the closed network plugin
-writes the JSON keys and nothing was captured from a printer. The core unit
-test `maps_project_filaments_as_the_evidenced_project_file_does` reproduces
-the sample.
+does not use, and that `ams_mapping2` pairs the same positions with an AMS
+unit and slot, `255`/`255` when unused. This is provisional `source`
+evidence: the closed network plugin writes the JSON keys and nothing was
+captured from a printer. The core unit test
+`maps_project_filaments_as_the_evidenced_project_file_does` reproduces the
+sample.
 
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test

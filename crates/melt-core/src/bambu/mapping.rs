@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::moonraker::{AmsData, AmsTray};
 
@@ -26,12 +26,29 @@ pub struct FilamentAssignment {
     pub candidates: Vec<i32>,
 }
 
+/// One `ams_mapping2` entry: the unit and slot that feed a project filament.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmsSlot {
+    pub ams_id: u8,
+    pub slot_id: u8,
+}
+
+impl AmsSlot {
+    /// What Bambu Studio sends for a filament the plate does not use.
+    pub const UNUSED: Self = Self {
+        ams_id: 255,
+        slot_id: 255,
+    };
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilamentMapping {
     pub status: MappingStatus,
     pub assignments: Vec<FilamentAssignment>,
     pub ams_mapping: Vec<i32>,
+    pub ams_mapping2: Vec<AmsSlot>,
     pub nozzle_mapping: Vec<i32>,
 }
 
@@ -40,8 +57,14 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     let trays = inventory
         .units
         .iter()
-        .flat_map(|unit| unit.trays.iter())
-        .filter_map(|tray| tray.tray_index.map(|index| (index, tray)))
+        .flat_map(|unit| unit.trays.iter().map(move |tray| (unit, tray)))
+        .filter_map(|(unit, tray)| {
+            let slot = AmsSlot {
+                ams_id: unit.id.try_into().ok()?,
+                slot_id: tray.slot.try_into().ok()?,
+            };
+            Some((tray.tray_index?, tray, slot))
+        })
         .collect::<Vec<_>>();
     let mut claimed = BTreeSet::new();
     let mut assignments = Vec::with_capacity(plate.filaments.len());
@@ -49,12 +72,12 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     for requirement in &plate.filaments {
         let candidates = trays
             .iter()
-            .filter(|(index, tray)| {
+            .filter(|(index, tray, _)| {
                 requirement.index < MAX_PROJECT_FILAMENTS
                     && !claimed.contains(index)
                     && tray_matches(requirement, tray)
             })
-            .map(|(index, _)| *index)
+            .map(|(index, ..)| *index)
             .collect::<Vec<_>>();
         let (status, tray_index) = match candidates.as_slice() {
             [index] => {
@@ -96,9 +119,13 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
                 .min(MAX_PROJECT_FILAMENTS)
         });
     let mut ams_mapping = vec![-1; length as usize];
+    let mut ams_mapping2 = vec![AmsSlot::UNUSED; length as usize];
     for assignment in &assignments {
-        if let Some(tray) = assignment.tray_index {
+        if let Some(tray) = assignment.tray_index
+            && let Some((.., slot)) = trays.iter().find(|(index, ..)| *index == tray)
+        {
             ams_mapping[assignment.requirement_index as usize] = tray;
+            ams_mapping2[assignment.requirement_index as usize] = *slot;
         }
     }
     let nozzle_mapping = plate
@@ -116,6 +143,7 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
         status,
         assignments,
         ams_mapping,
+        ams_mapping2,
         nozzle_mapping,
     }
 }
@@ -255,6 +283,40 @@ mod tests {
         let beyond = reconcile_filaments(&selected, &inventory);
         assert_eq!(beyond.status, MappingStatus::Unavailable);
         assert_eq!(beyond.ams_mapping.len(), MAX_PROJECT_FILAMENTS as usize);
+    }
+
+    #[test]
+    fn pairs_each_mapped_filament_with_its_unit_and_slot() {
+        let unit = |id, slot, index, identity| AmsUnit {
+            id,
+            trays: vec![AmsTray {
+                slot,
+                ..tray(index, identity, "FFFFFFFF")
+            }],
+            ..Default::default()
+        };
+        let inventory = AmsData {
+            active_filament: None,
+            units: vec![unit(1, 2, 6, "GFA00"), unit(128, 0, 128, "GFB00")],
+        };
+        let mut selected = plate(&[("GFB00", "FFFFFFFF"), ("GFA00", "FFFFFFFF")]);
+        selected.filaments[1].index = 2;
+        let mapping = reconcile_filaments(&selected, &inventory);
+        assert_eq!(mapping.ams_mapping, [128, -1, 6]);
+        assert_eq!(
+            mapping.ams_mapping2,
+            [
+                AmsSlot {
+                    ams_id: 128,
+                    slot_id: 0
+                },
+                AmsSlot::UNUSED,
+                AmsSlot {
+                    ams_id: 1,
+                    slot_id: 2
+                },
+            ]
+        );
     }
 
     #[test]

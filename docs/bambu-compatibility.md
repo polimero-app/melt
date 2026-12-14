@@ -388,8 +388,15 @@ uses and `-1` for one it does not. A plate that uses filaments 1 and 3 of 3
 sends `[t1, -1, t3]`. The length is the project filament count from
 `slice_info.config`, or the highest filament the plate uses when the count is
 absent, and never exceeds 32; job options with longer mapping arrays are
-rejected. Bambu Studio builds the array the same way
-(`SelectMachineDialog::get_ams_mapping_result`, revision
+rejected.
+
+`ams_mapping2` has the same length and pairs each filament with the unit and
+slot that feed it, as `{"ams_id": …, "slot_id": …}`: unit 1 slot 2 is tray 6
+and `{1, 2}`, an AMS HT unit is its own tray index with slot 0 (`128` and
+`{128, 0}`), and an unused filament is `{255, 255}`. Job options may omit
+`ams_mapping2`; when present it must be as long as `ams_mapping`. Bambu Studio
+builds both arrays the same way
+(`SelectMachineDialog::get_ams_mapping_result` and `DevMapping.cpp`, revision
 `2273faba1db5df289d62bb06884547c632bb9768`).
 
 This is provisional source evidence, recorded in

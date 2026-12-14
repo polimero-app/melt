@@ -55,7 +55,9 @@ pub use identity::{
     CanonicalModel, ModelConflict, ModelDetection, ModelEntry, ModelIdentity, ModelSource, detect,
     models,
 };
-pub use mapping::{FilamentAssignment, FilamentMapping, MappingStatus, reconcile_filaments};
+pub use mapping::{
+    AmsSlot, FilamentAssignment, FilamentMapping, MappingStatus, reconcile_filaments,
+};
 pub use model_defaults::ModelDefaults;
 pub use names::{JobNames, NameError, derive_job_names, validate_remote_filename};
 pub use package::{

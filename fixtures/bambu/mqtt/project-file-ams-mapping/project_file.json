@@ -3,6 +3,11 @@
     "command": "project_file",
     "param": "Metadata/plate_1.gcode",
     "use_ams": true,
-    "ams_mapping": [5, -1, 128]
+    "ams_mapping": [5, -1, 128],
+    "ams_mapping2": [
+      { "ams_id": 1, "slot_id": 1 },
+      { "ams_id": 255, "slot_id": 255 },
+      { "ams_id": 128, "slot_id": 0 }
+    ]
   }
 }

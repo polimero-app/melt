@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 use time::{Date, Month, OffsetDateTime, Time, format_description::well_known::Rfc3339};
 
-use super::package::MAX_PROJECT_FILAMENTS;
+use super::{AmsSlot, package::MAX_PROJECT_FILAMENTS};
 use super::{
     AuthorizationMode, BedLevelingSupport, FirmwareInventory, MQTT_USERNAME, MappingStatus,
     MqttTopics, PrintStage, PrintStageEvent, Profile, RuntimeCapabilities, StorageTransport,
@@ -162,7 +162,7 @@ pub struct JobStartOptions {
     pub timelapse: bool,
     pub use_ams: bool,
     pub ams_mapping: Vec<i32>,
-    pub ams_mapping2: Vec<i32>,
+    pub ams_mapping2: Vec<AmsSlot>,
     pub nozzle_mapping: Vec<i32>,
     pub nozzle_offset_calibration: bool,
 }
@@ -746,6 +746,7 @@ impl Client {
         {
             options.use_ams = true;
             options.ams_mapping.clone_from(&mapping.ams_mapping);
+            options.ams_mapping2.clone_from(&mapping.ams_mapping2);
             if options.nozzle_mapping.is_empty() {
                 options.nozzle_mapping.clone_from(&mapping.nozzle_mapping);
             }
@@ -2717,7 +2718,14 @@ fn job_start_payload(
         );
         print.insert("md5".into(), Value::String(String::new()));
         print.insert("ams_mapping".into(), json!(options.ams_mapping));
-        print.insert("ams_mapping2".into(), json!(options.ams_mapping2));
+        print.insert(
+            "ams_mapping2".into(),
+            options
+                .ams_mapping2
+                .iter()
+                .map(|slot| json!({"ams_id": slot.ams_id, "slot_id": slot.slot_id}))
+                .collect(),
+        );
         if !options.nozzle_mapping.is_empty() {
             print.insert("nozzle_mapping".into(), json!(options.nozzle_mapping));
         }
@@ -2753,16 +2761,14 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
         })
         || (!options.use_ams
             && (!options.ams_mapping.is_empty() || !options.ams_mapping2.is_empty()))
-        || [
-            &options.ams_mapping,
-            &options.ams_mapping2,
-            &options.nozzle_mapping,
-        ]
-        .into_iter()
-        .any(|mapping| {
-            mapping.len() > MAX_PROJECT_FILAMENTS as usize
-                || mapping.iter().any(|slot| !(-1..=255).contains(slot))
-        })
+        || [&options.ams_mapping, &options.nozzle_mapping]
+            .into_iter()
+            .any(|mapping| {
+                mapping.len() > MAX_PROJECT_FILAMENTS as usize
+                    || mapping.iter().any(|slot| !(-1..=255).contains(slot))
+            })
+        || (!options.ams_mapping2.is_empty()
+            && options.ams_mapping2.len() != options.ams_mapping.len())
     {
         return Err(Error::Unsupported("requested print options"));
     }
@@ -6716,7 +6722,17 @@ mod tests {
             timelapse: true,
             use_ams: true,
             ams_mapping: vec![0, 3, -1],
-            ams_mapping2: vec![1, 0, -1],
+            ams_mapping2: vec![
+                AmsSlot {
+                    ams_id: 0,
+                    slot_id: 0,
+                },
+                AmsSlot {
+                    ams_id: 0,
+                    slot_id: 3,
+                },
+                AmsSlot::UNUSED,
+            ],
             nozzle_mapping: vec![0, 1],
             nozzle_offset_calibration: true,
             ..Default::default()
@@ -6733,6 +6749,14 @@ mod tests {
         assert_eq!(payload["print"]["timelapse"], true);
         assert_eq!(payload["print"]["use_ams"], true);
         assert_eq!(payload["print"]["ams_mapping"], json!([0, 3, -1]));
+        assert_eq!(
+            payload["print"]["ams_mapping2"],
+            json!([
+                {"ams_id": 0, "slot_id": 0},
+                {"ams_id": 0, "slot_id": 3},
+                {"ams_id": 255, "slot_id": 255},
+            ])
+        );
         assert_eq!(payload["print"]["nozzle_mapping"], json!([0, 1]));
         assert_eq!(payload["print"]["nozzle_offset_cali"], 1);
         assert_eq!(payload["print"]["url"], "brtc://emmc/models/dual.3mf");
@@ -6773,6 +6797,7 @@ mod tests {
         let options = JobStartOptions {
             use_ams: true,
             ams_mapping: mapping.ams_mapping,
+            ams_mapping2: mapping.ams_mapping2,
             ..Default::default()
         };
         let payload: Value = serde_json::from_str(
@@ -6902,6 +6927,18 @@ mod tests {
                 accepted
             );
         }
+        assert!(
+            validate_job_options(
+                &p1,
+                &JobStartOptions {
+                    use_ams: true,
+                    ams_mapping: vec![0, 1],
+                    ams_mapping2: vec![AmsSlot::UNUSED],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
 
         let h2d = Profile::new("printer.local", "SN001", true)
             .unwrap()
