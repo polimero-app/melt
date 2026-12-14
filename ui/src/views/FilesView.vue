@@ -68,6 +68,9 @@ const {
 
 const libraryFiles = defineModel<FileEntry[]>('libraryFiles', { required: true })
 
+// The error badge is a connected printer whose last job failed; it takes a new one.
+const canTakePrint = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
+
 const modelTones: Record<ModelTone, { preview: string; shape: string }> = {
   cyan: {
     preview: 'bg-linear-135 from-cyan-100 to-slate-200 dark:from-cyan-950 dark:to-slate-900',
@@ -494,10 +497,10 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
             <span class="size-1.5 shrink-0 rounded-full ring-3" :class="badgeDotClasses[badgeFor(printer.name)]"></span>
             <span class="truncate text-sm text-gray-900 dark:text-white">{{ printer.name }}</span>
           </span>
-          <span v-if="!isReachable(badgeFor(printer.name))" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
+          <span v-if="!canTakePrint(printer.name)" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
         </span>
         <Button
-          :disabled="printBusy || !isReachable(badgeFor(printer.name))"
+          :disabled="printBusy || !canTakePrint(printer.name)"
           @click="printToPrinter(printer.name)"
         >{{ t('dashboard.print') }}</Button>
       </li>

@@ -381,6 +381,8 @@ def capture(args):
         ("smart-plugs.png", "plugs", False, "plugs"),
         ("smart-plug-settings.png", "plugs", False, "plug-settings"),
         ("smart-plug-power-off.png", "plugs", False, "plug-off"),
+        ("printer-control-failed-job.png", "control", False, "failed-job"),
+        ("print-target-failed-job.png", "files", False, "print-target"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -403,6 +405,11 @@ def capture(args):
                     preparing.update(stage="detecting_heatbed_surface_foreign_objects", stageCode=74, progress={"percent": 0, "preparationPercent": 40, "currentLayer": 0, "totalLayers": 178}, timeEstimates={"elapsedSeconds": 0, "remainingSeconds": 9000, "totalSeconds": 9000})
                 if kind == "offline":
                     scenario["monitoring"][0] = {"name": "workshop", "driver": "bambu-lan", "connectionState": "offline", "stale": True}
+                if kind in ("failed-job", "print-target"):
+                    # The last job failed: the printer rests in `error` and is ready for the next one.
+                    scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
+                if kind == "print-target":
+                    scenario["library"]["entries"].append({"name": "cable-organizer.gcode", "root": "local", "path": "/samples/Models/cable-organizer.gcode", "devicePath": "/samples/Models/cable-organizer.gcode", "type": "file", "mediaType": "model", "sizeBytes": 4182913, "modifiedAt": "2026-10-12T10:45:00Z"})
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
                 context.add_init_script(script)
                 page = context.new_page()
@@ -426,8 +433,13 @@ def capture(args):
                     expect(page.get_by_role("heading", name="workshop", exact=True)).to_be_visible()
                     page.get_by_text("Public stable release is newer", exact=True).wait_for()
                     page.locator("summary").click()
-                if kind in ("idle", "printing", "preparing", "cameras", "camera-settings"):
+                if kind in ("idle", "printing", "preparing", "cameras", "camera-settings", "failed-job"):
                     page.get_by_text(re.compile(r"LIVE · (H\.264|MJPEG)$")).wait_for(timeout=20000)
+                if kind == "failed-job":
+                    expect(page.get_by_role("alert")).to_have_text(re.compile("The AMS failed to change filament"))
+                    expect(page.get_by_text("Available when idle", exact=True)).to_have_count(0)
+                    for name in ("Home all axes", "Decrease Bed target temperature", "Print cable-organizer.gcode.3mf"):
+                        expect(page.get_by_role("button", name=name, exact=True)).to_be_enabled()
                 if kind == "camera-settings":
                     page.get_by_role("button", name="Camera actions", exact=True).first.click()
                     page.get_by_role("menuitem", name="Edit camera", exact=True).click()
@@ -458,7 +470,7 @@ def capture(args):
                     dialog = page.get_by_role("alertdialog")
                     expect(dialog).to_contain_text("Printers: workshop (drying), studio (printing). Cameras: workbench.")
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('plug_set_power')")
-                if kind in ("library", "preview"):
+                if kind in ("library", "preview", "print-target"):
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                     page.wait_for_function("Array.from(document.querySelectorAll('[aria-busy]')).every(e => e.getAttribute('aria-busy') !== 'true')")
                 if kind == "library":
@@ -468,12 +480,23 @@ def capture(args):
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).click()
                     page.locator('[role="dialog"] img').wait_for()
                     page.wait_for_function("document.querySelector('[role=dialog] img')?.complete && document.querySelector('[role=dialog] img')?.naturalWidth > 0")
+                if kind == "print-target":
+                    page.locator("article").filter(has=page.locator('h3[title="cable-organizer.gcode"]')).get_by_role("button", name="More file actions", exact=True).click()
+                    page.get_by_role("menuitem", name="Print", exact=True).click()
+                    targets = page.get_by_role("dialog").get_by_role("button", name="Print", exact=True)
+                    expect(targets).to_have_count(len(state["printers"]))
+                    # The printer whose job failed is a valid target, not an offline one.
+                    expect(page.get_by_role("dialog").get_by_text("Offline", exact=True)).to_have_count(0)
+                    for index in range(len(state["printers"])):
+                        expect(targets.nth(index)).to_be_enabled()
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
                 problems.extend(f"Unsupported IPC in {filename}: {cmd}" for cmd in page.evaluate("window.__SCREENSHOT_REJECTED__"))
-                if page.get_by_role("alert").count():
+                # The failed job's own fault banner is the one alert that belongs in a capture.
+                if kind != "failed-job" and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
-                if kind in ("camera-settings", "plug-settings", "plug-off", "preview"):
+                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target"):
                     # Modals fade/slide in; capture only once settled.
                     page.wait_for_function("""() => Array.from(document.querySelectorAll('[id^="headlessui-dialog-panel-"]')).some(e => {
                         const r = e.getBoundingClientRect();

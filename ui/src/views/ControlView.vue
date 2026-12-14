@@ -17,6 +17,7 @@ import {
 } from '../drying'
 import { printStageLabel } from '../stages'
 import {
+  acceptsNewWork,
   activeFilamentMatches,
   awaitsFirstSample,
   filamentColor,
@@ -172,6 +173,7 @@ const selectedStatus = computed(() => selectedMonitor.value?.status)
 const activeHasStatus = computed(() => isReachable(activeBadge) || activeBadge === 'reconnecting' || activeBadge === 'error')
 const awaitingFirstSample = computed(() => awaitsFirstSample(activeBadge))
 const hasActiveJob = computed(() => isActiveJobState(selectedStatus.value?.state))
+const readyForWork = computed(() => acceptsNewWork(selectedStatus.value?.state))
 
 const currentStageLabel = computed(() => {
   if (!hasActiveJob.value) return undefined
@@ -528,7 +530,7 @@ const presetsAvailable = computed(() =>
 )
 
 function applyPreset(preset?: TemperaturePreset) {
-  if (!activePrinter || selectedStatus.value?.state !== 'idle') return
+  if (!activePrinter || !readyForWork.value) return
   for (const row of presetTargetRows.value) {
     // No preset means "cool down": every controllable heater goes to zero.
     const target = preset ? (row.value.kind === 'nozzle' ? preset.nozzleCelsius : preset.bedCelsius) : 0
@@ -565,7 +567,7 @@ async function homeAxes() {
   }
 }
 
-const jogDisabled = computed(() => jogBusy.value || selectedStatus.value?.state !== 'idle')
+const jogDisabled = computed(() => jogBusy.value || !readyForWork.value)
 
 function jogDistance() {
   const parsed = Number.parseFloat(stepSize.value)
@@ -1076,7 +1078,7 @@ onUnmounted(() => {
       <section class="mt-5 grid items-start gap-5 lg:grid-cols-2 min-[1180px]:grid-cols-4">
         <Card v-if="temperatureRows.length">
           <CardHeader :title="t('dashboard.temperature')" :icon="PhThermometerSimple">
-            <span v-if="capabilities?.temperatureWrite && selectedStatus?.state !== 'idle'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
+            <span v-if="capabilities?.temperatureWrite && !readyForWork" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
           </CardHeader>
           <div class="space-y-4 px-4 py-5 sm:p-6">
             <div v-for="row in temperatureRows" :key="row.key" class="flex items-center justify-between gap-3">
@@ -1085,7 +1087,7 @@ onUnmounted(() => {
                 <p class="text-sm text-gray-500 dark:text-gray-400"><span class="font-mono font-bold">{{ row.value.currentCelsius === undefined ? '—' : formatTemperature(row.value.currentCelsius) }}</span> °C <span aria-hidden="true">/</span> <span class="font-mono font-bold">{{ row.value.targetCelsius === undefined ? '—' : formatTemperature(row.value.targetCelsius) }}</span> °C</p>
               </div>
               <div v-if="capabilities?.temperatureWrite && row.value.controllable" class="flex shrink-0 items-center gap-1">
-                <IconButton variant="outline" class="!size-8 !min-h-0 !min-w-0" :disabled="selectedStatus?.state !== 'idle'" :aria-label="t('control.decreaseTemp', { sensor: temperatureLabel(row.key, row.value) })" @click="adjustTemperature(row.key, row.value, -5)"><PhMinus class="size-3.5" aria-hidden="true" /></IconButton>
+                <IconButton variant="outline" class="!size-8 !min-h-0 !min-w-0" :disabled="!readyForWork" :aria-label="t('control.decreaseTemp', { sensor: temperatureLabel(row.key, row.value) })" @click="adjustTemperature(row.key, row.value, -5)"><PhMinus class="size-3.5" aria-hidden="true" /></IconButton>
                 <input
                   type="number"
                   inputmode="numeric"
@@ -1093,12 +1095,12 @@ onUnmounted(() => {
                   :value="row.value.targetCelsius === undefined ? '' : formatTemperature(row.value.targetCelsius)"
                   :min="row.value.minimumCelsius ?? 0"
                   :max="row.value.maximumCelsius ?? temperatureMaximums[row.value.kind]"
-                  :disabled="selectedStatus?.state !== 'idle'"
+                  :disabled="!readyForWork"
                   :aria-label="t('control.setTemp', { sensor: temperatureLabel(row.key, row.value) })"
                   class="w-16 rounded-md bg-white py-1.5 text-center font-mono text-sm text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 disabled:opacity-50 dark:bg-white/5 dark:text-white dark:outline-white/10"
                   @change="setTemperature(row.key, row.value, $event)"
                 />
-                <IconButton variant="outline" class="!size-8 !min-h-0 !min-w-0" :disabled="selectedStatus?.state !== 'idle'" :aria-label="t('control.increaseTemp', { sensor: temperatureLabel(row.key, row.value) })" @click="adjustTemperature(row.key, row.value, 5)"><PhPlus class="size-3.5" aria-hidden="true" /></IconButton>
+                <IconButton variant="outline" class="!size-8 !min-h-0 !min-w-0" :disabled="!readyForWork" :aria-label="t('control.increaseTemp', { sensor: temperatureLabel(row.key, row.value) })" @click="adjustTemperature(row.key, row.value, 5)"><PhPlus class="size-3.5" aria-hidden="true" /></IconButton>
               </div>
               <p v-else-if="!row.value.controllable" class="shrink-0 text-right text-xs text-gray-500 dark:text-gray-400">{{ t('control.telemetryOnly') }}</p>
             </div>
@@ -1110,12 +1112,12 @@ onUnmounted(() => {
                 <Button
                   v-for="preset in temperaturePresets"
                   :key="preset.id"
-                  :disabled="selectedStatus?.state !== 'idle'"
+                  :disabled="!readyForWork"
                   :title="`${preset.nozzleCelsius} °C / ${preset.bedCelsius} °C`"
                   @click="applyPreset(preset)"
                 >{{ preset.name }}</Button>
                 <Button
-                  :disabled="selectedStatus?.state !== 'idle'"
+                  :disabled="!readyForWork"
                   @click="applyPreset()"
                 >{{ t('control.presetOff') }}</Button>
               </div>
@@ -1156,14 +1158,14 @@ onUnmounted(() => {
 
         <Card v-if="capabilities?.motionControl">
           <CardHeader :title="t('dashboard.motion')" :icon="PhArrowsOutCardinal">
-            <span v-if="selectedStatus?.state !== 'idle'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
+            <span v-if="!readyForWork" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
           </CardHeader>
           <div class="px-4 py-5 sm:p-6">
             <div class="mb-4 flex min-h-27 items-center justify-center gap-8">
               <div class="grid grid-cols-3 grid-rows-3 gap-1">
                 <IconButton variant="outline" class="col-start-2 row-start-1" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y+' })" @click="jog('y', 1)">Y+</IconButton>
                 <IconButton variant="outline" class="col-start-1 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X−' })" @click="jog('x', -1)">X−</IconButton>
-                <IconButton variant="outline" class="col-start-2 row-start-2" :title="t('dashboard.home')" :aria-label="t('dashboard.home')" :disabled="selectedStatus?.state !== 'idle'" @click="homeAxes"><PhHouse class="size-4" aria-hidden="true" /></IconButton>
+                <IconButton variant="outline" class="col-start-2 row-start-2" :title="t('dashboard.home')" :aria-label="t('dashboard.home')" :disabled="!readyForWork" @click="homeAxes"><PhHouse class="size-4" aria-hidden="true" /></IconButton>
                 <IconButton variant="outline" class="col-start-3 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X+' })" @click="jog('x', 1)">X+</IconButton>
                 <IconButton variant="outline" class="col-start-2 row-start-3" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y−' })" @click="jog('y', -1)">Y−</IconButton>
               </div>
@@ -1263,7 +1265,7 @@ onUnmounted(() => {
                         class="text-cyan-600 dark:text-cyan-400"
                         :title="t('filesView.printFile')"
                         :aria-label="t('filesView.printNamed', { name: file.name })"
-                        :disabled="!capabilities?.jobStart || selectedStatus?.state !== 'idle' || printPreparing || printBusy"
+                        :disabled="!capabilities?.jobStart || !readyForWork || printPreparing || printBusy"
                         @click.stop="requestPrint(file, activePrinter?.name)"
                       ><PhPlay class="size-4" aria-hidden="true" /></IconButton>
                       <IconButton
