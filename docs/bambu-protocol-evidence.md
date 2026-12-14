@@ -64,6 +64,13 @@ parser; Melt has not captured the datagram from a physical printer.
 stage identifiers. It is not scoped to a model or firmware, and no physical
 capture of these stages is checked in.
 
+`mqtt/set-fan-percent` is a hand-written `set_fan` command derived from Bambu
+Studio's builder at revision `2273faba1db5df289d62bb06884547c632bb9768`: the
+speed is a whole percentage, and Studio's only caller sends multiples of ten.
+ha-bambulab `0aedefdd16df0d101cd314c657063a55df25a55d` publishes the same unit.
+This is provisional `source` evidence; no physical printer has confirmed the
+exchange or how firmware treats other values.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

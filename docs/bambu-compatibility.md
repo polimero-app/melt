@@ -163,8 +163,9 @@ are switched together. Other reported nodes, including Work Light, remain
 separate telemetry unless live data establishes a supported control path.
 
 Legacy fan commands retain their M106 routing. Printers reporting the device
-airduct schema use `set_fan` with the reported fan index and tenths-of-percent
-speed. Dual-nozzle printers use `set_nozzle_temp` with Bambu's right/left
+airduct schema use `set_fan` with the reported fan index and a whole-percent
+speed (0–100), the unit Bambu Studio sends; Studio itself only sends multiples
+of ten. Dual-nozzle printers use `set_nozzle_temp` with Bambu's right/left
 extruder indices. Before any thermal, fan, or light mutation, Melt refreshes
 status and rejects missing or telemetry-only inventory entries.
 
