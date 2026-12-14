@@ -119,11 +119,20 @@ setting; it is never published as a frame, saved as a snapshot, or cached as
 the working transport. The reply shape (`camera/classic-liveview-reject`) is
 documentation-derived and provisional.
 
-P1S deliberately has no unconditional camera default because current community
-implementations disagree between RTSPS and the classic TLS-MJPEG transport.
-Melt probes RTSPS and then classic MJPEG within the caller's safety
-boundary, caches the successful transport in the physical camera owner, and
-keeps both disputed registry entries provisional.
+P1P, P1S, A1, A1 mini and A2L default to the classic TLS-MJPEG transport.
+Bambu Studio's per-model profiles (`C11`, `C12`, `N1`, `N2S`, `N9`) set
+`print.ipcam.liveview.local` to `local` in their base block and no later
+firmware block changes it, which settles at source level the earlier
+disagreement between community implementations about P1S. This is an
+exact-model default resting on source-derived, provisional evidence
+(`camera/classic-liveview-profiles`); no firmware line is physically
+qualified. A fresh advertisement still outranks it, and when the default
+transport cannot be opened the camera owner probes RTSPS within the caller's
+deadline and caches whichever transport worked. One-shot CLI camera commands
+open only the default transport for these models, and `camera stream --format
+h264` refuses them without contacting the printer. The two P1S registry
+entries remain visible as diagnostic-only: the port-6000 report is expired
+because the default supersedes it, and the RTSPS report is contradicted.
 
 The WebRTC adapter contains an arrival-clock RTP repair path, but it is enabled
 only by an applicable qualified firmware quirk. It assigns one 90 kHz timestamp
@@ -584,8 +593,10 @@ profile.
   storage, upload, verify, send, acceptance, and observed-start stages.
 
 Bambu Studio's exact private routing rules are not treated as facts merely
-because a model name resembles a known family. Add or change a route only with
-sanitized protocol evidence plus physical-printer qualification.
+because a model name resembles a known family. A manufacturer profile tied to
+a commit may seed a provisional exact-model default, which live observations
+and safe probes outrank. Any other route addition or change needs sanitized
+protocol evidence plus physical-printer qualification.
 
 Qualified quirks may use inclusive numeric minimum/maximum bounds, but every
 bounded rule names the exact firmware module it constrains. Suffixes such as
@@ -639,9 +650,9 @@ entries only: their rows hold the display name, model code and serial prefix
 stated by Bambu Studio's `N10` and `N11` profiles at revision
 `2273faba1db5df289d62bb06884547c632bb9768`. They belong to no model family and
 have no camera, storage, extruder-count, capability or public firmware page
-default, so both stay on the unknown/probe path. All three checked-in runtime
-quirks (two disputed P1S camera routes and P2S RTP timestamps) remain
-provisional and inactive.
+default, so both stay on the unknown/probe path. None of the three checked-in
+runtime quirks is active: the two P1S camera reports are expired and
+contradicted, and P2S RTP timestamps remains provisional.
 
 Each supported firmware line needs at least one completed row. Record the
 exact marketed model, firmware, hardware/AMS configuration, transport actually

@@ -239,12 +239,14 @@ mod tests {
         assert_eq!(selection.source, CameraSelectionSource::ModelDefault);
     }
 
+    /// The default comes from the manufacturer profile; the two superseded
+    /// community reports stay inactive in the registry.
     #[test]
-    fn provisional_p1s_conflicts_cannot_select_a_transport() {
+    fn p1s_defaults_to_the_classic_transport_without_an_active_quirk() {
         let capabilities = RuntimeCapabilities::for_model("P1S");
         let selection = select_camera_transport("printer.local", &capabilities);
-        assert_eq!(selection.source, CameraSelectionSource::Unknown);
-        assert_eq!(selection.preferred, CameraTransport::Unknown);
+        assert_eq!(selection.source, CameraSelectionSource::ModelDefault);
+        assert_eq!(selection.preferred, CameraTransport::MjpegTls);
         assert!(selection.quirk_ids.is_empty());
     }
 }

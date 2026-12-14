@@ -25,6 +25,7 @@ review, and quirk-promotion procedure in
 | `discovery-notify-broadcast-source` | Source, upstream revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | The UDP 2021 announcement is an HTTP-style `NOTIFY` with `USN`, `NT` and `Dev*.bambu.com` headers |
 | `ipcam-liveview-disabled-source` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | `print.ipcam.rtsp_url` equal to `disable` means LAN Only Liveview is switched off |
 | `camera-classic-liveview-reject` | Documentation, Open Bambu Networking revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | A refused classic live-view request is answered with an 8-byte non-JPEG payload |
+| `camera-classic-liveview-profiles` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | The P1P, P1S, A1 mini, A1 and A2L profiles name the port-6000 live-view transport for every firmware block |
 
 The transcript uses a synthetic device and zeroed file bytes. Its qualified
 confidence applies to that executable assertion, not a physical model/firmware

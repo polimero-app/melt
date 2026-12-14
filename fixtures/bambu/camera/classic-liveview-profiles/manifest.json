@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "camera-classic-liveview-profiles",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "camera",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "C11, C12, N1, N2S, N9",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/tree/2273faba1db5df289d62bb06884547c632bb9768/resources/printers",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written summary of five vendor profile files; no printer capture was used.",
+    "Keeps only the model code, marketed name, firmware block keys and the one camera field.",
+    "Contains no serials, credentials, endpoints or network identifiers.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "Bambu Studio's profiles for P1P (C11), P1S (C12), A1 mini (N1), A1 (N2S) and A2L (N9) set print.ipcam.liveview.local to \"local\", the port-6000 transport, in their base 00.00.00.00 block, and no later firmware block in those files sets that field; json_diff.cpp deep-merges the blocks, so the value holds for every listed firmware.",
+  "qualification": "Source-derived basis for the exact-model default camera transport of these five models. A fresh print.ipcam advertisement and a successful probe outrank it. Not a physical capture; no firmware line is physically qualified.",
+  "removalCondition": "Supplement with consented physical captures scoped to model and module firmware, and narrow the default for any firmware a capture shows serving RTSPS.",
+  "files": ["profiles.json"]
+}
