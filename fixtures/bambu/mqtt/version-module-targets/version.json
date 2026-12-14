@@ -1,0 +1,10 @@
+{
+  "info": {
+    "command": "get_version",
+    "module": [
+      { "name": "ota", "sw_ver": "01.00.00.00", "new_ver": "01.01.00.00", "visible": true },
+      { "name": "ams/0", "sw_ver": "00.00.06.40", "sw_new_ver": "00.00.06.49" },
+      { "name": "mc", "sw_ver": "00.00.20.00", "new_ver": "00.00.21.00" }
+    ]
+  }
+}

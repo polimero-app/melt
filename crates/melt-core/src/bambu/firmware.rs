@@ -158,6 +158,21 @@ fn named(module: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A module can list its own update target in the inventory. Bambu Studio
+/// reads `sw_new_ver`, and lets `new_ver` replace it on firmware that also
+/// sends `visible`; neither is a `FirmwareModule` field, so both are read from
+/// the keys the inventory retained.
+fn module_target(module: &FirmwareModule) -> Option<&str> {
+    let field = |key| module.unknown.get(key).and_then(Value::as_str);
+    module
+        .unknown
+        .contains_key("visible")
+        .then(|| field("new_ver"))
+        .flatten()
+        .or_else(|| field("sw_new_ver"))
+        .filter(|value| meaningful_version(value))
+}
+
 /// Builds a conservative update report from an accumulated Bambu status
 /// snapshot and the separately queried per-module inventory. An absent target
 /// is deliberately unknown: it is not proof that the printer refreshed its
@@ -166,6 +181,22 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
     let mut components = BTreeMap::new();
     let mut issues = Vec::new();
     let mut truncated = false;
+    // A report without `print` or `upgrade_state` advertises nothing there.
+    let empty = serde_json::Map::new();
+    let print = status
+        .get("print")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let upgrade = print
+        .get("upgrade_state")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let required = [print, upgrade].into_iter().any(|fields| {
+        fields
+            .get("force_upgrade")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    });
 
     for module in &inventory.modules {
         let (id, id_truncated) = bounded_provider_text(&module.name, MAX_COMPONENT_ID_BYTES);
@@ -210,35 +241,19 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
                 },
             },
         );
-    }
-
-    let Some(print) = status.get("print").and_then(Value::as_object) else {
-        return finish_report(components, issues, truncated);
-    };
-    let force_upgrade = print
-        .get("force_upgrade")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let Some(upgrade) = print.get("upgrade_state").and_then(Value::as_object) else {
-        if force_upgrade {
+        if let Some(target) = module_target(module) {
             merge_target(
                 &mut components,
-                "ota",
-                "Printer firmware",
+                &module.name,
+                label_source,
+                Some(target),
                 None,
-                None,
-                true,
+                required,
                 &mut issues,
                 &mut truncated,
             );
         }
-        return finish_report(components, issues, truncated);
-    };
-    let required = force_upgrade
-        || upgrade
-            .get("force_upgrade")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    }
 
     if let Some(entries) = upgrade.get("new_ver_list").and_then(Value::as_array) {
         for entry in entries.iter().filter_map(Value::as_object) {
@@ -871,6 +886,50 @@ mod tests {
         assert_eq!(stale.availability, FirmwareUpdateAvailability::Unknown);
     }
 
+    /// `mc` carries a `new_ver` without `visible`, which Bambu Studio does not
+    /// read as a target.
+    #[test]
+    fn update_report_reads_targets_listed_on_inventory_modules() {
+        let version: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/version-module-targets/version.json"
+        ))
+        .unwrap();
+        let inventory = FirmwareInventory::from_version_info(&version["info"]);
+        let report = update_report(&json!({}), &inventory);
+        let targets = |report: &FirmwareUpdateReport| {
+            report
+                .components
+                .iter()
+                .map(|component| {
+                    (
+                        component.id.clone(),
+                        component.available_version.clone(),
+                        component.required,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(report.availability, FirmwareUpdateAvailability::Available);
+        assert_eq!(
+            targets(&report),
+            [
+                ("ota".into(), Some("01.01.00.00".into()), false),
+                ("ams/0".into(), Some("00.00.06.49".into()), false),
+                ("mc".into(), None, false),
+            ]
+        );
+
+        let forced = update_report(&json!({"print":{"force_upgrade":true}}), &inventory);
+        assert_eq!(
+            targets(&forced),
+            [
+                ("ota".into(), Some("01.01.00.00".into()), true),
+                ("ams/0".into(), Some("00.00.06.49".into()), true),
+                ("mc".into(), None, false),
+            ]
+        );
+    }
+
     #[test]
     fn missing_bambu_advertisement_is_unknown_not_current() {
         let inventory = FirmwareInventory::from_version_info(
@@ -898,6 +957,12 @@ mod tests {
         assert_eq!(report.availability, FirmwareUpdateAvailability::Available);
         assert!(report.components[0].required);
         assert!(report.components[0].available_version.is_none());
+
+        let without_state = update_report(
+            &json!({"print":{"force_upgrade":true}}),
+            &FirmwareInventory::default(),
+        );
+        assert!(without_state.components[0].required);
     }
 
     #[test]

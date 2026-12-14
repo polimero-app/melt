@@ -87,6 +87,13 @@ is provisional `source` evidence written by hand with synthetic versions, and
 qualifies no model or firmware line. The core unit test
 `update_report_combines_installed_and_advertised_modules` exercises it.
 
+`mqtt/version-module-targets` records how the same revision reads a target
+listed on an `info.get_version` module: `sw_new_ver`, or `new_ver` only when
+the module also carries `visible`. It is provisional `source` evidence written
+by hand; the bambu-bar H3C sample that shows `new_ver` beside `visible` is a
+third-party report and qualifies nothing. The core unit test
+`update_report_reads_targets_listed_on_inventory_modules` exercises it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
@@ -119,10 +126,13 @@ maintainers do not own.
 ## Firmware-update evidence boundary
 
 Melt reads installed module versions from the LAN `info.get_version` response
-and treats only qualified fields under `print.upgrade_state` as update
-advertisements. Structured `new_ver_list` targets (each entry's `new_ver`) and
-the legacy named `*_new_version_number` fields can establish that a target is
-advertised; opaque numeric state values cannot.
+and treats only qualified fields as update advertisements. Under
+`print.upgrade_state`, structured `new_ver_list` targets (each entry's
+`new_ver`) and the legacy named `*_new_version_number` fields can establish
+that a target is advertised; opaque numeric state values cannot. In
+`info.get_version`, a module's own `sw_new_ver`, or its `new_ver` beside
+`visible`, can do the same for that module and is held to the same rules: a
+target that is not newer than the installed version stays unknown.
 
 No sanitized physical no-update capture is checked in yet. Consequently, an
 empty or missing advertisement is reported as `unknown` (“No update
