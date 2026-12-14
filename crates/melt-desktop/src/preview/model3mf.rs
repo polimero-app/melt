@@ -289,6 +289,52 @@ impl Context<'_> {
         Ok(part)
     }
 
+    /// Objects on plate 1 of a Bambu Studio or OrcaSlicer project. Empty when
+    /// the package has no usable plate data.
+    fn first_plate(&mut self) -> HashSet<u32> {
+        let Ok(xml) = archive::read(
+            &mut self.zip,
+            "Metadata/model_settings.config",
+            self.xml_remaining,
+        ) else {
+            return HashSet::new();
+        };
+        self.xml_remaining -= xml.len();
+        let mut reader = Reader::from_reader(xml.as_slice());
+        // Number and objects of the <plate> being read.
+        let mut plate: Option<(Option<u32>, HashSet<u32>)> = None;
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag)) if tag.local_name().as_ref() == "plate" => {
+                    plate = Some((None, HashSet::new()));
+                }
+                Ok(Event::Start(tag) | Event::Empty(tag))
+                    if tag.local_name().as_ref() == "metadata" =>
+                {
+                    if let Some((id, objects)) = &mut plate
+                        && let Ok(attrs) = attributes(&tag)
+                        && let Ok(value) = number(&attrs, "value")
+                    {
+                        match attrs.get("key").map(String::as_str) {
+                            Some("plater_id") => *id = Some(value),
+                            Some("object_id") if objects.len() < MAX_INSTANCES => {
+                                objects.insert(value);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Ok(Event::End(tag)) if tag.local_name().as_ref() == "plate" => {
+                    if let Some((Some(1), objects)) = plate.take() {
+                        return objects;
+                    }
+                }
+                Ok(Event::Eof) | Err(_) => return HashSet::new(),
+                _ => {}
+            }
+        }
+    }
+
     fn append(
         &mut self,
         path: &str,
@@ -372,8 +418,17 @@ pub(super) fn load(bytes: &[u8]) -> Result<Vec<Triangle>, PreviewError> {
     };
     let part = ctx.part(&root)?;
     if part.has_build {
+        // Slicer projects lay their plates out side by side; rendering all of
+        // them would shrink and scatter the models.
+        // ponytail: plates are matched by object, as upstream does, so an
+        // object with instances on several plates keeps all of them; match
+        // the plate's instance ids if that proves common.
+        let first_plate = ctx.first_plate();
+        let filter = part.build.iter().any(|item| first_plate.contains(&item.id));
         for item in &part.build {
-            ctx.append(&root, item, Transform::default(), 0)?;
+            if !filter || first_plate.contains(&item.id) {
+                ctx.append(&root, item, Transform::default(), 0)?;
+            }
         }
     } else {
         // Compatibility with simple exporters that omit <build> entirely.
@@ -451,6 +506,43 @@ mod tests {
             load(&data).unwrap(),
             vec![[[13., 0., 0.], [15., 0., 0.], [13., 2., 0.]]]
         );
+    }
+
+    #[test]
+    fn renders_only_first_plate_objects_of_slicer_projects() {
+        let model = MESH.replace(
+            "</resources></model>",
+            "<object id='1'><components><component objectid='9'/></components></object>\
+             <object id='2'><components><component objectid='9'/></components></object></resources>\
+             <build><item objectid='1'/><item objectid='2' transform='1 0 0 0 1 0 0 0 1 300 0 0'/></build></model>",
+        );
+        let plate = |id: u32, object: u32| {
+            format!(
+                "<plate><metadata key='plater_id' value='{id}'/><metadata key='plater_name' value=''/>\
+                 <model_instance><metadata key='object_id' value='{object}'/></model_instance></plate>"
+            )
+        };
+        let triangles = |config: &str| {
+            load(&package(&[
+                ("3D/3dmodel.model", &model),
+                ("Metadata/model_settings.config", config),
+            ]))
+            .unwrap()
+        };
+        let first = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let second = [[300., 0., 0.], [301., 0., 0.], [300., 1., 0.]];
+        assert_eq!(
+            triangles(&format!("<config>{}{}</config>", plate(2, 1), plate(1, 2))),
+            vec![second]
+        );
+        // No plate, a first plate naming no build item, or one cut short: everything.
+        for config in [
+            "<config><object id='1'/></config>".to_owned(),
+            format!("<config>{}</config>", plate(1, 7)),
+            format!("<config>{}", plate(1, 2).replace("</plate>", "")),
+        ] {
+            assert_eq!(triangles(&config), vec![first, second], "{config}");
+        }
     }
 
     #[test]

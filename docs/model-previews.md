@@ -78,6 +78,12 @@ is fully decoded under resource limits, and JPEG is normalized to PNG.
 3MF geometry resolves the root model through package relationships, follows
 production-extension part references inside the archive, selects build items,
 and composes component/build transforms. Nonprintable build items are skipped.
+Bambu Studio and OrcaSlicer projects lay their plates out side by side, so only
+build items of the objects that `Metadata/model_settings.config` lists on plate
+1 are rendered. When that file is missing, unreadable or has no plate 1, or
+when plate 1 names no build item, every build item is rendered. Plates are
+matched by object: an object with instances on several plates keeps all of
+them. The settings file counts against the XML budget.
 Files omitting the build section fall back to resource objects. Cycles, missing
 objects, malformed XML, invalid indices and nonfinite coordinates are rejected.
 The aggregate XML budget is 128 MiB; assembly traversal is limited to 32 levels,
