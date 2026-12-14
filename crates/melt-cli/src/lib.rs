@@ -5248,6 +5248,13 @@ fn driver_error(error: DriverError) -> AppError {
             code: "printer_unavailable",
             message: "printer request failed".into(),
         },
+        DriverError::Camera(camera @ melt_core::bambu::CameraError::LiveViewDisabled) => {
+            AppError {
+                exit_code: 2,
+                code: "invalid_printer_state",
+                message: camera.to_string(),
+            }
+        }
         DriverError::Camera(_) => AppError {
             exit_code: 1,
             code: "printer_unavailable",

@@ -97,6 +97,15 @@ configured printer and may not embed credentials. Stale or rejected
 advertisements fall through to a non-mutating probe. TLS pin and certificate
 identity failures are terminal and never cause a fallback.
 
+An advertised `rtsp_url` of `disable` is a state, not a URL: the printer has
+LAN Only Liveview switched off. While that report is fresh, the shared camera
+owner opens no camera connection and probes neither transport. The desktop
+viewer reports the preview as unavailable, and its compatibility diagnostics
+show the advertisement and name the printer setting to enable. One-shot CLI
+camera commands do not read the status report and are unaffected. This follows
+Bambu Studio's status parser; the evidence (`mqtt/ipcam-liveview-disabled`) is
+source-derived and provisional, not a physical capture.
+
 P1S deliberately has no unconditional camera default because current community
 implementations disagree between RTSPS and the classic TLS-MJPEG transport.
 Melt probes RTSPS and then classic MJPEG within the caller's safety

@@ -3993,6 +3993,10 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
             melt_core::bambu::CameraError::Pin(_)
             | melt_core::bambu::CameraError::MissingCertificate,
         ) => "cameraTlsFailed",
+        DriverError::Camera(error @ melt_core::bambu::CameraError::LiveViewDisabled) => {
+            return CommandError::of("cameraPreviewUnavailable", operation)
+                .with_detail(error.to_string());
+        }
         DriverError::Moonraker(_) | DriverError::Bambu(_) | DriverError::Camera(_) => {
             "printerOperationFailed"
         }
@@ -4313,6 +4317,17 @@ mod tests {
 
         assert_eq!(error.code, "printerTimeout");
         assert_eq!(error.operation, Some("status"));
+    }
+
+    #[test]
+    fn a_disabled_live_view_tells_the_user_which_printer_setting_to_enable() {
+        let error = operation_error(
+            drivers::DriverError::Camera(melt_core::bambu::CameraError::LiveViewDisabled),
+            Operation::CameraStream,
+        );
+
+        assert_eq!(error.code, "cameraPreviewUnavailable");
+        assert!(error.detail.unwrap().contains("LAN Only Liveview"));
     }
 
     /// The settings panel shows the model rather than accepting one, so a

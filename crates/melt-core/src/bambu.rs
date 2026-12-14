@@ -628,6 +628,10 @@ pub enum CameraError {
     Stream(#[source] io::Error),
     #[error("Bambu camera does not provide the requested encoded media")]
     UnsupportedMedia,
+    #[error(
+        "Bambu camera live view is switched off; enable LAN Only Liveview on the printer screen"
+    )]
+    LiveViewDisabled,
 }
 
 /// A real Bambu LAN camera stream, converted from whichever protocol the

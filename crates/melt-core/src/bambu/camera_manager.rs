@@ -592,6 +592,9 @@ fn open_source(
     timeout: Duration,
     selection: CameraSelection,
 ) -> Result<(Source, CameraSelection), CameraError> {
+    if selection.live_view_disabled() {
+        return Err(CameraError::LiveViewDisabled);
+    }
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| CameraError::Connect(std::io::ErrorKind::TimedOut.into()))?;
@@ -869,6 +872,27 @@ mod tests {
         drop(jpeg);
         assert!(!owner.has_subscribers_for(CameraFrameKind::Jpeg));
         drop(h264);
+    }
+
+    /// A probe could end in a connection error or a stream, never this error.
+    #[test]
+    fn a_disabled_live_view_advertisement_fails_without_probing() {
+        let profile = Profile::new("127.0.0.1", "SN001", true).unwrap();
+        let mut capabilities = RuntimeCapabilities::for_model("H2D");
+        capabilities.observations.merge_status(
+            &serde_json::json!({"print": {"ipcam": {"rtsp_url": "disable"}}}),
+            true,
+        );
+
+        let result = CameraManager::default().subscribe(
+            &profile,
+            Some("access-code"),
+            None,
+            Duration::from_secs(2),
+            CameraFrameKind::Jpeg,
+            Some(&capabilities),
+        );
+        assert!(matches!(result, Err(CameraError::LiveViewDisabled)));
     }
 
     fn external(id: &str, port: u16) -> ResolvedCamera {

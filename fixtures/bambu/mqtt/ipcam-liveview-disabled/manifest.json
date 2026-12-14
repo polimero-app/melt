@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "ipcam-liveview-disabled-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceManager.cpp#L3708-L3712",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written from the upstream status parser; no printer capture was used.",
+    "Contains no serials, credentials, endpoints or network identifiers.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "Bambu Studio reads print.ipcam.rtsp_url equal to \"disable\" as LAN Only Liveview switched off (LVL_Disable) rather than as a stream URL, and MediaPlayCtrl.cpp then refuses LAN playback and asks the user to turn live view on at the printer screen.",
+  "qualification": "Source-derived regression input for camera negotiation. It is not a physical capture and is not scoped to a model or module firmware.",
+  "removalCondition": "Supplement with consented physical captures showing the field before and after the printer toggle, scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["report.json"]
+}
