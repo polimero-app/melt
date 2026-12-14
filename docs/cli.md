@@ -201,7 +201,8 @@ before selection.
 When a Bambu printer answers the camera request with its live-view rejection
 instead of an image, the command fails with `invalid_printer_state` (exit 2)
 and a message naming the LAN Only Liveview printer setting; no image file is
-written.
+written. An access code that the printer's RTSPS server refused is reported as
+a camera failure instead, without that hint.
 
 Stream commands serve `http://127.0.0.1:<port>/stream` while the process stays
 running, optionally bounded by `--duration`. The CLI HTTP server permits one

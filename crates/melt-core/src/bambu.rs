@@ -742,6 +742,7 @@ pub fn open_mjpeg_stream(
 ///
 /// A TLS pin or certificate-identity failure is a security signal, not
 /// evidence that the printer lacks a transport, so it ends the attempt.
+/// When both transports fail, the failure that says more is reported.
 fn open_with_fallback<T>(
     preferred: impl FnOnce() -> Result<T, CameraError>,
     fallback: impl FnOnce() -> Result<T, CameraError>,
@@ -749,7 +750,26 @@ fn open_with_fallback<T>(
     match preferred() {
         Ok(stream) => Ok(stream),
         Err(error @ (CameraError::Pin(_) | CameraError::Identity)) => Err(error),
-        Err(_) => fallback(),
+        Err(first) => fallback().map_err(|second| {
+            if failure_rank(&first) > failure_rank(&second) {
+                first
+            } else {
+                second
+            }
+        }),
+    }
+}
+
+/// Orders the failures of a two-transport attempt by what they explain. A
+/// printer whose port 6000 is the file service rejects the classic handshake
+/// whatever the access code is, so that rejection must not hide credentials
+/// the RTSPS server refused. The rejection in turn says more than a port
+/// that did not answer.
+fn failure_rank(error: &CameraError) -> u8 {
+    match error {
+        CameraError::Authentication(_) => 2,
+        CameraError::LiveViewRejected => 1,
+        _ => 0,
     }
 }
 
@@ -1147,6 +1167,37 @@ mod tests {
             ))
         };
         assert!(matches!(open_with_fallback(refused, || Ok(())), Ok(())));
+    }
+
+    #[test]
+    fn a_refused_access_code_is_not_reported_as_a_live_view_rejection() {
+        let refused_code = || {
+            Err::<(), _>(CameraError::Authentication(
+                io::ErrorKind::PermissionDenied.into(),
+            ))
+        };
+        let closed_port = || {
+            Err::<(), _>(CameraError::Connect(
+                io::ErrorKind::ConnectionRefused.into(),
+            ))
+        };
+        let rejected = || Err::<(), _>(CameraError::LiveViewRejected);
+
+        // RTSPS refused the access code, then port 6000 rejected the handshake.
+        assert!(matches!(
+            open_with_fallback(refused_code, rejected),
+            Err(CameraError::Authentication(_))
+        ));
+        // RTSPS is not listening, as when live view is switched off.
+        assert!(matches!(
+            open_with_fallback(closed_port, rejected),
+            Err(CameraError::LiveViewRejected)
+        ));
+        // A classic-first printer keeps its rejection when RTSPS is closed.
+        assert!(matches!(
+            open_with_fallback(rejected, closed_port),
+            Err(CameraError::LiveViewRejected)
+        ));
     }
 
     #[test]

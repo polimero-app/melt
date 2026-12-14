@@ -119,6 +119,16 @@ setting; it is never published as a frame, saved as a snapshot, or cached as
 the working transport. The reply shape (`camera/classic-liveview-reject`) is
 documentation-derived and provisional.
 
+When neither transport opens, the failure that explains more is reported. A
+port-6000 file service is reported to reject the classic handshake whatever
+the access code is, so an access code that the RTSPS server refused is
+reported as a camera authentication failure, never as that rejection. The
+rejection in turn outlives a port that did not answer, such as RTSPS on a
+classic-only printer. Upstream notes and clients describe a printer with live
+view switched off as closing port 322, or read an RTSP 404, 454 or 503 as that
+state; none describes it refusing credentials. This is unverified on a
+physical printer.
+
 P1P, P1S, A1, A1 mini and A2L default to the classic TLS-MJPEG transport.
 Bambu Studio's per-model profiles (`C11`, `C12`, `N1`, `N2S`, `N9`) set
 `print.ipcam.liveview.local` to `local` in their base block and no later

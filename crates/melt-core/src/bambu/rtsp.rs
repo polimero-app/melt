@@ -79,11 +79,17 @@ fn open(
     .map_err(camera_error)
 }
 
-/// Bambu has always reported every RTSP failure as a stream failure; keep
-/// that contract.
+/// Bambu has always reported RTSP failures as stream failures; keep that
+/// contract for all but refused credentials. Only that variant lets the
+/// camera fallback tell a wrong access code from a printer that is not
+/// serving live view.
 fn camera_error(error: RtspError) -> CameraError {
     match error {
         RtspError::Io(error) => CameraError::Stream(error),
+        refused @ RtspError::Authentication => CameraError::Authentication(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            refused.to_string(),
+        )),
         other => stream_error(&other.to_string()),
     }
 }
@@ -101,4 +107,21 @@ fn map_transport_error(error: transport::Error) -> CameraError {
 
 fn stream_error(message: &str) -> CameraError {
     CameraError::Stream(io::Error::other(message.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refused_credentials_stay_distinct_from_other_rtsp_failures() {
+        assert!(matches!(
+            camera_error(RtspError::Authentication),
+            CameraError::Authentication(_)
+        ));
+        assert!(matches!(
+            camera_error(RtspError::DigestRequired),
+            CameraError::Stream(_)
+        ));
+    }
 }
