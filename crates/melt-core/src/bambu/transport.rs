@@ -1011,7 +1011,7 @@ impl Client {
         self.command_accepted(
             access_code,
             fingerprint,
-            gcode_payload(&format!("G91\nG1 {}\nG90", movement.join(" "))),
+            gcode_payload(&jog_gcode(&movement.join(" "))),
         )
     }
 
@@ -2555,6 +2555,16 @@ fn set_fan_payload(index: u8, speed_percent: u8) -> String {
         }
     })
     .to_string()
+}
+
+/// Wraps a relative move in Bambu Studio's manual-move guards: save the
+/// soft-endstop state, enable the endstops on every axis, save the reference
+/// mode, move, then restore both. The guard lines are Studio's own text,
+/// trailing spaces included.
+fn jog_gcode(movement: &str) -> String {
+    format!(
+        "M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 {movement}\nM1002 pop_ref_mode\nM211 R"
+    )
 }
 
 /// Chooses the command for the fan protocol this firmware actually reports.
@@ -6451,6 +6461,14 @@ mod tests {
         assert_eq!(nozzle["print"]["command"], "set_nozzle_temp");
         assert_eq!(nozzle["print"]["extruder_index"], 1);
         assert_eq!(nozzle["print"]["target_temp"], 235);
+    }
+
+    #[test]
+    fn jogs_run_inside_the_manufacturer_soft_endstop_and_reference_mode_guards() {
+        assert_eq!(
+            jog_gcode("X1.000 Z-2.500 F1500"),
+            "M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 X1.000 Z-2.500 F1500\nM1002 pop_ref_mode\nM211 R"
+        );
     }
 
     #[test]
