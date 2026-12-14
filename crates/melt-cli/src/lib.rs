@@ -1989,6 +1989,15 @@ fn require_confirmation(
     Ok(())
 }
 
+/// States that accept a new job, motion or a temperature target. A job that
+/// failed leaves both drivers in `Error` with the device ready, and `Status`
+/// cannot tell that from a device fault, so a faulted printer's own refusal of
+/// the command is the backstop.
+const READY_FOR_WORK: [melt_core::moonraker::PrinterState; 2] = [
+    melt_core::moonraker::PrinterState::Idle,
+    melt_core::moonraker::PrinterState::Error,
+];
+
 fn require_state(
     command: &str,
     printer: &ResolvedPrinter,
@@ -4405,7 +4414,7 @@ fn job_action(
         },
     };
     let allowed = match action {
-        "start" => &[melt_core::moonraker::PrinterState::Idle][..],
+        "start" => &READY_FOR_WORK[..],
         "pause" => &[melt_core::moonraker::PrinterState::Printing][..],
         "resume" => &[melt_core::moonraker::PrinterState::Paused][..],
         "cancel" => &[
@@ -4585,11 +4594,7 @@ fn temperature_set(
         Ok(printer) => printer,
         Err(error) => return write_error("temperature set", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "temperature set",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("temperature set", &printer, &READY_FOR_WORK) {
         return write_error("temperature set", format, error, out, err);
     }
     if let Err(code) = require_confirmation(
@@ -4696,11 +4701,7 @@ fn motion_home(
         Ok(printer) => printer,
         Err(error) => return write_error("motion home", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "motion home",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("motion home", &printer, &READY_FOR_WORK) {
         return write_error("motion home", format, error, out, err);
     }
     let all_axes_note = bambu_home_note(printer.driver_kind, &axes);
@@ -4815,11 +4816,7 @@ fn motion_jog(
         Ok(printer) => printer,
         Err(error) => return write_error("motion jog", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "motion jog",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("motion jog", &printer, &READY_FOR_WORK) {
         return write_error("motion jog", format, error, out, err);
     }
     if let Err(code) = require_confirmation(
@@ -6557,6 +6554,54 @@ mod tests {
             error.message,
             "printer request failed: Must home axis first"
         );
+    }
+
+    #[test]
+    fn a_failed_job_does_not_block_new_work_but_an_active_one_does() {
+        use std::io::{BufRead, BufReader};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for body in [
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error","message":"Move out of range"}}}}"#,
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"paused"}}}}"#,
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let timeout = Duration::from_secs(2);
+        let profile =
+            moonraker::Profile::new(&format!("http://{address}"), false, timeout).unwrap();
+        let printer = ResolvedPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(profile),
+            driver_kind: drivers::Driver::Moonraker,
+            access_code: None,
+            tls_fingerprint: None,
+            timeout,
+        };
+
+        assert!(require_state("jobs start", &printer, &READY_FOR_WORK).is_ok());
+        let busy = require_state("jobs start", &printer, &READY_FOR_WORK).unwrap_err();
+
+        server.join().unwrap();
+        assert_eq!(busy.code, "invalid_printer_state");
+        assert_eq!(busy.exit_code, 2);
     }
 
     #[test]
