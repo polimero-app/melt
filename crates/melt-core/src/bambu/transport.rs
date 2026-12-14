@@ -3170,6 +3170,7 @@ fn parse_status_value_with_capabilities(
     };
     Ok(Status {
         state,
+        job_completed: reported_state == Some("FINISH"),
         temperatures,
         job,
         progress,
@@ -6821,6 +6822,10 @@ mod tests {
         .unwrap();
         assert_eq!(resting.state, PrinterState::Idle);
         assert!(resting.errors.is_empty());
+        assert!(!resting.job_completed);
+        let finished = parse_status(br#"{"print":{"gcode_state":"FINISH"}}"#).unwrap();
+        assert_eq!(finished.state, PrinterState::Idle);
+        assert!(finished.job_completed);
 
         for code in USER_CANCEL_CODES {
             let report = format!(r#"{{"print":{{"gcode_state":"FAILED","print_error":{code}}}}}"#);

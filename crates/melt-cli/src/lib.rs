@@ -5695,6 +5695,7 @@ mod tests {
     fn sample_status() -> moonraker::Status {
         moonraker::Status {
             state: moonraker::PrinterState::Printing,
+            job_completed: false,
             temperatures: Some(moonraker::Temperatures {
                 nozzle: Some(moonraker::Temperature {
                     current_celsius: 212.5,

@@ -1791,6 +1791,39 @@ fn update_presence_cache(
     }
 }
 
+/// What a status change is worth announcing. Completion needs a job that ran
+/// to its end: a cancelled job lands in `Idle` as well and announces nothing.
+fn notification_kind(
+    preferences: &NotificationPreferences,
+    old: &MonitorEntry,
+    new: &MonitorEntry,
+) -> Option<&'static str> {
+    let old_state = old.status.as_ref().map(|status| status.state);
+    let new_state = new.status.as_ref().map(|status| status.state);
+    if preferences.completion
+        && matches!(
+            old_state,
+            Some(moonraker::PrinterState::Printing | moonraker::PrinterState::Paused)
+        )
+        && new_state == Some(moonraker::PrinterState::Idle)
+        && new
+            .status
+            .as_ref()
+            .is_some_and(|status| status.job_completed)
+    {
+        Some("completion")
+    } else if preferences.failure
+        && new_state == Some(moonraker::PrinterState::Error)
+        && old_state != new_state
+    {
+        Some("failure")
+    } else if preferences.disconnection && old.error.is_none() && new.error.is_some() {
+        Some("disconnection")
+    } else {
+        None
+    }
+}
+
 fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
     let current = state
         .entries
@@ -1815,27 +1848,7 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
         let Some(old) = previous.get(name) else {
             continue;
         };
-        let old_state = old.status.as_ref().map(|status| status.state);
-        let new_state = entry.status.as_ref().map(|status| status.state);
-        let kind = if preferences.completion
-            && matches!(
-                old_state,
-                Some(moonraker::PrinterState::Printing | moonraker::PrinterState::Paused)
-            )
-            && new_state == Some(moonraker::PrinterState::Idle)
-        {
-            Some("completion")
-        } else if preferences.failure
-            && new_state == Some(moonraker::PrinterState::Error)
-            && old_state != new_state
-        {
-            Some("failure")
-        } else if preferences.disconnection && old.error.is_none() && entry.error.is_some() {
-            Some("disconnection")
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
+        if let Some(kind) = notification_kind(&preferences, old, entry) {
             let _ = app.emit(
                 "printer-notification",
                 NotificationEvent {
@@ -4482,6 +4495,65 @@ mod tests {
             &[entry("t4", true)],
             start + Duration::from_secs(10) + STATUS_CACHE_HEARTBEAT,
         ));
+    }
+
+    #[test]
+    fn only_a_completed_job_announces_completion() {
+        let bodies = [
+            r#"{"result":{"status":{"print_stats":{"state":"printing"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"complete"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"cancelled"}}}}"#,
+            r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error"}}}}"#,
+        ];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for body in bodies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let profile = drivers::Profile::Moonraker(
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(2))
+                .unwrap(),
+        );
+        let [printing, completed, cancelled, failed] = bodies.map(|_| MonitorEntry {
+            name: "printer".into(),
+            driver: "moonraker".into(),
+            status: Some(drivers::status(&profile, None, None).unwrap()),
+            error: None,
+            stale: false,
+            connection_state: MonitorConnectionState::Live,
+            observed_at: None,
+        });
+        server.join().unwrap();
+        let preferences = super::NotificationPreferences::default();
+
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &completed),
+            Some("completion")
+        );
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &cancelled),
+            None
+        );
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &failed),
+            Some("failure")
+        );
     }
 
     #[test]

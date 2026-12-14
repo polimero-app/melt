@@ -1796,6 +1796,12 @@ impl Extensions {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: PrinterState,
+    /// The last job ran to completion (Bambu `FINISH`, Klipper `complete`).
+    /// A cancelled job reads as `Idle` too; this is what tells them apart.
+    // ponytail: one in-process bit for the completion notification, kept off
+    // the wire. Reporting how a job ended needs a job outcome model.
+    #[serde(skip)]
+    pub job_completed: bool,
     pub temperatures: Option<Temperatures>,
     pub job: Option<Job>,
     pub progress: Option<Progress>,
@@ -2064,6 +2070,9 @@ impl Status {
 
         Self {
             state,
+            job_completed: object(&status, "print_stats")
+                .and_then(|object| string(object, "state"))
+                .is_some_and(|state| state.eq_ignore_ascii_case("complete")),
             temperatures,
             job: active.then(|| map_job(&status)).flatten(),
             progress: active.then_some(progress).flatten(),
@@ -2760,6 +2769,23 @@ mod tests {
                 message: "temperature data unavailable",
             },]
         );
+    }
+
+    #[test]
+    fn only_a_completed_job_reports_completion() {
+        let (host, _requests, server) = scripted_server(vec![
+            r#"{"result":{"status":{"print_stats":{"state":"complete"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"cancelled"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"standby"}}}}"#,
+        ]);
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        for completed in [true, false, false] {
+            let status = client.status(None).unwrap();
+            assert_eq!(status.state, PrinterState::Idle);
+            assert_eq!(status.job_completed, completed);
+        }
+        server.join().unwrap();
     }
 
     #[test]
