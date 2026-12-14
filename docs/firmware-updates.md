@@ -1,6 +1,6 @@
 # Firmware update evidence
 
-Last-updated: 2026-10-12
+Last-updated: 2026-12-14
 
 Melt's firmware check is read-only. It compares installed versions with
 printer-local and optional public evidence, but it does not download a package,
@@ -11,9 +11,13 @@ start an upgrade, or log in to Bambu Cloud.
 Each component carries the exact bounded version observations used to derive
 the compatibility fields shown by older clients:
 
-- `Installed` — Bambu `info.get_version` inventory.
-- `PrinterAdvertised` — Bambu `print.upgrade_state`; for Bambu this is the only
-  source that can populate legacy `availableVersion` or `required` fields.
+- `Installed` — Bambu `info.get_version` inventory. When the inventory has no
+  version for a module, the `cur_ver` of its `new_ver_list` entry stands in and
+  is recorded with the `bambuLanAdvertisement` source.
+- `PrinterAdvertised` — Bambu `print.upgrade_state`: the `new_ver` of each
+  `new_ver_list` entry (`name`, `cur_ver`, `new_ver`) and the legacy named
+  `*_new_version_number` fields. For Bambu this is the only source that can
+  populate legacy `availableVersion` or `required` fields.
 - `DeviceCatalogue` — the read-only Bambu `upgrade.get_history` response.
 - `PublicStable` — the latest stable-looking version from an allowlisted
   official Bambu model page, when explicitly enabled.
