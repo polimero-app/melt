@@ -372,6 +372,7 @@ def capture(args):
         ("firmware-software.png", "printers", False, "firmware"),
         ("printer-control-idle.png", "control", False, "idle"),
         ("printer-control-printing.png", "control", True, "printing"),
+        ("printer-control-preparing.png", "control", False, "preparing"),
         ("printer-control-compact.png", "control", False, "compact"),
         ("cameras.png", "cameras", False, "cameras"),
         ("camera-settings.png", "cameras", False, "camera-settings"),
@@ -396,6 +397,10 @@ def capture(args):
                 if kind == "compact":
                     # A1 mini-style printer: the chamber is a read-only reading with no target.
                     scenario["monitoring"][0]["status"]["controls"]["temperatures"]["chamber"] = {"kind": "chamber", "currentCelsius": 5, "controllable": False}
+                if kind == "preparing":
+                    # Job start: the plate is still empty and the printer reports a preparation stage.
+                    preparing = scenario["monitoring"][0]["status"] = copy.deepcopy(scenario["monitoring"][1]["status"])
+                    preparing.update(stage="detecting_heatbed_surface_foreign_objects", stageCode=74, progress={"percent": 0, "preparationPercent": 40, "currentLayer": 0, "totalLayers": 178}, timeEstimates={"elapsedSeconds": 0, "remainingSeconds": 9000, "totalSeconds": 9000})
                 if kind == "offline":
                     scenario["monitoring"][0] = {"name": "workshop", "driver": "bambu-lan", "connectionState": "offline", "stale": True}
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
@@ -421,12 +426,14 @@ def capture(args):
                     expect(page.get_by_role("heading", name="workshop", exact=True)).to_be_visible()
                     page.get_by_text("Public stable release is newer", exact=True).wait_for()
                     page.locator("summary").click()
-                if kind in ("idle", "printing", "cameras", "camera-settings"):
+                if kind in ("idle", "printing", "preparing", "cameras", "camera-settings"):
                     page.get_by_text(re.compile(r"LIVE · (H\.264|MJPEG)$")).wait_for(timeout=20000)
                 if kind == "camera-settings":
                     page.get_by_role("button", name="Camera actions", exact=True).first.click()
                     page.get_by_role("menuitem", name="Edit camera", exact=True).click()
                     page.locator("#camera-form").wait_for()
+                if kind == "preparing":
+                    expect(page.get_by_text("Detecting foreign objects on heatbed")).to_be_visible()
                 if kind == "compact":
                     expect(page.get_by_role("button", name=re.compile("^workshop"))).to_be_visible()
                     expect(page.get_by_role("button", name="Select printer")).to_have_count(0)
