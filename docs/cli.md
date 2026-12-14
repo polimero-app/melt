@@ -135,7 +135,9 @@ Device paths use a root prefix: `sdcard:/part.gcode.3mf` for Bambu or
 which physical media a printer uses. Upload's optional destination defaults
 to the driver's root plus the local filename; a directory destination appends
 that filename. The built-in upload help currently shows the destination as
-required, while the implementation accepts its omission.
+required, while the implementation accepts its omission. Moonraker listings
+omit entries whose name starts with a dot, such as the `.thumbs` thumbnail
+cache; an explicit path still reaches them.
 
 Preflight does not upload or start a print. CLI `jobs start` uses a file already
 on the printer; it does not take a local file. The desktop adds a staged

@@ -306,6 +306,19 @@ impl Client {
         device_path: &str,
         recursive: bool,
     ) -> Result<FileList, Error> {
+        let mut list = self.file_list_with_hidden(access_code, device_path, recursive)?;
+        // Moonraker keeps thumbnails (`.thumbs`) and other housekeeping in
+        // dot-entries.
+        list.entries.retain(|entry| !entry.name.starts_with('.'));
+        Ok(list)
+    }
+
+    fn file_list_with_hidden(
+        &self,
+        access_code: Option<&str>,
+        device_path: &str,
+        recursive: bool,
+    ) -> Result<FileList, Error> {
         let device_path = normalize_device_path(device_path)?;
         let mut entries: Vec<FileEntry> =
             if recursive {
@@ -688,7 +701,7 @@ impl Client {
         parent: &str,
         filename: &str,
     ) -> Result<Option<FileEntryType>, Error> {
-        match self.file_list(access_code, parent, false) {
+        match self.file_list_with_hidden(access_code, parent, false) {
             Ok(listing) => Ok(listing
                 .entries
                 .into_iter()
@@ -2844,6 +2857,22 @@ mod tests {
         assert_eq!(listing.entries[0].device_path, "gcodes:/cube.gcode");
         assert_eq!(listing.entries[1].device_path, "gcodes:/models");
         assert_eq!(listing.entries[0].size_bytes, Some(12));
+    }
+
+    #[test]
+    fn file_listing_hides_dot_entries_but_upload_still_sees_them() {
+        let directory = r#"{"result":{"dirs":[{"dirname":".thumbs"},{"dirname":"models"}],"files":[{"filename":".cube.gcode","size":12}]}}"#;
+        let (host, _requests, server) = scripted_server(vec![directory, directory]);
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        let listing = client.file_list(None, "/", false).unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let upload = client.upload_file(None, &source, "/.cube.gcode", false);
+
+        server.join().unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].device_path, "gcodes:/models");
+        assert!(matches!(upload, Err(Error::FileAlreadyExists)));
     }
 
     #[test]
