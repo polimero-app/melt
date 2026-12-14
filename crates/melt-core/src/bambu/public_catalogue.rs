@@ -89,7 +89,8 @@ pub fn public_catalogue_urls(model: CanonicalModel) -> &'static [&'static str] {
             "https://bambulab.com/en-us/support/firmware-download/h2c",
             "https://wiki.bambulab.com/en/h2c/manual/h2c-firmware-release-history",
         ],
-        CanonicalModel::Unknown => &[],
+        // No download page has been checked for the H3C or P3C.
+        CanonicalModel::H3C | CanonicalModel::P3C | CanonicalModel::Unknown => &[],
     }
 }
 
@@ -567,7 +568,10 @@ mod tests {
         for model in models {
             assert_eq!(
                 public_catalogue_url(model).is_some(),
-                model != CanonicalModel::Unknown,
+                !matches!(
+                    model,
+                    CanonicalModel::H3C | CanonicalModel::P3C | CanonicalModel::Unknown
+                ),
                 "{model:?} has no official catalogue page"
             );
             for fallback in public_catalogue_urls(model).iter().skip(1) {

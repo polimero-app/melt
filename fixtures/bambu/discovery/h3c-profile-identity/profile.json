@@ -1,0 +1,8 @@
+{
+  "00.00.00.00": {
+    "display_name": "Bambu Lab H3C",
+    "model_id": "N10",
+    "sn_prefix": "32X",
+    "printer_type": "N10"
+  }
+}

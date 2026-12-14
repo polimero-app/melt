@@ -11,6 +11,7 @@ pub enum CanonicalModel {
     P1P,
     P1S,
     P2S,
+    P3C,
     X1,
     X1Carbon,
     X1E,
@@ -19,6 +20,7 @@ pub enum CanonicalModel {
     H2DPro,
     H2S,
     H2C,
+    H3C,
     #[default]
     Unknown,
 }
@@ -110,6 +112,23 @@ const MODELS: &[ModelEntry] = &[
         aliases: &[],
         product_name: "Bambu Lab A2L",
         sn_prefix: "26A",
+    },
+    // N10 and N11 are identity rows only. Bambu Studio's profiles name them;
+    // no H3 or P3 family default is evidenced, so both stay on the
+    // unknown/probe path.
+    ModelEntry {
+        canonical: CanonicalModel::H3C,
+        code: "N10",
+        aliases: &[],
+        product_name: "Bambu Lab H3C",
+        sn_prefix: "32X",
+    },
+    ModelEntry {
+        canonical: CanonicalModel::P3C,
+        code: "N11",
+        aliases: &[],
+        product_name: "Bambu Lab P3C",
+        sn_prefix: "331",
     },
     // O1C and O1C2 are the same marketed printer and share a serial prefix.
     // Bambu's own loader keeps whichever it indexed first; nothing in Melt
@@ -492,6 +511,51 @@ mod tests {
         );
     }
 
+    /// The H3C and P3C rows rest only on the identity strings in Bambu
+    /// Studio's `N10` and `N11` profiles, so they resolve the model and
+    /// leave every family-keyed default unknown.
+    #[test]
+    fn recognises_h3c_and_p3c_as_identity_rows_without_family_defaults() {
+        for (profile, canonical, suffix) in [
+            (
+                include_str!(
+                    "../../../../fixtures/bambu/discovery/h3c-profile-identity/profile.json"
+                ),
+                CanonicalModel::H3C,
+                "H3C",
+            ),
+            (
+                include_str!(
+                    "../../../../fixtures/bambu/discovery/p3c-profile-identity/profile.json"
+                ),
+                CanonicalModel::P3C,
+                "P3C",
+            ),
+        ] {
+            let profile: serde_json::Value = serde_json::from_str(profile).unwrap();
+            let profile = &profile["00.00.00.00"];
+            let text = |field: &str| profile[field].as_str().unwrap().to_owned();
+            for name in [text("model_id"), text("display_name"), suffix.to_owned()] {
+                let identity = ModelIdentity::parse(name.as_str());
+                assert_eq!(identity.canonical, canonical, "{name}");
+                assert_eq!(identity.family, ModelFamily::Unknown, "{name}");
+            }
+            let serial = format!("{}00000000000", text("sn_prefix"));
+            assert_eq!(ModelIdentity::from_serial(&serial).canonical, canonical);
+
+            let defaults = crate::bambu::RuntimeCapabilities::for_model(&text("model_id"));
+            assert_eq!(defaults.camera, crate::bambu::CameraTransport::Unknown);
+            assert_eq!(
+                defaults.storage_transport,
+                crate::bambu::StorageTransport::Unknown
+            );
+            assert!(defaults.storage_volumes.is_empty());
+            assert_eq!(defaults.extruder_count, None);
+            assert_eq!(defaults.ams_supported, None);
+            assert!(defaults.model_defaults.is_none());
+        }
+    }
+
     #[test]
     fn derives_the_family_from_the_canonical_model_not_the_code() {
         assert_eq!(ModelIdentity::parse("C12").family, ModelFamily::P1);
@@ -525,9 +589,10 @@ mod tests {
             );
             assert_eq!(entry.canonical.display_name(), entry.product_name);
             assert_ne!(entry.canonical, CanonicalModel::Unknown);
-            assert_ne!(
-                ModelIdentity::parse(entry.code).family,
-                ModelFamily::Unknown,
+            // Only the H3C and P3C identity rows have no family.
+            assert_eq!(
+                ModelIdentity::parse(entry.code).family == ModelFamily::Unknown,
+                matches!(entry.canonical, CanonicalModel::H3C | CanonicalModel::P3C),
                 "{}",
                 entry.code
             );
