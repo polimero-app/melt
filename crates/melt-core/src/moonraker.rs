@@ -35,6 +35,12 @@ pub const DEFAULT_PORT: u16 = 7125;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_RESPONSE_BYTES: u64 = 8 << 20;
 const MIN_TRANSFER_BYTES_PER_SECOND: u64 = 64 << 10;
+/// Klipper answers homing and print pause, resume and cancel only once the
+/// G-code or macro has finished, so those requests outlast a network round
+/// trip.
+// ponytail: fixed ceiling; a homing sequence or macro that runs longer still
+// times out while the printer carries on.
+const LONG_COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -482,17 +488,17 @@ impl Client {
     }
 
     pub fn job_pause(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/pause", &[], access_code)?;
+        self.post_long("printer/print/pause", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Paused)
     }
 
     pub fn job_resume(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/resume", &[], access_code)?;
+        self.post_long("printer/print/resume", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Printing)
     }
 
     pub fn job_cancel(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/cancel", &[], access_code)?;
+        self.post_long("printer/print/cancel", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Idle)
     }
 
@@ -563,7 +569,7 @@ impl Client {
             gcode.push(' ');
             gcode.push(axis.letter());
         }
-        self.gcode(access_code, &gcode)?;
+        self.post_long("printer/gcode/script", &[("script", gcode)], access_code)?;
         Ok(MotionResult {
             state: MotionState::Accepted,
         })
@@ -639,6 +645,23 @@ impl Client {
     ) -> Result<(), Error> {
         self.json_request::<Value>(Method::POST, endpoint, query, access_code)
             .map(|_| ())
+    }
+
+    fn post_long(
+        &self,
+        endpoint: &str,
+        query: &[(&str, String)],
+        access_code: Option<&str>,
+    ) -> Result<(), Error> {
+        let timeout = self.profile.timeout.max(LONG_COMMAND_TIMEOUT);
+        self.json_request_with_timeout::<Value>(
+            Method::POST,
+            endpoint,
+            query,
+            access_code,
+            Some(timeout),
+        )
+        .map(|_| ())
     }
 
     fn remote_file_type(
@@ -2780,6 +2803,39 @@ mod tests {
     }
 
     #[test]
+    fn homing_and_print_control_wait_for_klipper_beyond_the_profile_timeout() {
+        type LongOperation = fn(&Client) -> Result<(), Error>;
+        let cases: [(Vec<&'static str>, LongOperation); 3] = [
+            (vec![r#"__slow__{"result":"ok"}"#], |client| {
+                client.motion_home(None, &[Axis::X]).map(|_| ())
+            }),
+            (
+                vec![
+                    r#"__slow__{"result":"ok"}"#,
+                    r#"{"result":{"status":{"print_stats":{"state":"paused"}}}}"#,
+                ],
+                |client| client.job_pause(None).map(|_| ()),
+            ),
+            (
+                vec![
+                    r#"__slow__{"result":"ok"}"#,
+                    r#"{"result":{"status":{"print_stats":{"state":"printing"}}}}"#,
+                ],
+                |client| client.job_resume(None).map(|_| ()),
+            ),
+        ];
+
+        for (bodies, operation) in cases {
+            let (host, _requests, server) = scripted_server(bodies);
+            let profile = Profile::new(&host, false, Duration::from_millis(250)).unwrap();
+            let client = Client::new(profile).unwrap();
+
+            operation(&client).unwrap();
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
     fn profile_request_timeout_is_classified_as_timeout() {
         let (host, server) = stalling_server();
         let profile = Profile::new(&host, false, Duration::from_millis(20)).unwrap();
@@ -2988,6 +3044,11 @@ mod tests {
                 let (status, body) = body
                     .strip_prefix("__201__")
                     .map_or(("200 OK", body), |body| ("201 Created", body));
+                let (delay, body) = body
+                    .strip_prefix("__slow__")
+                    .map_or((Duration::ZERO, body), |body| {
+                        (Duration::from_millis(400), body)
+                    });
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = Vec::new();
                 let mut chunk = [0; 1024];
@@ -3013,6 +3074,7 @@ mod tests {
                     request.extend_from_slice(&chunk[..read]);
                 }
                 sender.send(String::from_utf8(request).unwrap()).unwrap();
+                thread::sleep(delay);
                 write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

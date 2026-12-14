@@ -18,7 +18,10 @@ default. Traces are redacted JSON Lines; inspect them before sharing.
 
 For Moonraker, the timeout bounds each request. A file download is bounded
 per stall rather than as a whole, so a large file is not cut off while data
-keeps arriving; an upload's limit grows with the file size.
+keeps arriving; an upload's limit grows with the file size. Klipper answers
+homing and print pause, resume and cancel only when the G-code or macro has
+finished, so those requests wait up to five minutes, or the configured
+timeout when it is longer.
 
 For printer operations, `--insecure` changes TLS verification for that
 invocation. On `printer add` it persists an insecure profile; on
