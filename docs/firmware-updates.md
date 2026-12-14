@@ -144,8 +144,11 @@ device eligibility, or a staged update on the printer.
 No physical Bambu no-update capture is checked in. Missing/empty printer
 advertisements therefore remain `unknown`; matching optional public/history
 versions do not prove that the printer is current. Moonraker can report
-`current` from its explicit upstream version/hash status. The assessment and
-the legacy availability can differ: a public-only newer release can have
+`current` from its explicit upstream status: an update is available when the
+Klipper checkout is behind its remote (`commits_behind`), so a checkout that
+is ahead of or diverged from the remote is not reported as outdated. Servers
+that omit that field fall back to the hash/version comparison. The assessment
+and the legacy availability can differ: a public-only newer release can have
 `assessment: publicReleaseNewer` while `availability` remains `unknown`.
 An optional-source failure becomes a bounded issue without erasing installed
 inventory or positive evidence from other sources.
