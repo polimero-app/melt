@@ -447,7 +447,10 @@ impl Client {
         if envelope.error.is_some() {
             return Err(Error::Api);
         }
-        envelope.result.ok_or(Error::MissingResult)?;
+        envelope
+            .item
+            .or(envelope.result)
+            .ok_or(Error::MissingResult)?;
         Ok(metadata.len())
     }
 
@@ -1194,6 +1197,9 @@ fn map_body_error(error: std::io::Error, otherwise: impl FnOnce(std::io::Error) 
 #[derive(Deserialize)]
 struct Envelope {
     result: Option<Value>,
+    /// The upload endpoint answers with the created item at the top level
+    /// instead of inside `result`.
+    item: Option<Value>,
     error: Option<ApiError>,
 }
 
@@ -2683,7 +2689,7 @@ mod tests {
     fn upload_checks_the_destination_before_streaming_a_regular_file() {
         let (host, requests, server) = scripted_server(vec![
             r#"{"result":{"dirs":[],"files":[]}}"#,
-            r#"__201__{"result":{"item":{"path":"gcodes/copy.toml"}}}"#,
+            r#"__201__{"item":{"path":"copy.toml","root":"gcodes"},"print_started":false,"print_queued":false,"action":"create_file"}"#,
         ]);
         let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
