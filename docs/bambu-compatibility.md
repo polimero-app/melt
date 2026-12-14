@@ -374,6 +374,12 @@ them as empty without stale quantities; unknown presence retains the reported
 metadata without claiming an empty slot. No universal tray-state heuristic is
 used. These source-scoped rules remain provisional hardware evidence.
 
+A requirement that no tray satisfies uniquely blocks preflight only when the
+inventory holds an AMS tray. With nothing but spool holders (trays 254 and
+255) the printer feeds from them whatever the slice names, so
+`filament_mapping_unresolved` is a warning and the print starts without a
+mapping.
+
 ## Remaining filament quantities
 
 Reported `remainingGrams` always wins, including zero. When it is unavailable,

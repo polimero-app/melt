@@ -91,8 +91,19 @@ pub fn preflight_print_package(
     let filament_mapping = inventory.map(|inventory| {
         let mapping = reconcile_filaments(&selected_plate, inventory);
         if mapping.status != MappingStatus::Exact {
+            // Without an AMS the printer feeds from its spool holder (trays
+            // 254 and 255) whatever the slice names, so nothing can be chosen.
+            let has_ams = inventory
+                .units
+                .iter()
+                .flat_map(|unit| &unit.trays)
+                .any(|tray| tray.tray_index.is_some_and(|index| index < 254));
             issues.push(PackageIssue {
-                severity: PackageIssueSeverity::Error,
+                severity: if has_ams {
+                    PackageIssueSeverity::Error
+                } else {
+                    PackageIssueSeverity::Warning
+                },
                 code: "filament_mapping_unresolved",
                 message: "the sliced filaments could not be mapped uniquely to loaded trays".into(),
             });
@@ -184,6 +195,38 @@ mod tests {
         assert_eq!(preflight.names.display_name, "Customer part");
         assert_eq!(preflight.selected_plate.filaments[0].index, 1);
         assert_eq!(preflight.filament_mapping.unwrap().ams_mapping, vec![3]);
+    }
+
+    #[test]
+    fn unmatched_filament_blocks_only_when_an_ams_could_feed_it() {
+        let source = package();
+        let mut inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                id: 254,
+                trays: vec![AmsTray {
+                    tray_index: Some(254),
+                    tray_info_id: Some("GFL99".into()),
+                    color: Some("000000FF".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let holder_only =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(holder_only.ready);
+        assert_eq!(holder_only.issues[0].code, "filament_mapping_unresolved");
+        assert_eq!(
+            holder_only.issues[0].severity,
+            PackageIssueSeverity::Warning
+        );
+
+        inventory.units[0].trays[0].tray_index = Some(0);
+        let with_ams =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(!with_ams.ready);
+        assert_eq!(with_ams.issues[0].severity, PackageIssueSeverity::Error);
     }
 
     #[test]
