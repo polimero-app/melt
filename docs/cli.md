@@ -1,6 +1,6 @@
 # CLI reference
 
-Last-updated: 2026-10-18
+Last-updated: 2026-12-14
 
 The packaged `melt` executable enters CLI mode whenever it receives arguments.
 With no arguments it starts the desktop app. `melt --help`, group help, and
@@ -56,7 +56,7 @@ fixture rules are in [CLI contract fixtures](cli-contract-fixtures.md).
 | `printer list` | List configured profiles |
 | `printer remove` | `<name> [--yes]`; removes profile, printer links and stored printer secrets |
 | `printer drivers` | List the two registered printer drivers |
-| `printer discover` | `[--driver bambu-lan] [--timeout 5s]` |
+| `printer discover` | `[--driver bambu-lan] [--timeout 12s]`; the default listens long enough for printers that announce every ten seconds |
 | `printer capabilities` | `<name>`; refresh observed Bambu identity, module firmware, authorization and transports |
 | `printer tls refresh` | `<name> [--yes] [--insecure]`; replace the pin, or disable verification |
 | `status` | `<name> [--detailed]`; extended telemetry includes controls, fans, job metadata, HMS and AMS |

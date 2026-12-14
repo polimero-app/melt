@@ -46,7 +46,7 @@ pub use camera_manager::{
 };
 pub use camera_negotiation::{CameraSelection, CameraSelectionSource, select_camera_transport};
 pub use capabilities::{CapabilityObservations, ObservationSource, Observed, ReportKind};
-pub use discovery::{DiscoveredPrinter, DiscoveryError, discover};
+pub use discovery::{DISCOVERY_WINDOW, DiscoveredPrinter, DiscoveryError, discover};
 pub use firmware::{
     FirmwareInventory, FirmwareModule, FirmwareVersion, merge_history_report,
     merge_public_catalogue_report,
