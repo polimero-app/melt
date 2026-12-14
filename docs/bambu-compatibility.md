@@ -177,7 +177,9 @@ A temperature target is checked against the inventory entry it addresses. That
 entry's range, reported by the printer or supplied by an exact-model default,
 is the limit whether it is tighter or wider than Melt's fixed caps. The caps
 (300 °C nozzle, 120 °C bed and chamber) apply only when the entry has no
-range. Melt carries no per-model limit table beyond the seeded defaults below.
+range. A target of zero switches the heater off and is always allowed for a
+controllable entry, even when the range starts above zero, as in Bambu Studio.
+Melt carries no per-model limit table beyond the seeded defaults below.
 
 Legacy firmware may publish zero-valued Aux and Exhaust speed slots on models
 without that hardware. Matching Bambu Studio, Melt includes those items in
