@@ -252,10 +252,19 @@ evidence, not a new physical-printer qualification.
 `tray_exist_bits`, independently of retained filament identity, colour,
 remaining quantity and firmware-variant `state`. Missing or malformed masks
 and unsupported layouts remain unknown, not empty. The evidenced layouts
-are ordinary units 0–3 with slots 0–3, HT units 128–152 with slot 0, and
-explicit type-5 mixed AMS Lite reports. HT occupancy starts at bit 16 rather
-than bit 128; mixed Lite slots start at bit 24. External holders have no
-internal occupancy bit.
+are ordinary units 0–3 with slots 0–3, HT units 128–152 with slot 0,
+explicit type-5 mixed AMS Lite reports, and the type-6 AMS 3H and type-7
+AMS 3P rack units. HT occupancy starts at bit 16 rather than bit 128; mixed
+Lite slots start at bit 24. AMS 3H slots 0–8 start at bit 28 and AMS 3P
+slots 0–6 at bit 37, whatever the unit id, and their canonical tray indices
+are the same numbers. External holders have no internal occupancy bit.
+
+The rack AMS ranges are source-derived from Bambu Studio revision
+`2273faba1db5df289d62bb06884547c632bb9768`. Only tray numbering, occupancy and
+the active path are decoded: per-zone readings, drying, the hotend rack and
+its external inputs 247–253 are not modelled. Slots outside those ranges, and
+a unit numbered 32 or above that reports no type, stay unknown rather than
+taking an AMS HT index.
 
 Explicitly absent trays cannot satisfy preflight filament requirements even
 when their cached identity and colour match. CLI/desktop material cards show
@@ -279,7 +288,8 @@ the desktop also supplies a localized screen-reader approximation label.
 and an explicitly unassigned path. An omitted field means unknown. Modern
 reports select `device.extruder.info` by the extruder ID in `state` bits 4–7,
 not by array position; its `snow` supplies the unit/slot pair. Ordinary,
-HT and explicit mixed-Lite paths reuse the inventory's canonical tray indices.
+HT, explicit mixed-Lite and rack (AMS 3H, AMS 3P) paths reuse the inventory's
+canonical tray indices.
 Unknown/duplicate active IDs and invalid assignments do not fall back to a
 different nozzle or a retained legacy value.
 

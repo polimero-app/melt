@@ -4185,6 +4185,8 @@ fn active_from_snow(
     let kind = raw_unit.and_then(ams_type);
     match (unit_id, slot, kind) {
         (0..=253, 0..=3, Some(5))
+        | (0..=253, 0..=8, Some(6))
+        | (0..=253, 0..=6, Some(7))
         | (0..=3, 0..=3, None | Some(1..=3))
         | (128..=152, 0, None | Some(4)) => {}
         _ => return None,
@@ -4354,13 +4356,21 @@ fn canonical_tray_index(unit: &Value, tray: &Value) -> Option<i32> {
     ams_slot_index(unit_id, slot, ams_type(unit))
 }
 
+/// Studio numbers AMS 3H (type 6) trays from 28 and AMS 3P (type 7) trays
+/// from 37, whatever the unit id. Nine and seven slots are the hotend counts
+/// of the H3C and P3C profiles; anything past them stays unknown.
 fn ams_slot_index(unit_id: i64, slot: i64, kind: Option<u8>) -> Option<i32> {
-    let index = if kind == Some(5) && (0..4).contains(&slot) {
-        24 + slot
-    } else if unit_id >= 128 {
-        unit_id
-    } else {
-        unit_id.checked_mul(4)?.checked_add(slot)?
+    let index = match kind {
+        Some(5) if (0..4).contains(&slot) => 24 + slot,
+        Some(6) if (0..9).contains(&slot) => 28 + slot,
+        Some(7) if (0..7).contains(&slot) => 37 + slot,
+        Some(6 | 7) => return None,
+        _ if unit_id >= 128 => unit_id,
+        // An untyped unit numbered 32 or above would land on an AMS HT id.
+        _ => unit_id
+            .checked_mul(4)?
+            .checked_add(slot)
+            .filter(|index| *index < 128)?,
     };
     index.try_into().ok()
 }
@@ -4382,6 +4392,8 @@ fn ams_tray_present(unit: &Value, tray: &Value, bits: Option<u64>) -> Option<boo
     let slot = integer(tray.get("id"))?;
     let bit = match (unit_id, slot, ams_type(unit)) {
         (0..=253, 0..=3, Some(5)) => 24 + slot,
+        (0..=253, 0..=8, Some(6)) => 28 + slot,
+        (0..=253, 0..=6, Some(7)) => 37 + slot,
         (0..=3, 0..=3, None | Some(1..=3)) => unit_id * 4 + slot,
         (128..=152, 0, None | Some(4)) => 16 + unit_id - 128,
         _ => return None,
@@ -5793,6 +5805,65 @@ mod tests {
         assert_eq!(units[3].trays[0].present, None);
     }
 
+    /// AMS 3H (type 6) and AMS 3P (type 7) have flat tray ranges of their
+    /// own, 28 + slot and 37 + slot, which the presence mask and the active
+    /// path share. Unit 32 would otherwise be read as an AMS HT id.
+    #[test]
+    fn rack_ams_types_use_their_own_tray_index_and_presence_ranges() {
+        for (report, trays, active) in [
+            (
+                include_str!("../../../../fixtures/bambu/mqtt/rack-ams-tray-index/ams-3h.json"),
+                &[(0, 28, true), (1, 29, false), (2, 30, true), (8, 36, true)][..],
+                30,
+            ),
+            (
+                include_str!("../../../../fixtures/bambu/mqtt/rack-ams-tray-index/ams-3p.json"),
+                &[(0, 37, true), (3, 40, true), (6, 43, false)][..],
+                40,
+            ),
+        ] {
+            let report: Value = serde_json::from_str(report).unwrap();
+            let ams = ams_data(report["print"].as_object().unwrap()).unwrap();
+            let parsed: Vec<_> = ams.units[0]
+                .trays
+                .iter()
+                .map(|tray| (tray.slot, tray.tray_index, tray.present))
+                .collect();
+            let expected: Vec<_> = trays
+                .iter()
+                .map(|(slot, index, present)| (*slot, Some(*index), Some(*present)))
+                .collect();
+            assert_eq!(parsed, expected);
+            assert_eq!(
+                ams.active_filament,
+                Some(ActiveFilament::Tray { tray_index: active })
+            );
+        }
+        // Slots past the evidenced ranges, and an untyped unit 32, stay unknown.
+        for (unit, slot) in [
+            (json!({"id": 32, "info": "6"}), 9),
+            (json!({"id": 33, "info": "7"}), 7),
+            (json!({"id": 32}), 0),
+        ] {
+            let tray = json!({"id": slot});
+            assert_eq!(canonical_tray_index(&unit, &tray), None, "{unit}/{slot}");
+            assert_eq!(
+                ams_tray_present(&unit, &tray, Some(u64::MAX)),
+                None,
+                "{unit}/{slot}"
+            );
+            let snow = (unit["id"].as_i64().unwrap() << 8) | slot;
+            let print = json!({"device":{"extruder":{"state":1,"info":[
+                {"id":0,"snow":snow}
+            ]}},"ams":{"ams":[unit]}});
+            assert_eq!(
+                active_filament(print.as_object().unwrap(), &[]),
+                None,
+                "{snow}"
+            );
+        }
+    }
+
     #[test]
     fn ams_presence_keeps_missing_malformed_and_unsupported_layouts_unknown() {
         let unit = json!({"id": "0", "tray": [{"id": "0", "tray_type": "PLA"}]});
@@ -5814,7 +5885,7 @@ mod tests {
             (128, 1, "4"),
             (153, 0, "4"),
             (0, 4, "1"),
-            (0, 0, "6"),
+            (0, 0, "8"),
         ] {
             assert_eq!(
                 ams_tray_present(
