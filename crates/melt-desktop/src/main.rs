@@ -3993,7 +3993,10 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
             melt_core::bambu::CameraError::Pin(_)
             | melt_core::bambu::CameraError::MissingCertificate,
         ) => "cameraTlsFailed",
-        DriverError::Camera(error @ melt_core::bambu::CameraError::LiveViewDisabled) => {
+        DriverError::Camera(
+            error @ (melt_core::bambu::CameraError::LiveViewDisabled
+            | melt_core::bambu::CameraError::LiveViewRejected),
+        ) => {
             return CommandError::of("cameraPreviewUnavailable", operation)
                 .with_detail(error.to_string());
         }
@@ -4320,14 +4323,19 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_live_view_tells_the_user_which_printer_setting_to_enable() {
-        let error = operation_error(
-            drivers::DriverError::Camera(melt_core::bambu::CameraError::LiveViewDisabled),
-            Operation::CameraStream,
-        );
+    fn a_refused_live_view_tells_the_user_which_printer_setting_to_enable() {
+        for refusal in [
+            melt_core::bambu::CameraError::LiveViewDisabled,
+            melt_core::bambu::CameraError::LiveViewRejected,
+        ] {
+            let error = operation_error(
+                drivers::DriverError::Camera(refusal),
+                Operation::CameraStream,
+            );
 
-        assert_eq!(error.code, "cameraPreviewUnavailable");
-        assert!(error.detail.unwrap().contains("LAN Only Liveview"));
+            assert_eq!(error.code, "cameraPreviewUnavailable");
+            assert!(error.detail.unwrap().contains("LAN Only Liveview"));
+        }
     }
 
     /// The settings panel shows the model rather than accepting one, so a

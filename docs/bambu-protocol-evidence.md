@@ -174,6 +174,13 @@ Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, whose parser reads
 It is provisional `source` evidence for camera negotiation, not a capture, and
 names no model or module firmware.
 
+`camera/classic-liveview-reject` summarizes the port-6000 reply to the classic
+live-view auth block as described by Open Bambu Networking's protocol notes at
+revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`: an 8-byte non-image
+payload, after which the printer closes. It is provisional `documentation`
+evidence for classic frame validation, with header words the notes do not
+state left out.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
