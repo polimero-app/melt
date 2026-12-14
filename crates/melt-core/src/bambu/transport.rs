@@ -2630,7 +2630,9 @@ fn validate_temperature_control(
         TemperatureKind::Nozzle => 300.0,
         TemperatureKind::Bed | TemperatureKind::Chamber => 120.0,
     });
-    if !(minimum..=maximum).contains(&target_celsius) {
+    // Zero switches the heater off, so no range may refuse it. Bambu Studio
+    // exempts zero from the same minimum.
+    if target_celsius != 0.0 && !(minimum..=maximum).contains(&target_celsius) {
         return Err(Error::InvalidTemperatureTarget);
     }
     Ok(())
@@ -6095,6 +6097,25 @@ mod tests {
                 "{item} {target}"
             );
         }
+    }
+
+    #[test]
+    fn a_zero_target_switches_a_heater_off_below_the_reported_minimum() {
+        let status = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":210,"nozzle_target_temper":210,"nozzle_temp_range":[20,350],"chamber_temper":25}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&status, "nozzle", 0.0).is_ok());
+        assert!(validate_temperature_control(&status, "nozzle", 20.0).is_ok());
+        assert!(matches!(
+            validate_temperature_control(&status, "nozzle", 10.0),
+            Err(Error::InvalidTemperatureTarget)
+        ));
+        // Off is still a command: a telemetry-only entry cannot take it.
+        assert!(matches!(
+            validate_temperature_control(&status, "chamber", 0.0),
+            Err(Error::Unsupported(_))
+        ));
     }
 
     #[test]
