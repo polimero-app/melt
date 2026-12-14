@@ -73,10 +73,12 @@ Melt. This boundary applies even when another client could sign the same
 command.
 
 The community-reported meaning of `print.fun` bit 29 is retained as an
-inactive, provisional observation. It is visible for qualification but cannot
-block a command until independent physical evidence scopes it to the affected
-model and module firmware. Conflicting explicit fields block mutations
-conservatively and are surfaced rather than guessed.
+inactive, provisional observation. `fun` is a hexadecimal string and is read as
+one; firmware that sends it empty or omits it yields no observation. The
+observation is visible for qualification but cannot block a command until
+independent physical evidence scopes it to the affected model and module
+firmware. Conflicting explicit fields block mutations conservatively and are
+surfaced rather than guessed.
 
 The CLI and desktop surface these as distinct actionable errors. Use
 `melt printer capabilities <name>` to refresh and inspect the live model,

@@ -4405,11 +4405,14 @@ fn sd_card_state(print: &Map<String, Value>) -> Option<&'static str> {
     }
 }
 
-/// `fun2` is a hex capability mask of arbitrary length.
+/// `fun` and `fun2` are hex capability masks of arbitrary length.
+pub(super) fn hex_mask(print: &Map<String, Value>, field: &str) -> Option<u128> {
+    let raw = string(print.get(field)).filter(|value| !value.is_empty())?;
+    u128::from_str_radix(raw.trim(), 16).ok()
+}
+
 fn fun2_bit(print: &Map<String, Value>, bit: u32) -> Option<bool> {
-    let raw = string(print.get("fun2")).filter(|value| !value.is_empty())?;
-    let bits = u128::from_str_radix(raw.trim(), 16).ok()?;
-    Some(bits & (1 << bit) != 0)
+    Some(hex_mask(print, "fun2")? & (1 << bit) != 0)
 }
 
 /// eMMC support is advertised by bit 17 of the hex `fun2` capability mask.

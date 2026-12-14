@@ -101,6 +101,11 @@ and `ht`. It is provisional `source` evidence written by hand and combines
 names one printer would not report together. The core unit test
 `identifies_accessory_modules_named_without_an_index_suffix` exercises it.
 
+`mqtt/print-fun-hex` records that the same revision reads `print.fun` as a
+hexadecimal string. It is provisional `source` evidence with a synthetic mask.
+It says nothing about bit 29, which Bambu Studio never reads. The core unit
+test `provisional_fun_bit_is_diagnostic_only` exercises it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

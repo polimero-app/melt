@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "print-fun-hex-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_SAMPLE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceManager.cpp#L4864-L4889",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the type the upstream parser reads; no printer payload was copied.",
+    "The mask value is synthetic and identifies no printer.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "print.fun is a hexadecimal string, not a JSON number, and its bits count from the least significant bit.",
+  "qualification": "Source-derived regression input for reading the field. Bambu Studio never reads bit 29; the meaning Melt records for it is community-reported and stays an inactive, provisional observation. No model or firmware line is qualified.",
+  "removalCondition": "Supplement with consented physical captures that pair print.fun with the printer's Developer Mode setting, scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["report.json"]
+}
