@@ -546,10 +546,16 @@ make ci
 ## Physical-printer matrix
 
 Model identity parsing currently recognizes A1, A1 mini, A2L, P1P, P1S, P2S,
-X1, X1 Carbon, X1E, X2D, H2D, H2D Pro, H2S and H2C; this is an identity table,
-not a physical qualification claim. H2C has two protocol model-code rows for
-the same canonical model. All three checked-in runtime quirks (two disputed
-P1S camera routes and P2S RTP timestamps) remain provisional and inactive.
+P3C, X1, X1 Carbon, X1E, X2D, H2D, H2D Pro, H2S, H2C and H3C; this is an
+identity table, not a physical qualification claim. H2C has two protocol
+model-code rows for the same canonical model. H3C and P3C are identity-table
+entries only: their rows hold the display name, model code and serial prefix
+stated by Bambu Studio's `N10` and `N11` profiles at revision
+`2273faba1db5df289d62bb06884547c632bb9768`. They belong to no model family and
+have no camera, storage, extruder-count, capability or public firmware page
+default, so both stay on the unknown/probe path. All three checked-in runtime
+quirks (two disputed P1S camera routes and P2S RTP timestamps) remain
+provisional and inactive.
 
 Each supported firmware line needs at least one completed row. Record the
 exact marketed model, firmware, hardware/AMS configuration, transport actually

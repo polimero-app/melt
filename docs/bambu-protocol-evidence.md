@@ -113,6 +113,14 @@ evidence carrying one reported P1S value. Bambu Studio does not read that
 bit, and the observation is inactive. The core unit test
 `provisional_flag3_bit_is_diagnostic_only` exercises it.
 
+`discovery/h3c-profile-identity` and `discovery/p3c-profile-identity` hold the
+identity strings of Bambu Studio's `resources/printers/N10.json` and
+`N11.json` at revision `2273faba1db5df289d62bb06884547c632bb9768`: display
+name, model code, printer type and serial prefix. They are provisional
+`source` evidence for the H3C and P3C identity-table rows only. No printer
+produced them, and they establish no family, transport, capability or
+material-system behavior.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
