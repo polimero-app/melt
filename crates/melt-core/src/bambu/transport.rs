@@ -2730,12 +2730,20 @@ fn job_start_payload(
         if !options.nozzle_mapping.is_empty() {
             print.insert("nozzle_mapping".into(), json!(options.nozzle_mapping));
         }
-        print.insert("auto_bed_leveling".into(), Value::from(0));
+        // Each calibration boolean above is paired with an integer that
+        // newer printers decide from: 1 runs the calibration and 0 skips it.
+        print.insert(
+            "auto_bed_leveling".into(),
+            Value::from(u8::from(!options.skip_leveling)),
+        );
         print.insert(
             "nozzle_offset_cali".into(),
             Value::from(u8::from(options.nozzle_offset_calibration)),
         );
-        print.insert("extrude_cali_flag".into(), Value::from(0));
+        print.insert(
+            "extrude_cali_flag".into(),
+            Value::from(u8::from(options.flow_calibration)),
+        );
     } else {
         print.insert("param".into(), Value::String(path.into()));
         print.insert(
@@ -6777,6 +6785,28 @@ mod tests {
         assert_eq!(payload["print"]["nozzle_mapping"], json!([0, 1]));
         assert_eq!(payload["print"]["nozzle_offset_cali"], 1);
         assert_eq!(payload["print"]["url"], "brtc://emmc/models/dual.3mf");
+    }
+
+    #[test]
+    fn calibration_integers_follow_their_booleans() {
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/project-file-calibration-flags/project_file.json"
+        ))
+        .unwrap();
+        for (case, enabled) in [("on", true), ("off", false)] {
+            let options = JobStartOptions {
+                skip_leveling: !enabled,
+                flow_calibration: enabled,
+                ..Default::default()
+            };
+            let payload: Value = serde_json::from_str(
+                &job_start_payload("sdcard", "/part.3mf", false, options).unwrap(),
+            )
+            .unwrap();
+            for (key, expected) in evidence[case]["print"].as_object().unwrap() {
+                assert_eq!(&payload["print"][key], expected, "{case}: {key}");
+            }
+        }
     }
 
     #[test]

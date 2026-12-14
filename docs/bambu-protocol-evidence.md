@@ -211,6 +211,14 @@ was captured from a printer. The core unit test
 `maps_project_filaments_as_the_evidenced_project_file_does` reproduces the
 sample.
 
+`mqtt/project-file-calibration-flags` is a hand-written sample derived from
+ha-bambulab's `project_file` builder at revision
+`efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45`. It records that `bed_leveling` and
+`flow_cali` are each paired with an integer, `auto_bed_leveling` and
+`extrude_cali_flag`, that is 1 when the boolean is true and 0 when it is
+false. It is provisional `source` evidence, reproduced by the core unit test
+`calibration_integers_follow_their_booleans`.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

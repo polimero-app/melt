@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "project-file-calibration-flags-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "client-to-printer",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/blob/efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45/custom_components/bambu_lab/pybambu/utils.py",
+  "sourceRevision": "efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the upstream command builder; it is not a capture and copies no upstream file.",
+    "Holds only the command name and the four calibration fields; no serials, credentials, endpoints, paths or task identifiers.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "project_file pairs each calibration boolean with an integer: bed_leveling with auto_bed_leveling and flow_cali with extrude_cali_flag, 1 when the boolean is true and 0 when it is false.",
+  "qualification": "The upstream builder sends these pairs, and its commit reports that a P2S decides from the integers and calibrates when they are missing. Bambu Studio at revision 2273faba1db5df289d62bb06884547c632bb9768 (SelectMachine.cpp) sets the same pairs for on and off and adds an automatic mode, false with 2, that Melt does not send. open-bamboo-networking at revision 09e98c8f1d34104a036ba4678e911d9d5e83a865 maps Studio's auto_bed_leveling and auto_flow_cali to these keys. Exercised by Melt's payload test. Not verified on a physical printer.",
+  "removalCondition": "Replace or supplement with a consented physical capture of project_file calibration fields scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["project_file.json"]
+}

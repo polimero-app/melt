@@ -411,8 +411,17 @@ tray 254 but is addressed as 255, the id Bambu Studio gives a legacy
 targets AMS tray 0. Studio's print-from-storage branch leaves 254 and 255 in
 `ams_mapping`; Melt follows its plater branch, which Bambuddy corroborates.
 
-This is provisional source evidence, recorded in
-`fixtures/bambu/mqtt/project-file-ams-mapping`, not physical-printer
+`project_file` also pairs each calibration boolean with an integer:
+`bed_leveling` with `auto_bed_leveling` and `flow_cali` with
+`extrude_cali_flag`. Melt sends 1 with `true` and 0 with `false`, the pairs
+Bambu Studio sets for on and off (`SelectMachine.cpp`); ha-bambulab (revision
+`efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45`) reports that a P2S decides from
+the integers and calibrates when they are missing. Studio's third mode,
+automatic (`false` with 2), is not offered.
+
+These rules are provisional source evidence, recorded in
+`fixtures/bambu/mqtt/project-file-ams-mapping` and
+`fixtures/bambu/mqtt/project-file-calibration-flags`, not physical-printer
 qualification.
 
 ## Remaining filament quantities
