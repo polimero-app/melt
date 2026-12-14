@@ -188,6 +188,15 @@ Studio printer profiles at revision
 firmware block changes it. It is provisional `source` evidence for those
 models' exact-model default camera transport and qualifies no firmware line.
 
+`ftps/cleartext-421-refusal` records the greeting a printer sends on port 990
+when its FTP service has no session left: a cleartext `421` in place of a TLS
+handshake. It is provisional `source` evidence, written by hand from the reply
+quoted in Bambuddy revision `16b6d5676a314adf05811c45837576117be9244e`, which
+reports it on an H2S and elsewhere on a P2S; ha-bambulab revision
+`f246f7e49978536f076a36b4b38c467bc43ac70d` reports a non-TLS answer on an H2D.
+No module firmware is recorded and it is not a physical capture. The core unit
+test `a_cleartext_421_on_the_ftps_port_is_a_busy_file_service` replays it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

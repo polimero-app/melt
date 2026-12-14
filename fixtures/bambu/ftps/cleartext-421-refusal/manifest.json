@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "ftps-cleartext-421-refusal",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "ftps",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H2S",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/maziggy/bambuddy/blob/16b6d5676a314adf05811c45837576117be9244e/backend/tests/unit/test_timelapse_ftp_stall_3474.py",
+  "sourceRevision": "16b6d5676a314adf05811c45837576117be9244e",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the reply text quoted in the upstream source; no capture or upstream file was copied.",
+    "Contains no serial, credential, endpoint or network identifier.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "A printer whose FTP service has no session left answers implicit-TLS port 990 with a cleartext 421 reply instead of a TLS handshake.",
+  "qualification": "Source-derived input for the FTPS connect test. The upstream source reports the reply on an H2S and, in other revisions, a P2S; ha-bambulab f246f7e49978536f076a36b4b38c467bc43ac70d reports a non-TLS answer on an H2D. Module firmware is not recorded and no physical printer was observed for this fixture.",
+  "removalCondition": "Replace with a consented physical capture scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["greeting.txt"]
+}

@@ -46,6 +46,9 @@ const FILE_ROOT: &str = "sdcard";
 const MAX_MQTT_PACKET_SIZE: usize = 8 << 20;
 const MAX_FTP_REPLY_SIZE: usize = 64 << 10;
 const MAX_FTP_LISTING_SIZE: u64 = 8 << 20;
+// ponytail: fixed wait. A refusing FTP service greets at once; only a port
+// that speaks TLS after all stays silent for the whole of it.
+const FTP_CLEARTEXT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// An upload's stall and completion waits last at least this many command
 /// timeouts (a minute by default): storage pauses mid-file for longer than a
 /// command takes, and the final reply can trail the last byte by 30 s.
@@ -107,6 +110,10 @@ pub enum Error {
     DirectoryDestination,
     #[error("Bambu file transfer failed")]
     FileTransfer,
+    #[error(
+        "Bambu printer file service is busy or out of connections; retry later, or restart the printer if it keeps refusing"
+    )]
+    FileServiceBusy,
     #[error("Bambu does not support {0}")]
     Unsupported(&'static str),
     #[error("invalid Bambu temperature target")]
@@ -4704,18 +4711,34 @@ impl FtpsConnection {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<Self, Error> {
+        Self::open_on_port(profile, FTP_PORT, access_code, fingerprint)
+    }
+
+    fn open_on_port(
+        profile: &Profile,
+        port: u16,
+        access_code: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Result<Self, Error> {
         let access_code = valid_access_code(access_code)?;
         validate_pin(profile, fingerprint)?;
         let timeout = profile.timeout();
         let connector = tls_connector()?;
-        let (control, _) = open_tls(
+        let (control, _) = match open_tls(
             &connector,
             profile,
-            FTP_PORT,
+            port,
             fingerprint,
             true,
             deadline_after(timeout)?,
-        )?;
+        ) {
+            // Only a handshake that never completed is re-examined: identity
+            // and pin failures come from a completed one and stay as they are.
+            Err(Error::Tls) if ftp_refused_in_cleartext(profile.host(), port, timeout) => {
+                return Err(Error::FileServiceBusy);
+            }
+            opened => opened?,
+        };
         let session = control
             .ssl()
             .session()
@@ -5058,6 +5081,22 @@ impl FtpsConnection {
     fn quit(&mut self) {
         let _ = self.command("QUIT");
     }
+}
+
+/// Reports whether the FTP port greets a plain connection with `421`.
+///
+/// A printer whose FTP service has no session left answers its implicit-TLS
+/// port in cleartext, which the client sees as a failed handshake. That
+/// handshake has consumed the reply, so one more connection reads it again.
+/// Nothing is sent on it.
+fn ftp_refused_in_cleartext(host: &str, port: u16, timeout: Duration) -> bool {
+    let Ok(deadline) = deadline_after(timeout.min(FTP_CLEARTEXT_PROBE_TIMEOUT)) else {
+        return false;
+    };
+    let mut greeting = [0; 4];
+    resolve_and_connect(host, port, deadline)
+        .is_ok_and(|mut socket| socket.read_exact(&mut greeting).is_ok())
+        && matches!(&greeting, b"421 " | b"421-")
 }
 
 struct FtpReply {
@@ -6722,6 +6761,7 @@ mod tests {
             TlsPinError::Mismatch
         )));
         assert!(!storage_fallback_allowed(&Error::FileAlreadyExists));
+        assert!(!storage_fallback_allowed(&Error::FileServiceBusy));
     }
 
     #[test]
@@ -8767,6 +8807,36 @@ mod tests {
         server.join().unwrap();
         assert_eq!(reply.code, 331);
         assert_eq!(records.recv().unwrap(), b"USER bblp\r\n");
+    }
+
+    #[test]
+    fn a_cleartext_421_on_the_ftps_port_is_a_busy_file_service() {
+        let refusal =
+            include_str!("../../../../fixtures/bambu/ftps/cleartext-421-refusal/greeting.txt");
+        // Any other cleartext answer is still a failed TLS handshake.
+        for (greeting, busy) in [(refusal, true), ("220 Service ready.", false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = thread::spawn(move || {
+                // The TLS handshake, then the plain read that follows it.
+                for _ in 0..2 {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    socket
+                        .write_all(format!("{}\r\n", greeting.trim_end()).as_bytes())
+                        .unwrap();
+                    while let Ok(1..) = socket.read(&mut [0; 512]) {}
+                }
+            });
+            let profile = Profile::new("127.0.0.1", "SN001", true).unwrap();
+
+            let error = FtpsConnection::open_on_port(&profile, port, Some("access-code"), None)
+                .err()
+                .unwrap();
+
+            server.join().unwrap();
+            assert_eq!(matches!(error, Error::FileServiceBusy), busy, "{error}");
+            assert_eq!(matches!(error, Error::Tls), !busy, "{error}");
+        }
     }
 
     /// A logged-in control connection to a printer-side session that accepts

@@ -460,6 +460,15 @@ minute by default) or the time the file needs at 64 KiB/s, whichever is longer.
 A reply that does not arrive within the budget still fails the upload, which
 releases the gate.
 
+A printer whose FTP service has run out of sessions answers implicit-TLS port
+990 with a cleartext `421` instead of a handshake. After a failed FTPS
+handshake Melt opens one plain connection, sends nothing on it, and reports a
+`421` greeting as a busy file service rather than a TLS failure; the usual
+remedy is to wait or restart the printer. The error stays terminal: it does not
+fall back to another transport, and certificate identity or pin failures, which
+follow a completed handshake, are never reclassified. The evidence is the
+provisional `ftps/cleartext-421-refusal` fixture.
+
 ## Compatibility diagnostics
 
 Diagnostics identify printers only as report-local `printer-N` labels. They

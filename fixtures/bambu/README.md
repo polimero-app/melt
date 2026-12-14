@@ -26,13 +26,13 @@ review, and quirk-promotion procedure in
 | `ipcam-liveview-disabled-source` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | `print.ipcam.rtsp_url` equal to `disable` means LAN Only Liveview is switched off |
 | `camera-classic-liveview-reject` | Documentation, Open Bambu Networking revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | A refused classic live-view request is answered with an 8-byte non-JPEG payload |
 | `camera-classic-liveview-profiles` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | The P1P, P1S, A1 mini, A1 and A2L profiles name the port-6000 live-view transport for every firmware block |
+| `ftps-cleartext-421-refusal` | Source, Bambuddy revision `16b6d5676a314adf05811c45837576117be9244e`, reviewed 2026-12-14 | A printer with no FTP session left answers port 990 with a cleartext `421` |
 
 The transcript uses a synthetic device and zeroed file bytes. Its qualified
 confidence applies to that executable assertion, not a physical model/firmware
-pair. The source- and documentation-derived rows are provisional and are not
-physical captures. FTPS is a supported evidence category but currently has no
-checked-in manifests. No physical Bambu no-update capture or completed
-qualification row is present.
+pair. The source- and documentation-derived rows, including the hand-written
+FTPS greeting, are provisional and are not physical captures. No physical
+Bambu no-update capture or completed qualification row is present.
 
 `make bambu-evidence-check` runs the manifest/redaction integration test. The
 core unit test also exercises the transcript:
