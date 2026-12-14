@@ -327,6 +327,27 @@ unnamed; external holders keep `external`.
 The source-derived P2S fixture identifies OTA `01.01.00.00` and is provisional
 evidence, not a new physical-printer qualification.
 
+## Sliced package metadata
+
+Plates are found from the archive's `Metadata/plate_N.gcode` and
+`Metadata/plate_N.png` entries. Each plate's estimated time, weight and
+filament requirements come from `Metadata/slice_info.config`, where Bambu
+Studio writes them: one `<plate>` per sliced plate with `index`, `prediction`
+(seconds), `weight` (grams) and `filament_maps` metadata, and one `<filament>`
+per filament the plate uses (`src/libslic3r/Format/bbs_3mf.cpp`, Bambu Studio
+revision `2273faba1db5df289d62bb06884547c632bb9768`). `Metadata/plate_N.json`
+holds bounding boxes and is not read.
+
+A filament `id` starts at 1 and names a project filament, so a plate may list
+only filaments 1 and 3 of 3; a requirement's `index` is that number minus one.
+`filament_maps` has one entry per project filament and gives
+`projectFilamentCount`, capped at Bambu Studio's limit of 32. Malformed XML, or
+a filament whose `id` is missing, repeated or outside 1–32, rejects the package
+as invalid metadata. The plate name lives in another member
+(`Metadata/model_settings.config`) and is not read, and no nozzle assignment
+is taken from the package. This is source-derived evidence; OrcaSlicer output
+has not been compared.
+
 ## Physical AMS presence and print preflight
 
 `present` is an optional per-tray physical-presence flag read from
@@ -602,15 +623,17 @@ profile.
 
 - Inspect sliced 3MF archives before upload, with limits on source size, entry
   count, expanded size, metadata size, duplicate names, and unsafe paths.
-- Discover printable plates and their G-code, previews, time, weight,
-  filament requirements, and nozzle assignments.
+- Discover printable plates with their G-code and previews, and read each
+  plate's time, weight and filament requirements from
+  `Metadata/slice_info.config`.
 - Keep source, project, plate, display, and remote storage names separate;
   sanitize and UTF-8 truncate only the remote name.
 - Reconcile sliced filament requirements deterministically against live AMS
   trays and apply mappings only when every requirement has one unambiguous
   compatible tray. Colours compare as `RRGGBBAA`; a sliced `#RRGGBB` colour is
   opaque.
-- Derive nozzle mappings from package metadata and omit incomplete mappings.
+- Send a nozzle mapping only when every requirement carries a nozzle
+  assignment; the package reader supplies none.
 - Cache observed printer capabilities and successful storage transports. Safe
   connection/protocol failures may fall back; authentication, TLS identity,
   and destination-collision failures never do.

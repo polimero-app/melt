@@ -7,8 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use quick_xml::{
+    Reader, XmlVersion,
+    events::{BytesStart, Event},
+};
 use serde::Serialize;
-use serde_json::Value;
 use thiserror::Error;
 use zip::ZipArchive;
 
@@ -16,6 +19,9 @@ const MAX_PACKAGE_SIZE: u64 = 1 << 30;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_EXPANDED_SIZE: u64 = 4 << 30;
 const MAX_METADATA_SIZE: u64 = 8 << 20;
+const SLICE_INFO_PATH: &str = "Metadata/slice_info.config";
+/// Bambu Studio's `MAX_PHYSICAL_FILAMENT_COUNT`.
+pub(super) const MAX_PROJECT_FILAMENTS: u32 = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +41,7 @@ pub struct PackageIssue {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilamentRequirement {
+    /// Zero-based position among the project's filaments.
     pub index: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nozzle_index: Option<u32>,
@@ -60,6 +67,10 @@ pub struct PlateManifest {
     pub estimated_seconds: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_grams: Option<f64>,
+    /// Filaments configured in the project, including those this plate does
+    /// not use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_filament_count: Option<u32>,
     pub filaments: Vec<FilamentRequirement>,
 }
 
@@ -136,7 +147,7 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
     let mut metadata_entries = BTreeMap::new();
     let mut expanded = 0_u64;
     let mut plate_paths: BTreeMap<u32, PlateManifest> = BTreeMap::new();
-    let mut plate_json_paths = Vec::new();
+    let mut slice_info = None;
 
     for index in 0..archive.len() {
         let entry = archive
@@ -154,6 +165,9 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
         if name.starts_with("Metadata/") {
             metadata_entries.insert(name.clone(), entry.size());
         }
+        if name == SLICE_INFO_PATH {
+            slice_info = Some(index);
+        }
         if let Some((plate, suffix)) = plate_entry(&name) {
             let manifest = plate_paths.entry(plate).or_insert_with(|| PlateManifest {
                 index: plate,
@@ -161,18 +175,15 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
             });
             match suffix {
                 "gcode" => manifest.gcode_path = name,
-                "json" => plate_json_paths.push((plate, name)),
                 "png" => manifest.thumbnail_paths.push(name),
                 _ => {}
             }
         }
     }
 
-    for (plate, path) in plate_json_paths {
-        let value = read_json_entry(&mut archive, &path)?;
-        if let Some(manifest) = plate_paths.get_mut(&plate) {
-            apply_plate_metadata(manifest, &value);
-        }
+    if let Some(index) = slice_info {
+        let xml = read_metadata_entry(&mut archive, index)?;
+        apply_slice_info(&mut plate_paths, &xml)?;
     }
 
     let mut plates = plate_paths
@@ -214,12 +225,15 @@ fn plate_entry(name: &str) -> Option<(u32, &str)> {
     let rest = name.strip_prefix("Metadata/plate_")?;
     let (number, suffix) = rest.split_once('.')?;
     let plate = number.parse().ok()?;
-    matches!(suffix, "gcode" | "json" | "png").then_some((plate, suffix))
+    matches!(suffix, "gcode" | "png").then_some((plate, suffix))
 }
 
-fn read_json_entry(archive: &mut ZipArchive<File>, path: &str) -> Result<Value, PackageError> {
+fn read_metadata_entry(
+    archive: &mut ZipArchive<File>,
+    index: usize,
+) -> Result<Vec<u8>, PackageError> {
     let entry = archive
-        .by_name(path)
+        .by_index(index)
         .map_err(|_| PackageError::InvalidMetadata)?;
     if entry.size() > MAX_METADATA_SIZE {
         return Err(PackageError::ArchiveLimit);
@@ -229,66 +243,109 @@ fn read_json_entry(archive: &mut ZipArchive<File>, path: &str) -> Result<Value, 
         .take(MAX_METADATA_SIZE + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| PackageError::Io)?;
-    serde_json::from_slice(&bytes).map_err(|_| PackageError::InvalidMetadata)
+    Ok(bytes)
 }
 
-fn apply_plate_metadata(plate: &mut PlateManifest, value: &Value) {
-    plate.name = first_string(value, &["plate_name", "name"]);
-    plate.estimated_seconds = first_number(value, &["prediction", "estimated_time"])
-        .and_then(|value| (value >= 0.0).then_some(value as u64));
-    plate.estimated_grams = first_number(value, &["weight", "total_weight"])
-        .filter(|value| value.is_finite() && *value >= 0.0);
-    let Some(filaments) = value
-        .get("filament")
-        .or_else(|| value.get("filaments"))
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-    plate.filaments = filaments
-        .iter()
-        .enumerate()
-        .map(|(position, filament)| FilamentRequirement {
-            index: filament
-                .get("id")
-                .and_then(value_u32)
-                .unwrap_or(position as u32),
-            nozzle_index: filament
-                .get("nozzle_id")
-                .or_else(|| filament.get("extruder_id"))
-                .or_else(|| filament.get("extruder"))
-                .and_then(value_u32),
-            tray_info_id: first_string(filament, &["tray_info_idx", "setting_id"]),
-            filament_type: first_string(filament, &["type", "filament_type"]),
-            color: first_string(filament, &["color", "filament_color"]),
-            used_grams: first_number(filament, &["used_g", "weight"]),
-        })
-        .collect();
+/// Reads the per-plate slicing results Bambu Studio writes to
+/// `Metadata/slice_info.config`: one `<plate>` per sliced plate, holding
+/// `<metadata key value>` pairs and one `<filament>` per filament it uses.
+fn apply_slice_info(
+    plates: &mut BTreeMap<u32, PlateManifest>,
+    xml: &[u8],
+) -> Result<(), PackageError> {
+    let mut reader = Reader::from_reader(xml);
+    let mut block: Option<(Option<u32>, PlateManifest)> = None;
+    loop {
+        match reader
+            .read_event()
+            .map_err(|_| PackageError::InvalidMetadata)?
+        {
+            Event::Start(tag) if tag.local_name().as_ref() == "plate" => {
+                block = Some((None, PlateManifest::default()));
+            }
+            Event::Start(tag) | Event::Empty(tag) => {
+                let Some((index, plate)) = &mut block else {
+                    continue;
+                };
+                match tag.local_name().as_ref() {
+                    "metadata" => {
+                        let value = attribute(&tag, "value")?.unwrap_or_default();
+                        match attribute(&tag, "key")?.as_deref() {
+                            Some("index") => *index = value.parse().ok(),
+                            Some("prediction") => {
+                                plate.estimated_seconds =
+                                    non_negative(&value).map(|seconds| seconds as u64);
+                            }
+                            Some("weight") => plate.estimated_grams = non_negative(&value),
+                            // One entry per project filament, used or not.
+                            Some("filament_maps") => {
+                                plate.project_filament_count =
+                                    u32::try_from(value.split_whitespace().count())
+                                        .ok()
+                                        .filter(|count| *count > 0)
+                                        .map(|count| count.min(MAX_PROJECT_FILAMENTS));
+                            }
+                            _ => {}
+                        }
+                    }
+                    "filament" => {
+                        // The file numbers filaments from 1 and lists only the used ones.
+                        let position = attribute(&tag, "id")?
+                            .and_then(|id| id.parse::<u32>().ok())
+                            .filter(|id| (1..=MAX_PROJECT_FILAMENTS).contains(id))
+                            .map(|id| id - 1)
+                            .filter(|position| {
+                                plate.filaments.iter().all(|other| other.index != *position)
+                            })
+                            .ok_or(PackageError::InvalidMetadata)?;
+                        plate.filaments.push(FilamentRequirement {
+                            index: position,
+                            nozzle_index: None,
+                            tray_info_id: attribute(&tag, "tray_info_idx")?,
+                            filament_type: attribute(&tag, "type")?,
+                            color: attribute(&tag, "color")?,
+                            used_grams: attribute(&tag, "used_g")?
+                                .as_deref()
+                                .and_then(non_negative),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(tag) if tag.local_name().as_ref() == "plate" => {
+                if let Some((Some(index), sliced)) = block.take()
+                    && let Some(plate) = plates.get_mut(&index)
+                {
+                    plate.estimated_seconds = sliced.estimated_seconds;
+                    plate.estimated_grams = sliced.estimated_grams;
+                    plate.project_filament_count = sliced.project_filament_count;
+                    plate.filaments = sliced.filaments;
+                }
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
 }
 
-fn first_string(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter()
-        .find_map(|key| value.get(key)?.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+fn attribute(tag: &BytesStart, name: &str) -> Result<Option<String>, PackageError> {
+    for attribute in tag.attributes() {
+        let attribute = attribute.map_err(|_| PackageError::InvalidMetadata)?;
+        if attribute.key.local_name().as_ref() == name {
+            let value = attribute
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|_| PackageError::InvalidMetadata)?;
+            return Ok(Some(value.trim().to_owned()).filter(|value| !value.is_empty()));
+        }
+    }
+    Ok(None)
 }
 
-fn first_number(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        let value = value.get(key)?;
-        value
-            .as_f64()
-            .or_else(|| value.as_str()?.trim().parse().ok())
-            .filter(|number| number.is_finite())
-    })
-}
-
-fn value_u32(value: &Value) -> Option<u32> {
+fn non_negative(value: &str) -> Option<f64> {
     value
-        .as_u64()
-        .and_then(|value| value.try_into().ok())
-        .or_else(|| value.as_str()?.trim().parse().ok())
+        .parse()
+        .ok()
+        .filter(|number: &f64| number.is_finite() && *number >= 0.0)
 }
 
 #[cfg(test)]
@@ -315,6 +372,33 @@ mod tests {
         file
     }
 
+    /// Hand-written in the shape Bambu Studio's `slice_info.config` writer
+    /// emits: a three-filament project whose plates use different subsets.
+    const SLICE_INFO: &[u8] = br##"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <header>
+    <header_item key="X-BBL-Client-Type" value="slicer"/>
+  </header>
+  <plate>
+    <metadata key="index" value="1"/>
+    <metadata key="prediction" value="1800"/>
+    <metadata key="weight" value="12.50"/>
+    <metadata key="filament_maps" value="1 1 1"/>
+    <object identify_id="7" name="Bracket &amp; clip" skipped="false" />
+    <filament id="1" tray_info_idx="GFA00" type="PLA" color="#101010" used_m="1.50" used_g="4.50"/>
+    <filament id="3" tray_info_idx="GFG00" type="PETG" color="#F0F0F0" used_m="2.60" used_g="8.00"/>
+    <warning msg="bed_temperature_too_high" level="1" error_code ="1000C001"  />
+  </plate>
+  <plate>
+    <metadata key="index" value="2"/>
+    <metadata key="prediction" value="300"/>
+    <metadata key="weight" value="1.25"/>
+    <metadata key="filament_maps" value="1 1 1"/>
+    <filament id="2" tray_info_idx="" type="PLA" color="#C02020" used_m="0.40" used_g="1.25"/>
+  </plate>
+</config>
+"##;
+
     #[test]
     fn inspects_sliced_multiplate_package() {
         let file = package(&[
@@ -322,37 +406,78 @@ mod tests {
             ("Metadata/plate_1.png", b"png"),
             (
                 "Metadata/plate_1.json",
-                br##"{"plate_name":"Bracket","prediction":"120","weight":3.5,"filament":[{"id":1,"nozzle_id":1,"tray_info_idx":"GFA00","type":"PLA","color":"#FF0000","used_g":3.5}]}"##,
+                br##"{"filament_colors":["#101010","#F0F0F0"],"filament_ids":[0,2],"version":2}"##,
             ),
             ("Metadata/plate_2.gcode", b"G28"),
+            (SLICE_INFO_PATH, SLICE_INFO),
         ]);
         let result = inspect_print_package(file.path()).unwrap();
         assert!(result.is_printable());
         assert_eq!(result.plates.len(), 2);
         let plate = result.plate(1).unwrap();
-        assert_eq!(plate.name.as_deref(), Some("Bracket"));
-        assert_eq!(plate.estimated_seconds, Some(120));
-        assert_eq!(plate.filaments[0].tray_info_id.as_deref(), Some("GFA00"));
-        assert_eq!(plate.filaments[0].nozzle_index, Some(1));
+        assert_eq!(plate.estimated_seconds, Some(1800));
+        assert_eq!(plate.estimated_grams, Some(12.5));
+        assert_eq!(plate.project_filament_count, Some(3));
+        assert_eq!(
+            plate.filaments,
+            [
+                FilamentRequirement {
+                    index: 0,
+                    nozzle_index: None,
+                    tray_info_id: Some("GFA00".into()),
+                    filament_type: Some("PLA".into()),
+                    color: Some("#101010".into()),
+                    used_grams: Some(4.5),
+                },
+                FilamentRequirement {
+                    index: 2,
+                    nozzle_index: None,
+                    tray_info_id: Some("GFG00".into()),
+                    filament_type: Some("PETG".into()),
+                    color: Some("#F0F0F0".into()),
+                    used_grams: Some(8.0),
+                },
+            ]
+        );
+        let plate = result.plate(2).unwrap();
+        assert_eq!(plate.estimated_seconds, Some(300));
+        assert_eq!(plate.filaments.len(), 1);
+        assert_eq!(plate.filaments[0].index, 1);
+        assert_eq!(plate.filaments[0].tray_info_id, None);
     }
 
     #[test]
     fn reports_unsliced_package_without_treating_it_as_an_archive_error() {
-        let file = package(&[("3D/3dmodel.model", b"model")]);
+        let file = package(&[
+            ("3D/3dmodel.model", b"model"),
+            (SLICE_INFO_PATH, b"<config><header/></config>"),
+        ]);
         let result = inspect_print_package(file.path()).unwrap();
         assert!(!result.is_printable());
         assert_eq!(result.issues[0].code, "package_not_sliced");
     }
 
     #[test]
-    fn rejects_invalid_plate_metadata() {
-        let file = package(&[
-            ("Metadata/plate_1.gcode", b"G28"),
-            ("Metadata/plate_1.json", b"not json"),
-        ]);
-        assert!(matches!(
-            inspect_print_package(file.path()),
-            Err(PackageError::InvalidMetadata)
-        ));
+    fn rejects_invalid_slice_info() {
+        for slice_info in [
+            &b"<config><plate></config>"[..],
+            br#"<config><plate><filament type="PLA"/></plate></config>"#,
+            br#"<config><plate><filament id="0"/></plate></config>"#,
+            br#"<config><plate><filament id="33"/></plate></config>"#,
+            br#"<config><plate><filament id="1"/><filament id="1"/></plate></config>"#,
+        ] {
+            let file = package(&[
+                ("Metadata/plate_1.gcode", b"G28"),
+                (SLICE_INFO_PATH, slice_info),
+            ]);
+            assert!(
+                matches!(
+                    inspect_print_package(file.path()),
+                    Err(PackageError::InvalidMetadata)
+                ),
+                "{}",
+                String::from_utf8_lossy(slice_info)
+            );
+        }
     }
 }
