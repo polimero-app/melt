@@ -53,7 +53,7 @@ fn classify(attr: u32, code: u32, model: CanonicalModel) -> HmsEvent {
         guide_url: description.guide_url,
         raw_code,
         severity,
-        alert,
+        alert: alert && !description.internal,
     }
 }
 
@@ -150,6 +150,25 @@ mod tests {
         assert_eq!(event(0x0700_2400, 0x0003_0001).code, "hardware_error");
         assert_eq!(event(0x0800_2000, 0x0003_0001).code, "hardware_error");
         assert!(event(0x0700_2000, 0x0001_0001).alert);
+    }
+
+    #[test]
+    fn keeps_blank_catalogue_entries_diagnostic_only() {
+        // Listed with empty text: internal, whatever the encoded severity.
+        for (attr, code, raw_code) in [
+            (0x0500_0600, 0x0002_0070, "0500-0600-0002-0070"),
+            (0x0500_0400, 0x0001_0056, "0500-0400-0001-0056"),
+        ] {
+            let event = event(attr, code);
+            assert_eq!(event.code, "hardware_error");
+            assert_eq!(event.raw_code, raw_code);
+            assert!(!event.alert);
+        }
+
+        // Absent from the catalogue: still an explicit generic alert.
+        let unlisted = event(0x1234_5678, 0x0002_0099);
+        assert_eq!(unlisted.message, "The printer reported a hardware event.");
+        assert!(unlisted.alert);
     }
 
     #[test]

@@ -34,6 +34,10 @@ pub(super) struct Description {
     pub message: Option<&'static str>,
     pub translations: BTreeMap<String, String>,
     pub guide_url: Option<String>,
+    /// The catalogue lists the code for this model with empty text. Bambu
+    /// publishes such entries for vendor-internal events and Bambu Studio
+    /// never shows them. A code missing from the catalogue is not internal.
+    pub internal: bool,
 }
 
 pub(super) fn describe(kind: Kind, code: &str, model: CanonicalModel) -> Description {
@@ -45,9 +49,12 @@ pub(super) fn describe(kind: Kind, code: &str, model: CanonicalModel) -> Descrip
             &catalogue.portuguese.device_error,
         ),
     };
+    let message = select(english.get(code), model);
     Description {
-        message: select(english.get(code), model),
+        internal: message.is_some_and(is_blank),
+        message: message.filter(|text| !is_blank(text)),
         translations: select(portuguese.get(code), model)
+            .filter(|text| !is_blank(text))
             .map(|message| ("pt-BR".into(), message.to_owned()))
             .into_iter()
             .collect(),
@@ -56,22 +63,24 @@ pub(super) fn describe(kind: Kind, code: &str, model: CanonicalModel) -> Descrip
     }
 }
 
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// The variant listed for this model, else the generic one. Its text may be
+/// blank: that is the catalogue's answer for the model, not a gap to fill from
+/// another variant.
 fn select(variants: Option<&Variants>, model: CanonicalModel) -> Option<&str> {
     let variants = variants?;
     variants
         .iter()
-        .find(|(text, models)| {
-            !text.trim().is_empty()
-                && model != CanonicalModel::Unknown
+        .find(|(_, models)| {
+            model != CanonicalModel::Unknown
                 && models
                     .iter()
                     .any(|name| ModelIdentity::parse(name).canonical == model)
         })
-        .or_else(|| {
-            variants
-                .iter()
-                .find(|(text, models)| !text.trim().is_empty() && models.is_empty())
-        })
+        .or_else(|| variants.iter().find(|(_, models)| models.is_empty()))
         .map(|(text, _)| text.as_str())
 }
 
@@ -127,15 +136,36 @@ mod tests {
     }
 
     #[test]
-    fn missing_translations_unknown_codes_and_empty_placeholders_remain_explicit() {
+    fn missing_translations_and_unknown_codes_remain_explicit() {
         let english_only = describe(Kind::Hms, "0C0003000001001E", CanonicalModel::Unknown);
         assert!(english_only.message.unwrap().starts_with("Smoke detected."));
         assert!(english_only.translations.is_empty());
-        for code in ["FFFFFFFFFFFFFFFF", "0300180000000000"] {
-            let unknown = describe(Kind::Hms, code, CanonicalModel::Unknown);
-            assert!(unknown.message.is_none());
-            assert!(unknown.translations.is_empty());
+        assert!(!english_only.internal);
+        let unknown = describe(Kind::Hms, "FFFFFFFFFFFFFFFF", CanonicalModel::Unknown);
+        assert!(unknown.message.is_none());
+        assert!(unknown.translations.is_empty());
+        assert!(!unknown.internal);
+    }
+
+    #[test]
+    fn codes_listed_with_blank_text_are_internal_for_the_models_they_cover() {
+        for (kind, code) in [(Kind::Hms, "0300180000000000"), (Kind::Print, "05008030")] {
+            let placeholder = describe(kind, code, CanonicalModel::Unknown);
+            assert!(placeholder.internal);
+            assert!(placeholder.message.is_none());
+            assert!(placeholder.translations.is_empty());
         }
+
+        // Described for the P1 series, blank for every other model.
+        let described = describe(Kind::Print, "0500C011", CanonicalModel::P1S);
+        assert!(
+            described
+                .message
+                .unwrap()
+                .starts_with("SD card performance")
+        );
+        assert!(!described.internal);
+        assert!(describe(Kind::Print, "0500C011", CanonicalModel::X1Carbon).internal);
     }
 
     #[test]

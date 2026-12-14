@@ -3306,25 +3306,30 @@ fn status_errors(
     model: super::CanonicalModel,
 ) -> Vec<StatusError> {
     let mut errors = Vec::new();
+    let mut internal_code = None;
     if let Some(value) = print_error_code(print) {
         let raw_code = format!("{value:08X}");
         let description =
             super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
-        errors.push(StatusError {
-            code: "printer_error",
-            message: description
-                .message
-                .unwrap_or("printer reported an error")
-                .into(),
-            translations: description.translations,
-            guide_url: description.guide_url,
-            raw_code: Some(raw_code),
-            image_id: print
-                .get("err2")
-                .and_then(|error| string(error.get("img_id")))
-                .filter(|value| !value.is_empty()),
-            recoverable: None,
-        });
+        if description.internal {
+            internal_code = Some(raw_code);
+        } else {
+            errors.push(StatusError {
+                code: "printer_error",
+                message: description
+                    .message
+                    .unwrap_or("printer reported an error")
+                    .into(),
+                translations: description.translations,
+                guide_url: description.guide_url,
+                raw_code: Some(raw_code),
+                image_id: print
+                    .get("err2")
+                    .and_then(|error| string(error.get("img_id")))
+                    .filter(|value| !value.is_empty()),
+                recoverable: None,
+            });
+        }
     }
     for event in hms.iter().filter(|event| event.alert) {
         errors.push(StatusError {
@@ -3343,7 +3348,8 @@ fn status_errors(
             message: "printer reported an error state".into(),
             translations: BTreeMap::new(),
             guide_url: None,
-            raw_code: None,
+            // An internal code is not explained, only kept for diagnosis.
+            raw_code: internal_code,
             image_id: None,
             recoverable: None,
         });
@@ -5755,6 +5761,33 @@ mod tests {
         assert_eq!(hms[1].code, "ams_auto_refill_in_progress");
         assert_eq!(hms[2].code, "ams_auto_refill_completed");
         assert!(hms.iter().all(|event| !event.alert));
+    }
+
+    #[test]
+    fn hides_print_errors_the_catalogue_lists_with_blank_text() {
+        // 0x05008030 is listed with empty text; 0x11 is not listed at all.
+        let hidden = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","print_error":83918896,"hms":[{"attr":83887616,"code":131184}]}}"#,
+        )
+        .unwrap();
+        assert!(hidden.errors.is_empty());
+        let hms = &hidden.extensions.bambu_lan.unwrap().hms;
+        assert_eq!(hms[0].raw_code, "0500-0600-0002-0070");
+        assert!(!hms[0].alert);
+
+        let unlisted =
+            parse_status(br#"{"print":{"gcode_state":"RUNNING","print_error":17}}"#).unwrap();
+        assert_eq!(unlisted.errors[0].message, "printer reported an error");
+        assert_eq!(unlisted.errors[0].raw_code.as_deref(), Some("00000011"));
+
+        // An error state with nothing else to explain it keeps the generic
+        // error, carrying the internal code for diagnosis.
+        let failed =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":83918896}}"#).unwrap();
+        assert_eq!(failed.state, PrinterState::Error);
+        assert_eq!(failed.errors.len(), 1);
+        assert_eq!(failed.errors[0].message, "printer reported an error state");
+        assert_eq!(failed.errors[0].raw_code.as_deref(), Some("05008030"));
     }
 
     #[test]
