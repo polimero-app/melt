@@ -1,0 +1,16 @@
+{
+  "info": {
+    "command": "get_version",
+    "module": [
+      { "name": "ota", "id": 0, "sw_ver": "01.01.00.00" },
+      { "name": "n3f", "id": 1, "sw_ver": "00.00.07.00" },
+      { "name": "n10a", "id": 32, "sw_ver": "00.00.30.00" },
+      { "name": "n11a", "sw_ver": "00.00.30.00" },
+      { "name": "he0", "id": 0, "sw_ver": "00.00.19.00" },
+      { "name": "ahbc", "sw_ver": "00.00.01.00" },
+      { "name": "aps", "sw_ver": "00.00.01.00" },
+      { "name": "ht", "sw_ver": "00.00.01.00" },
+      { "name": "hc", "id": 0, "sw_ver": "00.00.21.00" }
+    ]
+  }
+}
