@@ -156,7 +156,14 @@ struct Announcement {
 }
 
 fn parse_udp_announcement(payload: &[u8], source: IpAddr) -> Option<DiscoveredPrinter> {
-    let announcement: Announcement = serde_json::from_slice(payload).ok()?;
+    let Ok(announcement) = serde_json::from_slice::<Announcement>(payload) else {
+        // Printers broadcast HTTP-style `NOTIFY` text here, with the headers
+        // of a search reply. Other clients broadcast their `M-SEARCH` to the
+        // same port and name the same target, so text has to name a printer
+        // too, as JSON does below.
+        return parse_ssdp_response(payload, source)
+            .filter(|printer| !(printer.serial.is_empty() && printer.model.is_empty()));
+    };
     if announcement.sn.is_empty() && announcement.dev_product_name.is_empty() {
         return None;
     }
@@ -297,6 +304,42 @@ mod tests {
         assert_eq!(printer.host, "192.0.2.10");
         assert_eq!(printer.serial, "SN001");
         assert!(parse_udp_announcement(b"{}", IpAddr::V4(Ipv4Addr::LOCALHOST)).is_none());
+    }
+
+    /// What a printer broadcasts to the announcement port is an HTTP-style
+    /// `NOTIFY`, not JSON.
+    #[test]
+    fn parses_text_notify_announcements_and_ignores_other_text() {
+        // The sample's bare `Location` names another address; a bare address
+        // is never followed, the datagram source is used.
+        let printer = parse_udp_announcement(
+            include_bytes!("../../../../fixtures/bambu/discovery/notify-broadcast/notify.txt"),
+            IpAddr::from_str("192.0.2.20").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(printer.host, "192.0.2.20");
+        assert_eq!(printer.serial, "SANITIZED_SERIAL");
+        assert_eq!(printer.model, "N7");
+        assert_eq!(printer.display_model, "Bambu Lab P2S");
+        assert_eq!(printer.name, "Sanitized P2S");
+
+        let source = IpAddr::from_str("192.0.2.30").unwrap();
+        // Another client's search broadcast names the target but no printer.
+        assert!(
+            parse_udp_announcement(
+                b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1990\r\nMAN: \"ssdp:discover\"\r\nMX: 3\r\nST: urn:bambulab-com:device:3dprinter:1\r\n\r\n",
+                source,
+            )
+            .is_none()
+        );
+        assert!(
+            parse_udp_announcement(
+                b"NOTIFY * HTTP/1.1\r\nNT: upnp:rootdevice\r\nUSN: SN001\r\nDevModel.bambu.com: C12\r\n\r\n",
+                source,
+            )
+            .is_none()
+        );
+        assert!(parse_udp_announcement(b"NOTIFY * HTTP/1.1\r\n\xff\xfe", source).is_none());
     }
 
     #[test]

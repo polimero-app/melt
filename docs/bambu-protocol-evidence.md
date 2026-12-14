@@ -1,6 +1,6 @@
 # Bambu protocol evidence policy
 
-Last-updated: 2026-10-23
+Last-updated: 2026-12-14
 
 Melt treats undocumented printer behavior as qualified evidence, not as a
 permanent product truth. This policy covers identity aliases, capabilities,
@@ -50,6 +50,13 @@ serials, credentials, endpoints or tag identifiers. This is provisional
 `source` evidence, not an independently collected physical capture. Bambu Bar
 copies the same upstream report and must not be counted as corroborating
 capture evidence. The upstream MIT notice accompanies the subset.
+
+`discovery/notify-broadcast` is a `NOTIFY` announcement written by hand from
+the header list in Open Bambu Networking's SSDP notes at revision
+`09e98c8f1d34104a036ba4678e911d9d5e83a865`, which describe one P2S broadcasting
+to UDP port 2021. The serial, name and address are placeholders. This is
+provisional `source` evidence and the regression input for the announcement
+parser; Melt has not captured the datagram from a physical printer.
 
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
