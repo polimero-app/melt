@@ -1,0 +1,20 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "device": {
+      "extruder": {
+        "state": 2,
+        "info": [
+          { "id": 0, "snow": 65279 },
+          { "id": 1, "snow": 65279 }
+        ]
+      }
+    },
+    "vir_slot": [
+      { "id": "253" },
+      { "id": "254" },
+      { "id": "255" }
+    ]
+  }
+}

@@ -3132,15 +3132,20 @@ fn parse_status_value_with_capabilities(
     })
 }
 
+/// Studio's count: `state` bits 0-3, never above two, and one on a
+/// nozzle-rack printer, whose firmware over-reports it. `info` may list more
+/// entries than that, so its length decides nothing.
 fn observed_extruder_count(print: &Map<String, Value>) -> Option<u8> {
-    print
-        .get("device")?
-        .get("extruder")?
-        .get("info")?
-        .as_array()?
-        .len()
-        .try_into()
-        .ok()
+    let state = integer(print.get("device")?.get("extruder")?.get("state"))?;
+    let state = u32::try_from(state).ok()?;
+    // ponytail: counts the external inputs in this report, where Studio
+    // counts every distinct one it has seen since connecting.
+    let rack = print
+        .get("vir_slot")
+        .and_then(Value::as_array)
+        .is_some_and(|inputs| inputs.len() > 2);
+    let count = if rack { 1 } else { (state & 0xf).min(2) };
+    u8::try_from(count).ok().filter(|count| *count > 0)
 }
 
 fn reported_ip(print: &Map<String, Value>) -> Option<String> {
@@ -4131,7 +4136,7 @@ fn active_filament(print: &Map<String, Value>, units: &[AmsUnit]) -> Option<Acti
             }
             if let Some(snow) = entry.get("snow") {
                 let snow = u16::try_from(integer(Some(snow))?).ok()?;
-                return active_from_snow(print, units, state, snow);
+                return active_from_snow(print, units, snow);
             }
             if entries.iter().any(|entry| entry.get("snow").is_some()) {
                 return None;
@@ -4155,14 +4160,13 @@ fn active_filament(print: &Map<String, Value>, units: &[AmsUnit]) -> Option<Acti
 fn active_from_snow(
     print: &Map<String, Value>,
     units: &[AmsUnit],
-    state: u32,
     snow: u16,
 ) -> Option<ActiveFilament> {
     if snow & 0xff == 0xff {
         // Studio clears a 0xff slot byte, whatever the unit byte, only for a
         // single extruder. Do not apply that sentinel universally or
         // resurrect a retained legacy selection.
-        return (state & 0xf == 1).then_some(ActiveFilament::None);
+        return (observed_extruder_count(print) == Some(1)).then_some(ActiveFilament::None);
     }
     let unit_id = i64::from(snow >> 8);
     let slot = i64::from(snow & 0xff);
@@ -6058,10 +6062,13 @@ mod tests {
         assert_eq!(units[0].trays[0].nozzle_temp_max, Some(240));
     }
 
+    /// The count is `state` bits 0-3, capped at two, and one when more than
+    /// two external inputs mark a nozzle rack. The length of `info` decides
+    /// nothing, and a report without `state` leaves the count unknown.
     #[test]
     fn reports_the_observed_extruder_count_from_newer_device_trees() {
         let status = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","device":{"extruder":{"info":[{"id":0},{"id":1}]}}}}"#,
+            br#"{"print":{"gcode_state":"IDLE","device":{"extruder":{"state":2,"info":[{"id":0},{"id":1}]}}}}"#,
         )
         .unwrap();
 
@@ -6071,6 +6078,47 @@ mod tests {
                 .bambu_lan
                 .and_then(|extension| extension.extruder_count),
             Some(2)
+        );
+
+        let rack: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-count-state/nozzle-rack.json"
+        ))
+        .unwrap();
+        let over_reported: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-count-state/over-reported.json"
+        ))
+        .unwrap();
+        for (report, expected) in [
+            (rack.clone(), Some(1)),
+            (over_reported, Some(2)),
+            (
+                json!({"print":{"device":{"extruder":{"state":1,"info":[{"id":0},{"id":1}]}}}}),
+                Some(1),
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"state":0x112}}}}),
+                Some(2),
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"info":[{"id":0},{"id":1}]}}}}),
+                None,
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"state":0x10,"info":[{"id":0}]}}}}),
+                None,
+            ),
+        ] {
+            assert_eq!(
+                observed_extruder_count(report["print"].as_object().unwrap()),
+                expected,
+                "{report}"
+            );
+        }
+        // The unassigned-path rule reads the same count, so the rack
+        // printer's 0xfeff is unassigned although its `state` says two.
+        assert_eq!(
+            active_filament(rack["print"].as_object().unwrap(), &[]),
+            Some(ActiveFilament::None)
         );
     }
 
@@ -7054,7 +7102,7 @@ mod tests {
                     "bed_temp_range": [0, 120],
                     "fun2": "20000",
                     "ams": {"ams": []},
-                    "device": {"extruder": {"info": [{"id": 0}, {"id": 1}]}}
+                    "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}}
                 }}),
             );
 
@@ -7233,7 +7281,7 @@ mod tests {
             Some(&json!({"print": {
                 "command": "push_status",
                 "msg": 0,
-                "device": {"extruder": {"info": [{"id": 0}, {"id": 1}]}},
+                "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
                 "support_bed_leveling": 2,
                 "nozzle_temp_range": [0, 320]
             }})),

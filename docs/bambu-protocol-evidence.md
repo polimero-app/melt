@@ -134,6 +134,13 @@ unassigned-path rule at the same revision: with one extruder reported, a
 It is provisional `source` evidence. Studio gives the value no meaning on a
 multi-extruder printer, so Melt keeps that case unknown.
 
+`mqtt/extruder-count-state` holds two hand-written reports for Studio's
+extruder count at the same revision: `device.extruder.state` bits 0–3, capped
+at two, and one when more than two external inputs are reported. It is
+provisional `source` evidence. Studio calls the external-input rule a
+workaround for nozzle-rack firmware; neither sample shows what that firmware
+sends.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

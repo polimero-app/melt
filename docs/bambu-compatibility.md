@@ -301,6 +301,12 @@ also `0xfeff` or `0x00ff`) only when the reported extruder count is one, so
 the same value on a multi-extruder printer remains unknown rather than applying
 Bambu Bar's single-printer interpretation universally.
 
+That extruder count, also reported as the observed `extruderCount`, follows
+manufacturer code: `state` bits 0–3, capped at two, and one when more than two
+external inputs (`vir_slot`) mark a nozzle-rack printer. The number of `info`
+entries decides nothing. A report without `state` leaves the count unknown, so
+the model default or an earlier observation stands.
+
 The CLI names unknown and unassigned separately. The desktop supplies a
 selection ring, check mark and localized screen-reader label on the matching
 slot, without a separate text summary. It never marks an explicitly absent
