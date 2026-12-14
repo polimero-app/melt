@@ -165,9 +165,13 @@ separate telemetry unless live data establishes a supported control path.
 Legacy fan commands retain their M106 routing. Printers reporting the device
 airduct schema use `set_fan` with the reported fan index and a whole-percent
 speed (0–100), the unit Bambu Studio sends; Studio itself only sends multiples
-of ten. Dual-nozzle printers use `set_nozzle_temp` with Bambu's right/left
-extruder indices. Before any thermal, fan, or light mutation, Melt refreshes
-status and rejects missing or telemetry-only inventory entries.
+of ten. Airduct reports are read as Studio reads them: a part's speed is the
+low eight bits of `state` in whole percent, and `range` packs the minimum in
+its low 16 bits and the maximum in its high 16 bits. The remaining bits of
+`state` are not interpreted. Dual-nozzle printers use `set_nozzle_temp` with
+Bambu's right/left extruder indices. Before any thermal, fan, or light
+mutation, Melt refreshes status and rejects missing or telemetry-only
+inventory entries.
 
 Legacy firmware may publish zero-valued Aux and Exhaust speed slots on models
 without that hardware. Matching Bambu Studio, Melt includes those items in

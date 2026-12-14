@@ -3496,10 +3496,13 @@ fn airduct_fan_controls(print: &Map<String, Value>) -> Option<BTreeMap<String, F
         let part_id = (packed_id >> 4) & 0xff;
         let kind = fan_kind(part_id);
         let key = fan_key(part_id);
-        let state = integer(part.get("state")).map(normalize_airduct_percent);
+        // Bambu Studio reads only the low byte of `state` as the percentage.
+        // What the upper bits carry is not established, so they are dropped
+        // rather than interpreted.
+        let state = integer(part.get("state")).map(|state| normalize_airduct_percent(state & 0xff));
         let range = integer(part.get("range"))
             .and_then(|range| u32::try_from(range).ok())
-            .unwrap_or(1000 << 16);
+            .unwrap_or(100 << 16);
         let minimum = normalize_airduct_percent(i64::from(range & 0xffff));
         let maximum = normalize_airduct_percent(i64::from(range >> 16));
         let mode = match &mode_rules {
@@ -3542,8 +3545,7 @@ fn encoded_fan_ids(value: Option<&Value>) -> Vec<i64> {
 }
 
 fn normalize_airduct_percent(value: i64) -> u8 {
-    let percent = if value > 100 { value / 10 } else { value };
-    percent.clamp(0, 100).try_into().unwrap_or_default()
+    value.clamp(0, 100).try_into().unwrap_or_default()
 }
 
 fn fan_kind(id: i64) -> FanKind {
@@ -5209,7 +5211,7 @@ mod tests {
     #[test]
     fn airduct_reports_flag_the_modern_fan_protocol() {
         let h2 = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[],"parts":[{"id":16,"state":750,"range":65536000}]}}}}"#,
+            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[],"parts":[{"id":16,"state":75,"range":6553600}]}}}}"#,
         )
         .unwrap();
         assert!(h2.extensions.bambu_lan.as_ref().unwrap().airduct_fans);
@@ -5978,7 +5980,7 @@ mod tests {
     #[test]
     fn maps_h2c_device_controls_with_per_item_modes() {
         let status = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","support_chamber_temp_edit_range":[20,60],"nozzle_temp_range":[20,350],"device":{"bed_temp":3932185,"ctc":{"info":{"temp":2949145}},"extruder":{"info":[{"id":0,"temp":14417951},{"id":1,"temp":14090272}]},"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":750,"range":65536000},{"id":32,"state":500,"range":65536000},{"id":48,"state":0,"range":65536000},{"id":96,"state":400,"range":65536000}]}}},"lights_report":[{"node":"chamber_light","mode":"on"},{"node":"chamber_light2","mode":"on"},{"node":"work_light","mode":"flashing"}]}"#,
+            br#"{"print":{"gcode_state":"IDLE","support_chamber_temp_edit_range":[20,60],"nozzle_temp_range":[20,350],"device":{"bed_temp":3932185,"ctc":{"info":{"temp":2949145}},"extruder":{"info":[{"id":0,"temp":14417951},{"id":1,"temp":14090272}]},"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":75,"range":6553600},{"id":32,"state":50,"range":6553600},{"id":48,"state":0,"range":6553600},{"id":96,"state":40,"range":6553600}]}}},"lights_report":[{"node":"chamber_light","mode":"on"},{"node":"chamber_light2","mode":"on"},{"node":"work_light","mode":"flashing"}]}"#,
         )
         .unwrap();
 
@@ -6081,7 +6083,7 @@ mod tests {
         // H2-class: fans live under device.airduct and never appear in
         // `Status::fans`, so the legacy map cannot confirm the command.
         let airduct: Value = serde_json::from_str(
-            r#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":750,"range":65536000},{"id":48,"state":0,"range":65536000}]}}}}"#,
+            r#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":75,"range":6553600},{"id":48,"state":0,"range":6553600}]}}}}"#,
         )
         .unwrap();
         let capabilities = RuntimeCapabilities::default();
@@ -6107,6 +6109,28 @@ mod tests {
             10,
             &capabilities
         ));
+    }
+
+    #[test]
+    fn airduct_state_is_the_low_byte_and_ranges_are_whole_percentages() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2s-airduct-fans/report.json"
+        ))
+        .unwrap();
+        let fans = &status.controls.fans;
+        assert_eq!(fans["parts"].speed_percent, Some(10));
+        assert_eq!(fans["heat"].speed_percent, Some(100));
+        assert_eq!(
+            (fans["parts"].minimum_percent, fans["parts"].maximum_percent),
+            (0, 100)
+        );
+
+        // Bambu Studio keeps eight bits of `state`; 331 is 75 with bit 8 set.
+        let masked = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"parts":[{"id":16,"state":331,"range":6553600}]}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(masked.controls.fans["parts"].speed_percent, Some(75));
     }
 
     #[test]
