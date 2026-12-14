@@ -3306,10 +3306,7 @@ fn status_errors(
     model: super::CanonicalModel,
 ) -> Vec<StatusError> {
     let mut errors = Vec::new();
-    if let Some(value) = integer(print.get("mc_print_error_code"))
-        .or_else(|| integer(print.get("print_error")))
-        .filter(|value| *value != 0)
-    {
+    if let Some(value) = print_error_code(print) {
         let raw_code = format!("{value:08X}");
         let description =
             super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
@@ -3352,6 +3349,16 @@ fn status_errors(
         });
     }
     errors
+}
+
+/// The active print error. `print_error` is the field Bambu Studio shows;
+/// firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so a
+/// zero in either field means "none here", not "no error".
+fn print_error_code(print: &Map<String, Value>) -> Option<i64> {
+    ["print_error", "mc_print_error_code"]
+        .into_iter()
+        .filter_map(|field| integer(print.get(field)))
+        .find(|code| *code != 0)
 }
 
 fn status_fans(print: &Map<String, Value>) -> BTreeMap<String, u8> {
@@ -5513,6 +5520,34 @@ mod tests {
             status.errors[1].raw_code.as_deref(),
             Some("0000-0001-0000-0002")
         );
+    }
+
+    #[test]
+    fn reports_print_error_beside_a_zero_or_absent_mc_print_error_code() {
+        // P2S and H3C firmware publish `"mc_print_error_code": "0"` in every
+        // report; older firmware omits the field.
+        for other in [
+            r#""mc_print_error_code":"0","#,
+            r#""mc_print_error_code":0,"#,
+            "",
+        ] {
+            let report = format!(
+                r#"{{"print":{{"gcode_state":"RUNNING",{other}"print_error":{}}}}}"#,
+                0x0300_4000
+            );
+            let status = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(
+                status.errors[0].raw_code.as_deref(),
+                Some("03004000"),
+                "{other}"
+            );
+        }
+
+        let legacy = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","mc_print_error_code":"50348032","print_error":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.errors[0].raw_code.as_deref(), Some("03004000"));
     }
 
     #[test]
