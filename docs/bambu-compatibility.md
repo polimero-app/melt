@@ -167,9 +167,11 @@ and alert disposition. Error and warning events remain printer alerts; unknown
 notification-severity events remain diagnostic-only. The known MQTT command
 verification event and slot-scoped AMS auto-refill progress/completion events
 are diagnostic-only regardless of their encoded severity, so they cannot
-create false print-fault notifications. A printer whose primary state is
-explicitly `error` still receives a generic error when no actionable event
-explains it.
+create false print-fault notifications. So is any event the catalogue lists
+with blank text for the printer's model (see
+[offline descriptions](#offline-hms-and-print-error-descriptions)). A printer
+whose primary state is explicitly `error` still receives a generic error when
+no actionable event explains it.
 
 ## Print preparation stages
 
@@ -257,12 +259,20 @@ a real reported fan even though the legacy protocol does not expose a control.
 The bundled ha-bambulab catalogue supplies English and Brazilian Portuguese HMS
 and print-error text without a network lookup. Model-specific variants take
 priority over generic descriptions regardless of source iteration order.
-Missing translations fall back to the English message; unknown codes and
-published empty placeholders retain Melt's explicit generic explanation and
-raw identifier. Existing named explanations, severity and alert/diagnostic
-classification remain unchanged, including command-verification and AMS-refill
+Missing translations fall back to the English message; codes absent from the
+catalogue retain Melt's explicit generic explanation and raw identifier.
+Existing named explanations, severity and alert/diagnostic classification
+remain unchanged, including command-verification and AMS-refill
 notifications. The desktop accepts the API's existing snake-case error
 identifiers as well as retained camel-case payloads.
+
+A code the catalogue lists with blank text for the printer's model (or, with no
+model-specific entry, generically) is vendor-internal: Bambu Studio hides it
+and leaves it out of its error count. Melt does the same whatever the encoded
+severity. Such an HMS event stays in detailed status with its raw identifier
+but is diagnostic-only, and such a print error is not listed. If the printer's
+state is `error` and nothing else explains it, the generic error carries the
+internal code as its raw identifier.
 
 The print error is `print.print_error`, the field Bambu Studio displays.
 Firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so that
