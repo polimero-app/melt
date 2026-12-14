@@ -226,6 +226,7 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
                 "ota",
                 "Printer firmware",
                 None,
+                None,
                 true,
                 &mut issues,
                 &mut truncated,
@@ -241,9 +242,9 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
 
     if let Some(entries) = upgrade.get("new_ver_list").and_then(Value::as_array) {
         for entry in entries.iter().filter_map(Value::as_object) {
-            let target = ["sw_new_ver", "new_version", "version"]
-                .into_iter()
-                .find_map(|key| entry.get(key).and_then(Value::as_str))
+            let target = entry
+                .get("new_ver")
+                .and_then(Value::as_str)
                 .filter(|value| meaningful_version(value));
             let Some(target) = target else {
                 continue;
@@ -271,6 +272,7 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
                 id,
                 label,
                 Some(target),
+                entry.get("cur_ver").and_then(Value::as_str),
                 required,
                 &mut issues,
                 &mut truncated,
@@ -294,6 +296,7 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
                 id,
                 label,
                 Some(target),
+                None,
                 required,
                 &mut issues,
                 &mut truncated,
@@ -310,6 +313,7 @@ pub fn update_report(status: &Value, inventory: &FirmwareInventory) -> FirmwareU
             &mut components,
             "ota",
             "Printer firmware",
+            None,
             None,
             true,
             &mut issues,
@@ -587,6 +591,7 @@ fn merge_target(
     raw_id: &str,
     raw_label: &str,
     raw_target: Option<&str>,
+    raw_installed: Option<&str>,
     required: bool,
     issues: &mut Vec<FirmwareUpdateIssue>,
     truncated: &mut bool,
@@ -613,6 +618,21 @@ fn merge_target(
             evidence: Vec::new(),
         });
     component.required |= required;
+    // A `new_ver_list` entry names the version its target replaces. The module
+    // inventory stays authoritative; this only fills a version it lacks.
+    if component.current_version.is_none()
+        && let Some(installed) = raw_installed.filter(|value| meaningful_version(value))
+    {
+        let (installed, installed_truncated) = bounded_provider_text(installed, MAX_VERSION_BYTES);
+        *truncated |= installed_truncated;
+        component.evidence.push(FirmwareVersionEvidence {
+            source: FirmwareEvidenceSource::BambuLanAdvertisement,
+            role: FirmwareEvidenceRole::Installed,
+            version: Some(installed.clone()),
+            required: false,
+        });
+        component.current_version = Some(installed);
+    }
     if let Some(target) = target {
         component.available_version = Some(target.clone());
         component.evidence.push(FirmwareVersionEvidence {
@@ -794,17 +814,13 @@ mod tests {
     fn update_report_combines_installed_and_advertised_modules() {
         let inventory = FirmwareInventory::from_version_info(&json!({"module": [
             {"name":"ota","sw_ver":"01.08.00.00","project_name":"X1 firmware"},
-            {"name":"n3f/0","sw_ver":"00.00.06.40"}
+            {"name":"ams/0","sw_ver":"00.00.06.40"}
         ]}));
-        let report = update_report(
-            &json!({"print":{"upgrade_state":{
-                "new_ver_list":[
-                    {"name":"ota","sw_new_ver":"01.09.00.00","product_name":"X1 firmware"},
-                    {"name":"n3f/0","sw_new_ver":"00.00.06.41"}
-                ]
-            }}}),
-            &inventory,
-        );
+        let status: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/upgrade-new-ver-list/report.json"
+        ))
+        .unwrap();
+        let report = update_report(&status, &inventory);
 
         assert_eq!(report.availability, FirmwareUpdateAvailability::Available);
         assert_eq!(report.components.len(), 2);
@@ -816,6 +832,43 @@ mod tests {
             report.components[1].current_version.as_deref(),
             Some("00.00.06.40")
         );
+        assert_eq!(
+            report.components[1].available_version.as_deref(),
+            Some("00.00.06.49")
+        );
+    }
+
+    /// Without an inventory version, the entry's own `cur_ver` is the
+    /// baseline, so a target that changes nothing is not reported as an offer.
+    #[test]
+    fn new_ver_list_cur_ver_stands_in_for_a_missing_inventory_version() {
+        let report = update_report(
+            &json!({"print":{"upgrade_state":{"new_ver_list":[
+                {"name":"ota","cur_ver":"01.08.00.00","new_ver":"01.09.00.00"},
+                {"name":"ams/0","cur_ver":"00.00.06.49","new_ver":"00.00.06.49"}
+            ]}}}),
+            &FirmwareInventory::from_version_info(&json!({"module":[{"name":"ota"}]})),
+        );
+        let (ota, ams) = (&report.components[0], &report.components[1]);
+        assert_eq!(ota.current_version.as_deref(), Some("01.08.00.00"));
+        assert_eq!(ota.availability, FirmwareUpdateAvailability::Available);
+        assert_eq!(ams.current_version.as_deref(), Some("00.00.06.49"));
+        assert_eq!(ams.availability, FirmwareUpdateAvailability::Unknown);
+
+        let inventory = FirmwareInventory::from_version_info(
+            &json!({"module":[{"name":"ota","sw_ver":"01.09.00.00"}]}),
+        );
+        let stale = update_report(
+            &json!({"print":{"upgrade_state":{"new_ver_list":[
+                {"name":"ota","cur_ver":"01.08.00.00","new_ver":"01.09.00.00"}
+            ]}}}),
+            &inventory,
+        );
+        assert_eq!(
+            stale.components[0].current_version.as_deref(),
+            Some("01.09.00.00")
+        );
+        assert_eq!(stale.availability, FirmwareUpdateAvailability::Unknown);
     }
 
     #[test]

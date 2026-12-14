@@ -465,7 +465,7 @@ mod tests {
         );
         capabilities.observations.merge_status(
             &serde_json::json!({"print":{"upgrade_state":{
-                "new_ver_list":[{"sw_new_ver":"2.0","url":"https://private.invalid/package"}],
+                "new_ver_list":[{"new_ver":"2.0","url":"https://private.invalid/package"}],
                 "future_provider_field":{"device":"SECRET-SERIAL"}
             }}}),
             true,

@@ -80,6 +80,13 @@ ha-bambulab's H2S sample at revision
 `state`; the sample sets no upper bits, so their meaning stays unestablished.
 It is provisional `source` evidence with the upstream MIT notice alongside.
 
+`mqtt/upgrade-new-ver-list` records the keys of a
+`print.upgrade_state.new_ver_list` entry (`name`, `cur_ver`, `new_ver`) as
+Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768` reads them. It
+is provisional `source` evidence written by hand with synthetic versions, and
+qualifies no model or firmware line. The core unit test
+`update_report_combines_installed_and_advertised_modules` exercises it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
@@ -113,9 +120,9 @@ maintainers do not own.
 
 Melt reads installed module versions from the LAN `info.get_version` response
 and treats only qualified fields under `print.upgrade_state` as update
-advertisements. Structured `new_ver_list` targets and the legacy named
-`*_new_version_number` fields can establish that a target is advertised;
-opaque numeric state values cannot.
+advertisements. Structured `new_ver_list` targets (each entry's `new_ver`) and
+the legacy named `*_new_version_number` fields can establish that a target is
+advertised; opaque numeric state values cannot.
 
 No sanitized physical no-update capture is checked in yet. Consequently, an
 empty or missing advertisement is reported as `unknown` (“No update
