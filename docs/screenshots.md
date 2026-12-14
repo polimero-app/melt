@@ -1,8 +1,8 @@
 # Screenshots
 
-Last-updated: 2026-11-03
+Last-updated: 2026-12-14
 
-Fourteen captures of the current production Vue interface, including the
+Fifteen captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview and **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls).
@@ -78,6 +78,14 @@ The job is the sample Cable organizer, plate 1 of 2. Busy-state explanations
 remain visible above locked temperatures and motion controls.
 
 ![Printer control view for a printer actively printing](../screenshots/printer-control-printing.png)
+
+## Printer control — preparing
+
+A job that has just started: the progress bar shows preparation instead of
+layers, and the stage reported by the printer replaces the generic state.
+The sample reports Bambu stage 74, heatbed surface foreign-object detection.
+
+![Printer control view for a printer preparing a print, with the current preparation stage](../screenshots/printer-control-preparing.png)
 
 ## Printer control — compact window
 

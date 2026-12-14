@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-11-04T02:52:42+00:00",
+  "capturedAt": "2026-12-14T12:40:18+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "dbd1068aff0e0901370607fd23eba1179a4c0124",
-  "frontendSourceSha256": "7ec8d587a2e44a01824cbb33d40d79e76d3f8297d79702319eacad4a13cf6c3c",
+  "sourceCommit": "6cec596c670a9d722c68fa9b7e10b14e8226265e",
+  "frontendSourceSha256": "0853ddcf8b6ed2aa45de0bb71ecb62e13e1bd99c15460099dffd3f187e44cb92",
   "fixtureSha256": "898ac73b5eb016c8392df496ae4b9b6a1c0abe70977683a11eb836ab070441bb",
   "viewport": {
     "width": 1600,
@@ -80,6 +80,18 @@
       ]
     },
     {
+      "file": "printer-control-preparing.png",
+      "view": "preparing",
+      "size": [
+        3200,
+        3500
+      ],
+      "sha256": "e94de0055cac4d734e47774c26b83e2efc6a22ec8de916ee72e019d218f4c23e",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
       "file": "printer-control-compact.png",
       "view": "compact",
       "size": [
@@ -122,7 +134,7 @@
         3200,
         2200
       ],
-      "sha256": "b01a5259285d488055e2fb1b646fb2c286243c708db7ef1398684b5644a9e796",
+      "sha256": "660c5c14be86e10d2fc291782fb488d87e6978dc14bea3059b949bc7a5e7f07d",
       "playback": []
     },
     {
