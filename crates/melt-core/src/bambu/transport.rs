@@ -2622,13 +2622,15 @@ fn validate_temperature_control(
             "requested temperature is telemetry only",
         ));
     }
-    if control
-        .minimum_celsius
-        .is_some_and(|minimum| target_celsius < minimum)
-        || control
-            .maximum_celsius
-            .is_some_and(|maximum| target_celsius > maximum)
-    {
+    // The printer's own range, reported or seeded for the exact model, is the
+    // limit whether it is tighter or wider than the fixed caps. Those only
+    // stand in for a bound the printer does not give.
+    let minimum = control.minimum_celsius.unwrap_or(0.0);
+    let maximum = control.maximum_celsius.unwrap_or(match control.kind {
+        TemperatureKind::Nozzle => 300.0,
+        TemperatureKind::Bed | TemperatureKind::Chamber => 120.0,
+    });
+    if !(minimum..=maximum).contains(&target_celsius) {
         return Err(Error::InvalidTemperatureTarget);
     }
     Ok(())
@@ -4473,15 +4475,17 @@ fn target_matches(heater: Option<&Temperature>, requested: Option<f64>) -> bool 
         .is_some_and(|reported| (reported - requested).abs() < 0.01)
 }
 
+/// Rejects targets no printer accepts before the status refresh. The upper
+/// limit belongs to the printer; `validate_temperature_control` applies it.
 fn validate_temperature_targets(targets: &TemperatureTargets) -> Result<(), Error> {
-    validate_temperature(targets.nozzle_celsius, 300.0)?;
-    validate_temperature(targets.bed_celsius, 120.0)?;
-    validate_temperature(targets.chamber_celsius, 120.0)
-}
-
-fn validate_temperature(value: Option<f64>, maximum: f64) -> Result<(), Error> {
-    if value.is_some_and(|value| !value.is_finite() || !(0.0..=maximum).contains(&value)) {
-        return Err(Error::InvalidTemperatureTarget);
+    for value in [
+        targets.nozzle_celsius,
+        targets.bed_celsius,
+        targets.chamber_celsius,
+    ] {
+        if value.is_some_and(|value| !value.is_finite() || value < 0.0) {
+            return Err(Error::InvalidTemperatureTarget);
+        }
     }
     Ok(())
 }
@@ -6052,6 +6056,45 @@ mod tests {
                 "requested temperature is telemetry only"
             ))
         ));
+    }
+
+    #[test]
+    fn temperature_targets_follow_the_printer_range_before_the_fixed_caps() {
+        let reported = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":25,"nozzle_target_temper":0,"bed_temper":25,"bed_target_temper":0,"nozzle_temp_range":[0,350],"bed_temp_range":[0,80]}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&reported, "nozzle", 350.0).is_ok());
+        assert!(validate_temperature_control(&reported, "nozzle", 351.0).is_err());
+        assert!(validate_temperature_control(&reported, "bed", 81.0).is_err());
+        // The request-level check must not refuse what the printer allows.
+        assert!(
+            validate_temperature_targets(&TemperatureTargets {
+                nozzle_celsius: Some(350.0),
+                ..Default::default()
+            })
+            .is_ok()
+        );
+
+        let silent = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":25,"nozzle_target_temper":0,"bed_temper":25,"bed_target_temper":0}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&silent, "nozzle", 300.0).is_ok());
+        for (item, target) in [
+            ("nozzle", 301.0),
+            ("bed", 121.0),
+            ("bed", -1.0),
+            ("nozzle", f64::NAN),
+        ] {
+            assert!(
+                matches!(
+                    validate_temperature_control(&silent, item, target),
+                    Err(Error::InvalidTemperatureTarget)
+                ),
+                "{item} {target}"
+            );
+        }
     }
 
     #[test]

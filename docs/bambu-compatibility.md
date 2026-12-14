@@ -173,6 +173,12 @@ Bambu's right/left extruder indices. Before any thermal, fan, or light
 mutation, Melt refreshes status and rejects missing or telemetry-only
 inventory entries.
 
+A temperature target is checked against the inventory entry it addresses. That
+entry's range, reported by the printer or supplied by an exact-model default,
+is the limit whether it is tighter or wider than Melt's fixed caps. The caps
+(300 °C nozzle, 120 °C bed and chamber) apply only when the entry has no
+range. Melt carries no per-model limit table beyond the seeded defaults below.
+
 Legacy firmware may publish zero-valued Aux and Exhaust speed slots on models
 without that hardware. Matching Bambu Studio, Melt includes those items in
 the control inventory only when `support_aux_fan` or `support_chamber_fan`
