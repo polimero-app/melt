@@ -296,8 +296,9 @@ different nozzle or a retained legacy value.
 Legacy reports fall back to `ams.tray_now`: 254 means external and 255 means
 unassigned. A legacy external selection does not identify one holder when
 multiple external holders exist; modern reports preserve unit 254 versus 255.
-Manufacturer code clears `snow == 0xffff` only when the reported extruder count
-is one, so ambiguous multi-extruder `0xffff` remains unknown rather than applying
+Manufacturer code clears a `snow` whose slot byte is `0xff` (`0xffff`, but
+also `0xfeff` or `0x00ff`) only when the reported extruder count is one, so
+the same value on a multi-extruder printer remains unknown rather than applying
 Bambu Bar's single-printer interpretation universally.
 
 The CLI names unknown and unassigned separately. The desktop supplies a

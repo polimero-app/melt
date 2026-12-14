@@ -1,0 +1,14 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "device": {
+      "extruder": {
+        "state": 1,
+        "info": [
+          { "id": 0, "snow": 255 }
+        ]
+      }
+    }
+  }
+}

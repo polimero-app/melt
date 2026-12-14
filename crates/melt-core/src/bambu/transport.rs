@@ -4158,15 +4158,16 @@ fn active_from_snow(
     state: u32,
     snow: u16,
 ) -> Option<ActiveFilament> {
-    if snow == u16::MAX {
-        // Studio clears 0xffff only for a single extruder. Do not apply that
-        // sentinel universally or resurrect a retained legacy selection.
+    if snow & 0xff == 0xff {
+        // Studio clears a 0xff slot byte, whatever the unit byte, only for a
+        // single extruder. Do not apply that sentinel universally or
+        // resurrect a retained legacy selection.
         return (state & 0xf == 1).then_some(ActiveFilament::None);
     }
     let unit_id = i64::from(snow >> 8);
     let slot = i64::from(snow & 0xff);
     if unit_id >= 254 {
-        return (slot != 255).then_some(ActiveFilament::External {
+        return Some(ActiveFilament::External {
             unit_id: Some(unit_id.try_into().ok()?),
         });
     }
@@ -5698,6 +5699,10 @@ mod tests {
             ),
             (0xffff, 1, Some(ActiveFilament::None)),
             (0xffff, 2, None),
+            (0xfeff, 1, Some(ActiveFilament::None)),
+            (0xfeff, 2, None),
+            (0x03ff, 1, Some(ActiveFilament::None)),
+            (0x03ff, 2, None),
             (-1, 1, None),
             (0x10000, 1, None),
         ] {
@@ -5708,6 +5713,14 @@ mod tests {
                 "{snow}/{state}"
             );
         }
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-snow-unassigned/report.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            active_filament(report["print"].as_object().unwrap(), &[]),
+            Some(ActiveFilament::None)
+        );
         for (legacy, expected) in [
             (json!("255"), Some(ActiveFilament::None)),
             (

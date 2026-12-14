@@ -128,6 +128,12 @@ indices `28 + slot` and `37 + slot`, and the same bit positions in
 The unit ids and slot counts in the samples follow community reports and the
 hotend counts of Studio's profiles, not a capture.
 
+`mqtt/extruder-snow-unassigned` is a hand-written report for Studio's
+unassigned-path rule at the same revision: with one extruder reported, a
+`snow` slot byte of `0xff` means no assigned filament whatever the unit byte.
+It is provisional `source` evidence. Studio gives the value no meaning on a
+multi-extruder printer, so Melt keeps that case unknown.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
