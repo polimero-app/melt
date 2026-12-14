@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "a1-ams-lite-placeholders-source",
+  "capturedAt": "2026-12-14T12:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab A1",
+    "hardwareRevision": null,
+    "modules": { "ota": "01.08.01.00" }
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/rolottr/bambu-bar/blob/62e0a7511eaf1b129a71836f7665b1a35254473c/scripts/emulator/a1-sample.json",
+  "sourceRevision": "62e0a7511eaf1b129a71836f7665b1a35254473c",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal sample that keeps only the job state and the unit-level fields of the upstream report's single AMS Lite entry.",
+    "Omitted all serials, chip and tag identifiers, credentials, endpoints, task identifiers and the tray inventory.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "The A1's AMS Lite reports info 1002 (type 2 in bits 0-3) with ordinal humidity 5, raw humidity 0, temperature 0.0 and dry_time 0, and carries no ams_type field. The unit has neither a humidity sensor nor a heater, so these are fillers.",
+  "qualification": "Source-derived regression input for the AMS unit parser. The firmware version is the one the upstream note states for its capture. Type values follow Bambu Studio's DevAmsType; its SupportHumidityLevel, SupportHumidityPercent and SupportDrying exclude the AMS Lite.",
+  "removalCondition": "Supplement with consented physical captures scoped to model and module firmware, including an A1 mini and an A2L mixed AMS Lite, retaining any conflicting observations.",
+  "files": ["report.json"]
+}
