@@ -240,6 +240,11 @@ impl Client {
                     "Moonraker's update manager is not available on this printer.",
                 ))
             }
+            // Moonraker answers a refresh with 503 while a print or an update
+            // is in progress or the update manager is still starting.
+            Err(Error::HttpStatus(StatusCode::SERVICE_UNAVAILABLE, Some(_))) if refresh => {
+                Err(Error::UpdateRefreshRejected)
+            }
             Err(error) => Err(error),
         }
     }
@@ -931,15 +936,7 @@ impl Client {
         }) {
             return Err(Error::Authentication);
         }
-        if let Some(error) = envelope.error {
-            let message = error.message.to_ascii_lowercase();
-            if endpoint == "machine/update/refresh"
-                && ["busy", "print", "update"]
-                    .iter()
-                    .any(|reason| message.contains(reason))
-            {
-                return Err(Error::UpdateRefreshRejected);
-            }
+        if envelope.error.is_some() {
             return Err(Error::Api);
         }
         serde_json::from_value(envelope.result.ok_or(Error::MissingResult)?)
@@ -2585,7 +2582,7 @@ mod tests {
     #[test]
     fn firmware_update_refresh_has_a_specific_busy_error() {
         let (host, _requests, server) = scripted_server(vec![
-            r#"{"error":{"code":409,"message":"Update refresh is busy while printing"}}"#,
+            r#"__503__{"error":{"code":503,"message":"Server is busy, cannot perform refresh"}}"#,
         ]);
         let error = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap())
             .unwrap()
@@ -3195,7 +3192,7 @@ mod tests {
         let (sender, requests) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             for body in bodies {
-                let (status, body) = ["201 Created", "400 Bad Request"]
+                let (status, body) = ["201 Created", "400 Bad Request", "503 Service Unavailable"]
                     .into_iter()
                     .find_map(|status| {
                         let body = body.strip_prefix(&format!("__{}__", &status[..3]))?;
