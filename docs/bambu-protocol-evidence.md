@@ -168,6 +168,12 @@ requested duration while its phase stays Off. The values are synthetic and no
 module firmware is asserted; it is provisional `source` evidence that a
 countdown alone does not show a running cycle.
 
+`mqtt/ipcam-liveview-disabled` is a hand-written status sample for Bambu
+Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, whose parser reads
+`print.ipcam.rtsp_url` equal to `disable` as LAN Only Liveview switched off.
+It is provisional `source` evidence for camera negotiation, not a capture, and
+names no model or module firmware.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
