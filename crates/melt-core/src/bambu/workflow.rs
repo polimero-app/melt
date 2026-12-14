@@ -142,10 +142,16 @@ mod tests {
                 .unwrap();
             writer.write_all(b"G28").unwrap();
             writer
-                .start_file("Metadata/plate_2.json", SimpleFileOptions::default())
+                .start_file("Metadata/slice_info.config", SimpleFileOptions::default())
                 .unwrap();
             writer
-                .write_all(br##"{"plate_name":"Production","filament":[{"id":0,"tray_info_idx":"GFA00","color":"FFFFFFFF"}]}"##)
+                .write_all(
+                    br##"<config><plate>
+                        <metadata key="index" value="2"/>
+                        <metadata key="filament_maps" value="1 1 1"/>
+                        <filament id="2" tray_info_idx="GFA00" type="PLA" color="#FFFFFF"/>
+                    </plate></config>"##,
+                )
                 .unwrap();
             writer.finish().unwrap();
         }
@@ -176,7 +182,7 @@ mod tests {
         .unwrap();
         assert!(preflight.ready);
         assert_eq!(preflight.names.display_name, "Customer part");
-        assert_eq!(preflight.selected_plate.name.as_deref(), Some("Production"));
+        assert_eq!(preflight.selected_plate.filaments[0].index, 1);
         assert_eq!(preflight.filament_mapping.unwrap().ams_mapping, vec![3]);
     }
 

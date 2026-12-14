@@ -3323,6 +3323,7 @@ dependencies = [
  "keyring",
  "openh264",
  "openssl",
+ "quick-xml",
  "reqwest",
  "rtsp-types",
  "serde",
