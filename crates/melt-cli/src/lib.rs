@@ -5200,6 +5200,11 @@ fn driver_error(error: DriverError) -> AppError {
             code: "timeout",
             message: "printer operation timed out".into(),
         },
+        DriverError::Bambu(busy @ melt_core::bambu::TransportError::FileServiceBusy) => AppError {
+            exit_code: 4,
+            code: "connection_failed",
+            message: busy.to_string(),
+        },
         DriverError::Bambu(
             melt_core::bambu::TransportError::Connection
             | melt_core::bambu::TransportError::Tls
@@ -6541,6 +6546,17 @@ mod tests {
         assert_eq!(error.exit_code, 2);
         assert_eq!(error.code, "invalid_printer_state");
         assert!(error.message.contains("LAN Only Liveview"));
+    }
+
+    #[test]
+    fn a_busy_bambu_file_service_keeps_the_connection_exit_contract() {
+        let error = driver_error(DriverError::Bambu(
+            melt_core::bambu::TransportError::FileServiceBusy,
+        ));
+
+        assert_eq!(error.exit_code, 4);
+        assert_eq!(error.code, "connection_failed");
+        assert!(error.message.contains("busy or out of connections"));
     }
 
     #[test]
