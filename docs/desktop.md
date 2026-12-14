@@ -43,7 +43,11 @@ presence for 60 seconds. Closing the app stops these background workers.
 
 Control availability follows observed inventory, printer state and driver
 support. A visible temperature or fan may be telemetry-only. Busy-state notices
-explain locked motion/temperature controls. Firmware authorization and safety
+explain locked motion/temperature controls. A failed job does not lock them: in
+the error state a new print, homing, jogging and temperature targets stay
+available, and a printer that is actually faulted refuses them itself. The
+library's print dialog offers such a printer as a target instead of labelling
+it offline. Firmware authorization and safety
 checks run again in Rust; a disabled control cannot be enabled by changing the
 frontend. AMS drying controls appear only for a heater-equipped unit whose
 printer advertises remote drying. See [Bambu compatibility](bambu-compatibility.md).
