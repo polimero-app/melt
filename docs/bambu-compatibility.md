@@ -72,11 +72,13 @@ the supported path for control; otherwise the printer remains read-only in
 Melt. This boundary applies even when another client could sign the same
 command.
 
-The community-reported meaning of `print.fun` bit 29 is retained as an
-inactive, provisional observation. `fun` is a hexadecimal string and is read as
-one; firmware that sends it empty or omits it yields no observation. The
-observation is visible for qualification but cannot block a command until
-independent physical evidence scopes it to the affected model and module
+The community-reported meanings of `print.fun` bit 29 and `print.flag3` bit 4
+are retained as inactive, provisional observations. `fun` is a hexadecimal
+string and is read as one; firmware that sends it empty or omits it yields no
+observation. `flag3` is an integer; ha-bambulab reports bit 4 set while
+Developer Mode is off, including on firmware that sends no `fun`. Both
+observations are visible for qualification but cannot block a command until
+independent physical evidence scopes them to the affected model and module
 firmware. Conflicting explicit fields block mutations conservatively and are
 surfaced rather than guessed.
 

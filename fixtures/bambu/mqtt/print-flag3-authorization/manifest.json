@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "print-flag3-authorization-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_SAMPLE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/blob/efad4189991d19d77db24e0666e3e2fe9a5004ef/custom_components/bambu_lab/pybambu/const.py#L412-L416",
+  "sourceRevision": "efad4189991d19d77db24e0666e3e2fe9a5004ef",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand; the only value kept is the integer the upstream tests attribute to a P1S with Developer Mode off.",
+    "No serial, firmware inventory or other status field from that report is retained.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "print.flag3 is a JSON integer whose bit 4 (0x10) the upstream integration reads as set while the printer requires signed commands and clear once Developer Mode is on.",
+  "qualification": "Source-derived regression input for an inactive, provisional observation; it never gates a command. The upstream tests report 0x1629F and 0x1628F from one P1S and 0x229F from an A1 mini. Bambu Studio revision 2273faba1db5df289d62bb06884547c632bb9768 reads flag3 as an integer, does not read bit 4, and uses bit 16 for an unrelated capability. No model or firmware line is qualified.",
+  "removalCondition": "Supplement with consented physical captures that pair print.flag3 with the printer's Developer Mode setting, scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["report.json"]
+}
