@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "rack-ams-tray-index-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceCore/DevFilaSystem.cpp",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal status reports; no printer produced them.",
+    "They hold only the unit type, tray ids, material types, the presence mask and one extruder path: no serial, credential, endpoint or tag identifier.",
+    "The recording date is the source-review date, not a physical capture date."
+  ],
+  "assertion": "Bambu Studio reads the AMS type from bits 0-3 of the unit info, numbers type 6 (AMS 3H) trays 28 + slot and type 7 (AMS 3P) trays 37 + slot whatever the unit id, and tests the same positions in tray_exist_bits.",
+  "qualification": "Source-derived regression input for the shared parser, from DevAmsTray::get_tray_flag_bit, DevAms::GetTrayId and DevFilaSystem::GetTrayIndexMap, with the type numbers from DevDefs.h. Unit ids 32 and 33 and the nine and seven slots follow ha-bambulab and Bambuddy reports and the hotend counts of Studio's N10 and N11 profiles; Studio's index rule depends on neither.",
+  "removalCondition": "Supplement with consented physical H3C and P3C captures scoped to module firmware, retaining any conflicting observation.",
+  "files": ["ams-3h.json", "ams-3p.json"]
+}

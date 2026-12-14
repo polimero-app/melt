@@ -121,6 +121,13 @@ name, model code, printer type and serial prefix. They are provisional
 produced them, and they establish no family, transport, capability or
 material-system behavior.
 
+`mqtt/rack-ams-tray-index` holds two hand-written reports for the AMS types
+Bambu Studio numbers 6 (AMS 3H) and 7 (AMS 3P) at the same revision: flat tray
+indices `28 + slot` and `37 + slot`, and the same bit positions in
+`tray_exist_bits`. It is provisional `source` evidence for the shared parser.
+The unit ids and slot counts in the samples follow community reports and the
+hotend counts of Studio's profiles, not a capture.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
