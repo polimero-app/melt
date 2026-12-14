@@ -127,12 +127,18 @@ explains it.
 
 ## Print preparation stages
 
-Bambu stage codes 0–66, 74, and 77 are mapped to stable identifiers and
-localized in the desktop. The raw `stageCode` is retained in detailed status
-for future firmware values. A stage is displayed only while printing or
-paused, because some idle firmware continues to report stage 0. Unknown active
-codes render as the conservative `Preparing` label rather than an invented
-operation; idle sentinels -1 and 255 are omitted.
+Bambu stage codes 0–77 are mapped to stable identifiers and localized in the
+desktop, following Bambu Studio's stage table (source evidence
+`print-stage-names-source`). Code 50 is `adjusting_heatbed_temperature`
+(previously `cooling_heatbed`) and code 74 is
+`detecting_heatbed_surface_foreign_objects` (previously the generic
+`preparing`). Codes absent from that table stay unmapped, including 82, which
+ha-bambulab reports as heatbed stabilization on the H3C. The raw `stageCode`
+is retained in detailed status for future firmware values. A stage is
+displayed only while printing or paused, because some idle firmware continues
+to report stage 0. Unknown active codes render as the conservative `Preparing`
+label rather than an invented operation; idle sentinels -1 and 255 are
+omitted.
 
 ## Temperature, fan, and light inventory
 
