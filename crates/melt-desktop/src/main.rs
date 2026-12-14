@@ -2392,7 +2392,7 @@ fn print_library_file(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::JobStart,
     )?;
     let result = current_pool_operation(&state, generation, Operation::JobStart, |pool| {
@@ -2437,7 +2437,7 @@ fn printer_job_action(
     };
     let (generation, printer) = pooled_desktop_printer(&state, &request.name, operation)?;
     let allowed = match request.action.as_str() {
-        "start" => &[moonraker::PrinterState::Idle][..],
+        "start" => &READY_FOR_WORK[..],
         "pause" => &[moonraker::PrinterState::Printing][..],
         "resume" => &[moonraker::PrinterState::Paused][..],
         "cancel" => &[
@@ -2507,7 +2507,7 @@ fn printer_temperature_set(
             &state,
             generation,
             &printer,
-            &[moonraker::PrinterState::Idle],
+            &READY_FOR_WORK,
             Operation::TemperatureSet,
         )?;
         let result =
@@ -2544,7 +2544,7 @@ fn printer_temperature_set(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::TemperatureSet,
     )?;
     let result = current_pool_operation(&state, generation, Operation::TemperatureSet, |pool| {
@@ -2602,7 +2602,7 @@ fn printer_motion_home(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::MotionHome,
     )?;
     let result = current_pool_operation(&state, generation, Operation::MotionHome, |pool| {
@@ -2635,7 +2635,7 @@ fn printer_motion_jog(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::MotionJog,
     )?;
     let result = current_pool_operation(&state, generation, Operation::MotionJog, |pool| {
@@ -3861,6 +3861,15 @@ fn invalidate(state: &MonitorState, name: &str) {
     }
 }
 
+/// States that accept a new job, motion or a temperature target. A job that
+/// failed leaves both drivers in `Error` with the device ready, and `Status`
+/// cannot tell that from a device fault, so a faulted printer's own refusal of
+/// the command is the backstop.
+const READY_FOR_WORK: [moonraker::PrinterState; 2] = [
+    moonraker::PrinterState::Idle,
+    moonraker::PrinterState::Error,
+];
+
 fn ensure_state(
     state: &MonitorState,
     generation: u64,
@@ -4711,6 +4720,76 @@ mod tests {
             .unwrap();
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_failed_job_keeps_the_printer_ready_for_new_work() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            for body in [
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error","message":"Move out of range"}}}}"#,
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"paused"}}}}"#,
+            ] {
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        let profile =
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(2))
+                .unwrap();
+        let printer = DesktopPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(profile),
+            access_code: None,
+            tls_fingerprint: None,
+        };
+        let state = MonitorState::default();
+        let generation = state.pool.lifecycle_generation();
+
+        ensure_state(
+            &state,
+            generation,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        )
+        .unwrap();
+        let busy = ensure_state(
+            &state,
+            generation,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        )
+        .unwrap_err();
+
+        server.join().unwrap();
+        assert_eq!(busy.code, "printerWrongState");
+        assert_eq!(busy.state, Some("paused"));
+        for blocked in [
+            moonraker::PrinterState::Printing,
+            moonraker::PrinterState::Unknown,
+        ] {
+            assert!(
+                super::check_allowed_state(blocked, &super::READY_FOR_WORK, Operation::MotionHome)
+                    .is_err()
+            );
+        }
     }
 
     fn zip_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {

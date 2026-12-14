@@ -181,7 +181,11 @@ removal and TLS refresh. Without it, an interactive terminal requires typing
 link/selection, uploads and immediate emergency stop do not use that prompt.
 
 Confirmation does not bypass state checks, bounds, capability checks or Bambu
-authorization. Derive controllable fan/light/heater identifiers from detailed
+authorization. Print start, homing, jogging and temperature targets are refused
+while the printer is printing or paused, or while its state is unknown. They
+stay available in the `error` state, because that is where a failed job leaves
+a printer that is otherwise ready; a printer with an actual fault refuses the
+command itself. Derive controllable fan/light/heater identifiers from detailed
 status; telemetry-only entries cannot be commanded. Moonraker light and AMS
 drying operations are unsupported. Bambu drying needs the live remote-drying
 capability; AMS IDs 0–3 allow 45–65 °C and 128–135 allow 45–85 °C.
