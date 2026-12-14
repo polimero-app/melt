@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 use time::{Date, Month, OffsetDateTime, Time, format_description::well_known::Rfc3339};
 
+use super::package::MAX_PROJECT_FILAMENTS;
 use super::{
     AuthorizationMode, BedLevelingSupport, FirmwareInventory, MQTT_USERNAME, MappingStatus,
     MqttTopics, PrintStage, PrintStageEvent, Profile, RuntimeCapabilities, StorageTransport,
@@ -2758,7 +2759,10 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
             &options.nozzle_mapping,
         ]
         .into_iter()
-        .any(|mapping| mapping.len() > 16 || mapping.iter().any(|slot| !(-1..=255).contains(slot)))
+        .any(|mapping| {
+            mapping.len() > MAX_PROJECT_FILAMENTS as usize
+                || mapping.iter().any(|slot| !(-1..=255).contains(slot))
+        })
     {
         return Err(Error::Unsupported("requested print options"));
     }
@@ -6735,6 +6739,53 @@ mod tests {
     }
 
     #[test]
+    fn maps_project_filaments_as_the_evidenced_project_file_does() {
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/project-file-ams-mapping/project_file.json"
+        ))
+        .unwrap();
+        let requirement = |index, identity: &str| crate::bambu::FilamentRequirement {
+            index,
+            tray_info_id: Some(identity.into()),
+            ..Default::default()
+        };
+        let unit = |id, slot, tray_index, identity: &str| AmsUnit {
+            id,
+            trays: vec![AmsTray {
+                slot,
+                tray_index: Some(tray_index),
+                tray_info_id: Some(identity.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mapping = crate::bambu::reconcile_filaments(
+            &crate::bambu::PlateManifest {
+                project_filament_count: Some(3),
+                filaments: vec![requirement(0, "GFA00"), requirement(2, "GFG00")],
+                ..Default::default()
+            },
+            &AmsData {
+                active_filament: None,
+                units: vec![unit(1, 1, 5, "GFA00"), unit(128, 0, 128, "GFG00")],
+            },
+        );
+        let options = JobStartOptions {
+            use_ams: true,
+            ams_mapping: mapping.ams_mapping,
+            ..Default::default()
+        };
+        let payload: Value = serde_json::from_str(
+            &job_start_payload("sdcard", "/part.3mf", false, options).unwrap(),
+        )
+        .unwrap();
+
+        for (key, expected) in evidence["print"].as_object().unwrap() {
+            assert_eq!(&payload["print"][key], expected, "{key}");
+        }
+    }
+
+    #[test]
     fn parses_explicit_and_model_default_storage_locations() {
         assert_eq!(
             storage_location(StorageTransport::Ftps, "sdcard:/models/cube.3mf").unwrap(),
@@ -6836,6 +6887,21 @@ mod tests {
             )
             .is_err()
         );
+
+        for (filaments, accepted) in [(32, true), (33, false)] {
+            assert_eq!(
+                validate_job_options(
+                    &p1,
+                    &JobStartOptions {
+                        use_ams: true,
+                        ams_mapping: vec![-1; filaments],
+                        ..Default::default()
+                    }
+                )
+                .is_ok(),
+                accepted
+            );
+        }
 
         let h2d = Profile::new("printer.local", "SN001", true)
             .unwrap()

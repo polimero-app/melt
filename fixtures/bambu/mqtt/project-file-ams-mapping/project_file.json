@@ -1,0 +1,8 @@
+{
+  "print": {
+    "command": "project_file",
+    "param": "Metadata/plate_1.gcode",
+    "use_ams": true,
+    "ams_mapping": [5, -1, 128]
+  }
+}

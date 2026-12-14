@@ -380,6 +380,22 @@ inventory holds an AMS tray. With nothing but spool holders (trays 254 and
 `filament_mapping_unresolved` is a warning and the print starts without a
 mapping.
 
+## Print-start filament mapping
+
+`project_file` carries one `ams_mapping` entry per project filament, indexed
+by zero-based filament number: the global tray index for a filament the plate
+uses and `-1` for one it does not. A plate that uses filaments 1 and 3 of 3
+sends `[t1, -1, t3]`. The length is the project filament count from
+`slice_info.config`, or the highest filament the plate uses when the count is
+absent, and never exceeds 32; job options with longer mapping arrays are
+rejected. Bambu Studio builds the array the same way
+(`SelectMachineDialog::get_ams_mapping_result`, revision
+`2273faba1db5df289d62bb06884547c632bb9768`).
+
+This is provisional source evidence, recorded in
+`fixtures/bambu/mqtt/project-file-ams-mapping`, not physical-printer
+qualification.
+
 ## Remaining filament quantities
 
 Reported `remainingGrams` always wins, including zero. When it is unavailable,
