@@ -46,6 +46,7 @@ const FILE_ROOT: &str = "sdcard";
 const MAX_MQTT_PACKET_SIZE: usize = 8 << 20;
 const MAX_FTP_REPLY_SIZE: usize = 64 << 10;
 const MAX_FTP_LISTING_SIZE: u64 = 8 << 20;
+const FTP_LISTING_CLOCK_SKEW: time::Duration = time::Duration::DAY;
 // ponytail: fixed wait. A refusing FTP service greets at once; only a port
 // that speaks TLS after all stays silent for the whole of it.
 const FTP_CLEARTEXT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -5196,9 +5197,10 @@ fn parse_ftp_listing(bytes: &[u8], parent: &str, root: &'static str) -> Vec<File
     let Ok(listing) = std::str::from_utf8(bytes) else {
         return Vec::new();
     };
+    let now = OffsetDateTime::now_utc();
     listing
         .lines()
-        .filter_map(parse_ftp_list_line)
+        .filter_map(|line| parse_ftp_list_line(line, now))
         .filter(|entry| {
             entry.name != "."
                 && entry.name != ".."
@@ -5235,7 +5237,7 @@ struct ParsedFtpEntry {
     modified_at: Option<String>,
 }
 
-fn parse_ftp_list_line(line: &str) -> Option<ParsedFtpEntry> {
+fn parse_ftp_list_line(line: &str, now: OffsetDateTime) -> Option<ParsedFtpEntry> {
     let entry_type = match line.as_bytes().first().copied()? {
         b'd' => FileEntryType::Directory,
         b'-' => FileEntryType::File,
@@ -5265,14 +5267,20 @@ fn parse_ftp_list_line(line: &str) -> Option<ParsedFtpEntry> {
         size_bytes: (entry_type == FileEntryType::File)
             .then(|| size.parse().ok())
             .flatten(),
-        modified_at: ftp_modified_at(month, day, time_or_year),
+        modified_at: ftp_modified_at(month, day, time_or_year, now),
     })
 }
 
 /// Unix `LIST` output carries either a clock time (recent entries, year
-/// implied) or a year (older entries). The implied year is the most recent one
-/// that does not place the entry in the future.
-fn ftp_modified_at(month: &str, day: &str, time_or_year: &str) -> Option<String> {
+/// implied) or a year (older entries). The implied year is the latest one that
+/// places the entry no more than a day after `now`: a printer that reports its
+/// local time is up to 14 hours ahead of UTC, and its file is not a year old.
+fn ftp_modified_at(
+    month: &str,
+    day: &str,
+    time_or_year: &str,
+    now: OffsetDateTime,
+) -> Option<String> {
     let month = match month {
         "Jan" => Month::January,
         "Feb" => Month::February,
@@ -5289,22 +5297,22 @@ fn ftp_modified_at(month: &str, day: &str, time_or_year: &str) -> Option<String>
         _ => return None,
     };
     let day: u8 = day.parse().ok()?;
-    let now = OffsetDateTime::now_utc();
-    let (year, hour, minute) = match time_or_year.split_once(':') {
+    let modified = match time_or_year.split_once(':') {
         Some((hour, minute)) => {
-            let candidate = Date::from_calendar_date(now.year(), month, day).ok()?;
-            let year = if candidate > now.date() {
-                now.year() - 1
-            } else {
-                now.year()
-            };
-            (year, hour.parse().ok()?, minute.parse().ok()?)
+            let time = Time::from_hms(hour.parse().ok()?, minute.parse().ok()?, 0).ok()?;
+            let latest = now + FTP_LISTING_CLOCK_SKEW;
+            (now.year() - 1..=now.year() + 1)
+                .rev()
+                .filter_map(|year| Date::from_calendar_date(year, month, day).ok())
+                .map(|date| date.with_time(time).assume_utc())
+                .find(|modified| *modified <= latest)?
         }
-        None => (time_or_year.parse().ok()?, 0, 0),
+        None => Date::from_calendar_date(time_or_year.parse().ok()?, month, day)
+            .ok()?
+            .midnight()
+            .assume_utc(),
     };
-    let date = Date::from_calendar_date(year, month, day).ok()?;
-    let time = Time::from_hms(hour, minute, 0).ok()?;
-    date.with_time(time).assume_utc().format(&Rfc3339).ok()
+    modified.format(&Rfc3339).ok()
 }
 
 #[cfg(test)]
@@ -5703,21 +5711,30 @@ mod tests {
 
     #[test]
     fn ftp_timestamps_resolve_the_year_the_listing_leaves_implicit() {
-        // A clock time means the most recent occurrence, never the future.
-        let year = OffsetDateTime::now_utc().year();
-        let recent = ftp_modified_at("Jan", "1", "12:00").unwrap();
-        assert!(
-            recent == format!("{year}-01-01T12:00:00Z")
-                || recent == format!("{}-01-01T12:00:00Z", year - 1),
-            "{recent}"
+        let now = OffsetDateTime::parse("2026-12-31T20:00:00Z", &Rfc3339).unwrap();
+        let modified = |month, day, time| ftp_modified_at(month, day, time, now);
+        // A clock time means the most recent occurrence.
+        assert_eq!(
+            modified("Dec", "31", "19:59").as_deref(),
+            Some("2026-12-31T19:59:00Z")
         );
-        assert!(recent <= OffsetDateTime::now_utc().format(&Rfc3339).unwrap());
+        // A printer reporting local time runs ahead of UTC, here across the
+        // new year; an entry up to a day ahead is not a year old.
+        assert_eq!(
+            modified("Jan", "1", "20:00").as_deref(),
+            Some("2027-01-01T20:00:00Z")
+        );
+        // Anything further ahead can only be the previous occurrence.
+        assert_eq!(
+            modified("Jan", "1", "20:01").as_deref(),
+            Some("2026-01-01T20:01:00Z")
+        );
         // A year in place of the clock means midnight on that day.
         assert_eq!(
-            ftp_modified_at("Jun", "19", "2024").as_deref(),
+            modified("Jun", "19", "2024").as_deref(),
             Some("2024-06-19T00:00:00Z")
         );
-        assert_eq!(ftp_modified_at("Foo", "19", "2024"), None);
+        assert_eq!(modified("Foo", "19", "2024"), None);
     }
 
     #[test]

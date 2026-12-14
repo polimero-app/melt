@@ -469,6 +469,11 @@ fall back to another transport, and certificate identity or pin failures, which
 follow a completed handshake, are never reclassified. The evidence is the
 provisional `ftps/cleartext-421-refusal` fixture.
 
+FTPS `LIST` entries that carry a clock time instead of a year are dated to the
+latest year that places them no more than one day ahead of UTC now. A printer
+that reports local time, up to 14 hours ahead, is therefore not dated a year
+back, including across the new year.
+
 ## Compatibility diagnostics
 
 Diagnostics identify printers only as report-local `printer-N` labels. They
