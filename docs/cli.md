@@ -16,6 +16,10 @@ generally accept `--timeout <duration>`, `--insecure`, and
 units such as `10s` or `1500ms`, and normally inherit the profile's `10s`
 default. Traces are redacted JSON Lines; inspect them before sharing.
 
+For Moonraker, the timeout bounds each request. A file download is bounded
+per stall rather than as a whole, so a large file is not cut off while data
+keeps arriving; an upload's limit grows with the file size.
+
 For printer operations, `--insecure` changes TLS verification for that
 invocation. On `printer add` it persists an insecure profile; on
 `printer tls refresh` it permanently disables verification. It never supplies

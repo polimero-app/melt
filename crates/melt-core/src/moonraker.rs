@@ -329,14 +329,11 @@ impl Client {
             return Err(Error::InvalidDevicePath);
         }
         let endpoint = format!("server/files/gcodes/{relative}");
-        let mut response = self.response_with_timeout(
-            &self.transfer_http,
-            Method::GET,
-            &endpoint,
-            &[],
-            access_code,
-            Some(self.profile.timeout),
-        )?;
+        // A request timeout is a deadline for the whole body. The client
+        // timeout instead bounds the wait for the response and for each read,
+        // so a stalled transfer fails while a large file takes as long as it
+        // needs.
+        let mut response = self.response(&self.http, Method::GET, &endpoint, &[], access_code)?;
         let label = format!("GET {endpoint}");
         let status = response.status();
         match std::io::copy(&mut response, destination) {
@@ -2847,6 +2844,25 @@ mod tests {
         upload_server.join().unwrap();
     }
 
+    #[test]
+    fn download_outlasting_the_timeout_succeeds_while_data_keeps_arriving() {
+        const CHUNK: &[u8] = &[b'G'; 64];
+        let (host, server) = trickling_server(CHUNK, 6, Duration::from_millis(100));
+        let profile = Profile::new(&host, false, Duration::from_millis(400)).unwrap();
+        let client = Client::new(profile).unwrap();
+        let mut destination = Vec::new();
+        let started = Instant::now();
+
+        let bytes = client
+            .download_to(None, "/cube.gcode", &mut destination)
+            .unwrap();
+
+        server.join().unwrap();
+        assert!(started.elapsed() > Duration::from_millis(400));
+        assert_eq!(bytes, 6 * 64);
+        assert_eq!(destination, CHUNK.repeat(6));
+    }
+
     fn stalling_server() -> (String, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -2871,6 +2887,32 @@ mod tests {
             .unwrap();
             stream.flush().unwrap();
             thread::sleep(Duration::from_millis(100));
+        });
+        (host, server)
+    }
+
+    fn trickling_server(
+        chunk: &'static [u8],
+        chunks: usize,
+        gap: Duration,
+    ) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                chunk.len() * chunks
+            )
+            .unwrap();
+            for _ in 0..chunks {
+                thread::sleep(gap);
+                stream.write_all(chunk).unwrap();
+                stream.flush().unwrap();
+            }
         });
         (host, server)
     }
