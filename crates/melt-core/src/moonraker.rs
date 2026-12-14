@@ -616,8 +616,9 @@ impl Client {
             ));
         }
         let pwm = (u16::from(speed_percent) * 255 + 50) / 100;
+        let expected = self.fan_readback(access_code, f64::from(pwm) / 255.0)?;
         self.gcode(access_code, &format!("M106 S{pwm}"))?;
-        self.wait_for_fan_speed(access_code, speed_percent)?;
+        self.wait_for_fan_speed(access_code, expected)?;
         Ok(FanResult {
             fan: fan.to_owned(),
             speed_percent,
@@ -730,7 +731,29 @@ impl Client {
         }
     }
 
-    fn wait_for_fan_speed(&self, access_code: Option<&str>, expected: u8) -> Result<(), Error> {
+    /// Klipper reports `fan.speed` after applying `max_power` and `off_below`
+    /// from the `[fan]` section, so the value a request settles at depends on
+    /// the printer's configuration.
+    fn fan_readback(&self, access_code: Option<&str>, requested: f64) -> Result<f64, Error> {
+        let payload: StatusPayload = self.json_request(
+            Method::GET,
+            "printer/objects/query",
+            &[("configfile", "settings".into())],
+            access_code,
+        )?;
+        let fan = payload
+            .status
+            .get("configfile")
+            .and_then(|configfile| configfile.get("settings")?.get("fan")?.as_object());
+        let setting = |name, default| fan.and_then(|fan| number(fan, name)).unwrap_or(default);
+        Ok(if requested < setting("off_below", 0.0) {
+            0.0
+        } else {
+            requested * setting("max_power", 1.0)
+        })
+    }
+
+    fn wait_for_fan_speed(&self, access_code: Option<&str>, expected: f64) -> Result<(), Error> {
         let deadline = Instant::now() + self.profile.timeout;
         loop {
             let objects = self.object_status_with_timeout(
@@ -742,7 +765,7 @@ impl Client {
                 .get("fan")
                 .and_then(Value::as_object)
                 .and_then(|status| number(status, "speed"))
-                .is_some_and(|speed| (speed * 100.0 - f64::from(expected)).abs() <= 1.0)
+                .is_some_and(|speed| (speed - expected).abs() <= 0.01)
             {
                 return Ok(());
             }
@@ -2762,6 +2785,39 @@ mod tests {
     }
 
     #[test]
+    fn fan_set_confirms_the_speed_klipper_reports_for_the_fan_configuration() {
+        let config = r#"{"result":{"status":{"configfile":{"settings":{"fan":{"max_power":0.8,"off_below":0.2}}}}}}"#;
+        for (percent, command, reported) in [
+            (
+                100,
+                "script=M106+S255",
+                r#"{"result":{"status":{"fan":{"speed":0.8}}}}"#,
+            ),
+            (
+                10,
+                "script=M106+S26",
+                r#"{"result":{"status":{"fan":{"speed":0.0}}}}"#,
+            ),
+        ] {
+            let (host, requests, server) =
+                scripted_server(vec![config, r#"{"result":"ok"}"#, reported]);
+            let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+            let result = client.fan_set(None, "partCooling", percent).unwrap();
+
+            server.join().unwrap();
+            assert_eq!(result.speed_percent, percent);
+            assert!(
+                requests
+                    .recv()
+                    .unwrap()
+                    .starts_with("GET /printer/objects/query?configfile=settings ")
+            );
+            assert!(requests.recv().unwrap().contains(command));
+        }
+    }
+
+    #[test]
     fn confirmation_loops_do_not_start_requests_after_the_operation_deadline() {
         type ConfirmationOperation = fn(&Client) -> Result<(), Error>;
         let cases: [(&str, ConfirmationOperation); 4] = [
@@ -2782,7 +2838,7 @@ mod tests {
                 },
             ),
             (r#"{"result":{"status":{"fan":{"speed":0}}}}"#, |client| {
-                client.wait_for_fan_speed(None, 100)
+                client.wait_for_fan_speed(None, 1.0)
             }),
             (
                 r#"{"result":{"status":{"gcode_move":{"speed_factor":1}}}}"#,
