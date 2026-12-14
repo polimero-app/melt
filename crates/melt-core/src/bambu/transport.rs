@@ -3042,7 +3042,8 @@ fn parse_status_value_with_capabilities(
         .or_else(|| heater(print, "nozzle_temper", "nozzle_target_temper"))
         .or_else(|| primary_nozzle_temperature(print));
     let bed = bed_temperature(print);
-    let chamber = chamber_temperature(print);
+    let effective_print = capabilities.effective_print(print);
+    let chamber = chamber_temperature(&effective_print);
     let temperatures =
         (nozzle.is_some() || bed.is_some() || chamber.is_some()).then_some(Temperatures {
             nozzle,
@@ -3087,7 +3088,6 @@ fn parse_status_value_with_capabilities(
     let errors = status_errors(print, state, &hms, model);
     let fans = status_fans(print);
     let lights = lights(report);
-    let effective_print = capabilities.effective_print(print);
     let (controls, airduct_fans) =
         control_inventory(&effective_print, &temperatures, &fans, &lights);
     let extension = BambuExtension {
@@ -3212,9 +3212,19 @@ fn bed_temperature(print: &Map<String, Value>) -> Option<Temperature> {
 /// Chamber readings move between firmware generations: X1-class printers report
 /// a flat `chamber_temper`, while H2-class printers expose the chamber
 /// temperature controller at `device.ctc.info.temp`.
+///
+/// Printers without a chamber sensor publish a fixed filler in
+/// `chamber_temper`, so the reading is dropped where Bambu Studio's
+/// `SupportChamberTempDisplay` hides it: `support_chamber_temp_display` when
+/// stated, else `support_chamber`. Reports do not carry these keys; they come
+/// from the model defaults, and a printer that states neither keeps its value.
 // ponytail: two known layouts, not a recursive key search. Add another arm if a
 // model reports the chamber somewhere else.
 fn chamber_temperature(print: &Map<String, Value>) -> Option<Temperature> {
+    let stated = |key| print.get(key).and_then(Value::as_bool);
+    if stated("support_chamber_temp_display").or_else(|| stated("support_chamber")) == Some(false) {
+        return None;
+    }
     if let Some(current_celsius) = number(print.get("chamber_temper")) {
         return Some(Temperature {
             current_celsius,
@@ -6229,6 +6239,38 @@ mod tests {
     }
 
     #[test]
+    fn omits_the_chamber_filler_on_models_without_a_sensor() {
+        let mut report: Value = serde_json::from_slice(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/a1-chamber-placeholder/report.json"
+        ))
+        .unwrap();
+        let chamber = |report: &Value, model: &str| {
+            let capabilities = RuntimeCapabilities::for_model(model);
+            let status = parse_status_value_with_capabilities(report, &capabilities).unwrap();
+            assert_eq!(
+                status.controls.temperatures.contains_key("chamber"),
+                status.temperatures.as_ref().unwrap().chamber.is_some(),
+                "{model}"
+            );
+            status
+                .temperatures
+                .unwrap()
+                .chamber
+                .map(|chamber| chamber.current_celsius)
+        };
+        for model in ["P1P", "P1S", "A1", "A1 mini", "A2L"] {
+            assert_eq!(chamber(&report, model), None, "{model}");
+        }
+        // Sensor-equipped and unidentified printers keep what they report.
+        for model in ["X1C", "X1E", "P2S", "H2D", ""] {
+            assert_eq!(chamber(&report, model), Some(5.0), "{model}");
+        }
+        // A flag the printer states itself outranks its model profile.
+        report["print"]["support_chamber_temp_display"] = json!(true);
+        assert_eq!(chamber(&report, "P1S"), Some(5.0));
+    }
+
+    #[test]
     fn rejects_mutation_of_a_telemetry_only_temperature() {
         let status = parse_status(
             br#"{"print":{"gcode_state":"IDLE","chamber_temper":25,"chamber_target_temper":0}}"#,
@@ -7275,7 +7317,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            RuntimeCapabilities::for_model("P1S")
+            RuntimeCapabilities::for_model("X1C")
                 .model_defaults
                 .is_none()
         );

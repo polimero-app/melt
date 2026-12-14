@@ -1,0 +1,12 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "FINISH",
+    "nozzle_temper": 24.8125,
+    "nozzle_target_temper": 0,
+    "bed_temper": 24.46875,
+    "bed_target_temper": 0,
+    "chamber_temper": 5
+  }
+}

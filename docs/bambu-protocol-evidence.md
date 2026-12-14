@@ -148,6 +148,13 @@ the `device.extruder.info` entry named by `state` bits 4–7 is. The readings ar
 synthetic and no module firmware is asserted; it is provisional `source`
 evidence, not a physical capture.
 
+`mqtt/a1-chamber-placeholder` keeps the temperature fields of Bambu Bar's A1
+report at revision `62e0a7511eaf1b129a71836f7665b1a35254473c`, which its
+upstream note attributes to firmware `01.08.01.00`. An idle A1 reports
+`chamber_temper` 5 beside a room-temperature nozzle and bed. This is
+provisional `source` evidence for one model; the other models without a
+chamber sensor rest on their Bambu Studio printer profiles.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
