@@ -106,6 +106,13 @@ hexadecimal string. It is provisional `source` evidence with a synthetic mask.
 It says nothing about bit 29, which Bambu Studio never reads. The core unit
 test `provisional_fun_bit_is_diagnostic_only` exercises it.
 
+`mqtt/print-flag3-authorization` records the integer `print.flag3` and the
+meaning ha-bambulab revision `efad4189991d19d77db24e0666e3e2fe9a5004ef` gives
+its bit 4: set while signed commands are required. It is provisional `source`
+evidence carrying one reported P1S value. Bambu Studio does not read that
+bit, and the observation is inactive. The core unit test
+`provisional_flag3_bit_is_diagnostic_only` exercises it.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
