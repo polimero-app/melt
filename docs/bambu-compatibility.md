@@ -277,6 +277,11 @@ The AMS Lite has no humidity sensor. A unit whose `info` word names type 2
 ordinal level with a raw value of 0 as filler, so Melt reports neither
 quantity for it. A unit that does not report `info` keeps its values.
 
+Reports carry no unit type string. `kind` is derived from the same `info`
+bits using Bambu Studio's product names: `AMS` (1), `AMS Lite` (2 and 5),
+`AMS 2 Pro` (3) and `AMS HT` (4). Any other or unreported type is left
+unnamed; external holders keep `external`.
+
 The source-derived P2S fixture identifies OTA `01.01.00.00` and is provisional
 evidence, not a new physical-printer qualification.
 
