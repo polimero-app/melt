@@ -145,7 +145,7 @@ to replace an existing local destination; they have no `--yes` flag.
 | Command | Arguments and main options |
 | --- | --- |
 | `temperature set` | `<printer>` with one or more of `--nozzle`, `--bed`, `--chamber` in °C; zero turns off |
-| `motion home` | `<printer> [--axis x,y,z]`; defaults to all axes |
+| `motion home` | `<printer> [--axis x,y,z]`; defaults to all axes, and Bambu printers always home all axes |
 | `motion jog` | `<printer>` with `--x`, `--y`, `--z` in mm, each from -10 to 10; `--feedrate` defaults to 1500 mm/min |
 | `fans set` | `<printer> <fan> <percent>` |
 | `lights set` | `<printer> <light> <on|off>` |
@@ -165,6 +165,13 @@ authorization. Derive controllable fan/light/heater identifiers from detailed
 status; telemetry-only entries cannot be commanded. Moonraker light and AMS
 drying operations are unsupported. Bambu drying needs the live remote-drying
 capability; AMS IDs 0–3 allow 45–65 °C and 128–135 allow 45–85 °C.
+
+On Bambu printers `motion home` always runs the full homing sequence, a bare
+`G28`, the only homing G-code Bambu Studio sends to an idle printer. Bambuddy
+reports that homing Z on its own can drive the bed into a toolhead that was
+not parked first. A narrower `--axis` is accepted but not applied: the
+confirmation prompt, the human output and the JSON `warnings` array say that
+all axes are homed. Moonraker printers home exactly the requested axes.
 
 ## Cameras
 

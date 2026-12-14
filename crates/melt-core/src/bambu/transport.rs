@@ -973,23 +973,17 @@ impl Client {
         })
     }
 
+    /// Runs the full homing sequence whatever subset is requested. Bambu
+    /// Studio never homes Y or Z alone, and Bambuddy reports a lone `G28 Z`
+    /// driving the bed into an unparked toolhead on H2 and X1 printers.
     pub fn motion_home(
         &self,
         access_code: Option<&str>,
         fingerprint: Option<&str>,
-        axes: &[crate::moonraker::Axis],
+        _axes: &[crate::moonraker::Axis],
     ) -> Result<MotionResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::Motion)?;
-        let mut command = String::from("G28");
-        for axis in axes {
-            command.push(' ');
-            command.push(match axis {
-                crate::moonraker::Axis::X => 'X',
-                crate::moonraker::Axis::Y => 'Y',
-                crate::moonraker::Axis::Z => 'Z',
-            });
-        }
-        self.command_accepted(access_code, fingerprint, gcode_payload(&command))
+        self.command_accepted(access_code, fingerprint, gcode_payload("G28"))
     }
 
     pub fn motion_jog(
@@ -8158,6 +8152,9 @@ mod tests {
             for _ in 0..2 {
                 let command = read_test_packet(&mut stream);
                 let command = mqtt_publish_payload(command.kind, &command.payload).unwrap();
+                // A requested subset still goes out as the full sequence.
+                let gcode: Value = serde_json::from_slice(&command).unwrap();
+                assert_eq!(gcode["print"]["param"], "G28");
                 let sequence = payload_sequence_id(&command).unwrap();
                 let command_name = command_correlation(&command).unwrap().command;
                 let refresh = read_test_packet(&mut stream);
@@ -8196,7 +8193,7 @@ mod tests {
             .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::X])
             .unwrap();
         client
-            .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::X])
+            .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::Z])
             .unwrap();
 
         server.join().unwrap();
