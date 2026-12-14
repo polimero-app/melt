@@ -161,6 +161,13 @@ and reports ordinal humidity 5, raw humidity 0, temperature 0.0 and
 `dry_time` 0, with no `ams_type` field. It is provisional `source` evidence
 that these fields are fillers on a unit without a humidity sensor or heater.
 
+`mqtt/ams-ht-parked-drying-countdown` is a hand-written sample derived from
+Bambuddy at revision `5be58d7f14fe00732e34dad7e5165fdafdd201d6`: an AMS HT that
+accepted a drying command while feeding a print keeps `dry_time` at the
+requested duration while its phase stays Off. The values are synthetic and no
+module firmware is asserted; it is provisional `source` evidence that a
+countdown alone does not show a running cycle.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

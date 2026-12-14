@@ -362,24 +362,29 @@ does not name its type gets one whenever it reports `dry_time`.
 The phase comes from bits 4–7 of the unit's `info` word (Off, Checking,
 Drying, Cooling, Stopping, Error, HeatOutOfControl). A cycle is active while
 time remains or the phase is Checking, Drying, or Cooling, because `dry_time`
-reads 0 during the closing cooling phase. HeatOutOfControl is never treated as
-an active cycle. H2-class firmware also reports the active `dry_setting` and
-`dry_sf_reason` codes, which Melt surfaces as stable identifiers
-(`already_drying`, `insufficient_power`, …).
+reads 0 during the closing cooling phase. A countdown under an explicit Off
+phase is the exception: it is parked, not running. An AMS HT can accept a
+start while it feeds a print and never heat, leaving its timer at the full
+duration, so Melt still reports the remaining time but not an active cycle.
+HeatOutOfControl is never treated as an active cycle. H2-class firmware also
+reports the active `dry_setting` and `dry_sf_reason` codes, which Melt
+surfaces as stable identifiers (`already_drying`, `insufficient_power`, …).
 
 A unit is `controllable` only when the printer advertises
 `is_support_remote_dry` (`fun2` bit 5). P1-class firmware omits the bit and
 acknowledges `ams_filament_drying` without acting on it, so Melt shows its
 drying state but never sends it the command. Start (`mode` 1) and stop
 (`mode` 0) pass the mutation authorization gate and complete only once the
-targeted unit's reported phase confirms the transition. Start refuses
+targeted unit's reported phase confirms the transition. A start is confirmed
+only by a Checking or Drying phase; a countdown alone is not proof, so a start
+the unit parks times out instead of reporting success. Start refuses
 outright when the unit is already active, and otherwise refuses only on a
 blocking reason other than the stale `already_drying` code an idle unit can
-still report. Stop is a no-op only when the unit is fully `Off` with no time
-remaining; every other state, including the `Error` and `HeatOutOfControl`
-fault states, still sends the stop command. Start falls back to the first
-loaded tray's filament type, then PLA, because the firmware rejects an empty
-type.
+still report; a parked countdown does not block it. Stop is a no-op only when
+the unit is fully `Off` with no time remaining; every other state, including
+the `Error` and `HeatOutOfControl` fault states, still sends the stop command.
+Start falls back to the first loaded tray's filament type, then PLA, because
+the firmware rejects an empty type.
 Temperature bounds are 45–65 °C for units 0–3 and 45–85 °C for units 128–135;
 duration is 1–24 h. Humidity-target mode, tray rotation, and scheduled drying
 are not implemented.

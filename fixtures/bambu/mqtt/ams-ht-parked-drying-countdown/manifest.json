@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "ams-ht-parked-drying-countdown-source",
+  "capturedAt": "2026-12-14T12:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H2D",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/maziggy/bambuddy/blob/5be58d7f14fe00732e34dad7e5165fdafdd201d6/backend/app/utils/ams_drying.py",
+  "sourceRevision": "5be58d7f14fe00732e34dad7e5165fdafdd201d6",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal sample with synthetic values; no upstream file or capture is copied.",
+    "Contains only the job state, the remote-drying capability bit and one AMS HT unit's id, info word and dry_time.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "An AMS HT can accept a drying command while it feeds a print and never heat: dry_time stays at the requested duration (720 minutes) while the drying phase in info bits 4-7 stays Off. A countdown alone therefore does not show a running cycle.",
+  "qualification": "Source-derived regression input for the drying state and the start confirmation. The upstream reports the behavior on an H2D mid-print with two other AMS HT cycles running and detects it with a 150 second stall timer; Bambu Studio's AmsIsDrying likewise reads only the phase. No module firmware is asserted.",
+  "removalCondition": "Replace with a consented physical capture of a parked countdown scoped to model and module firmware, including the report that follows the accepted command.",
+  "files": ["report.json"]
+}
