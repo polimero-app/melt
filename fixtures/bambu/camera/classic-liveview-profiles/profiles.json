@@ -1,0 +1,40 @@
+{
+  "field": "print.ipcam.liveview.local",
+  "profiles": [
+    {
+      "file": "resources/printers/C11.json",
+      "modelId": "C11",
+      "displayName": "Bambu Lab P1P",
+      "firmwareBlocks": ["00.00.00.00", "01.02.00.00", "01.02.99.00", "01.02.99.10", "01.03.50.01", "01.04.50.01", "01.07.50.00"],
+      "liveviewLocal": { "00.00.00.00": "local" }
+    },
+    {
+      "file": "resources/printers/C12.json",
+      "modelId": "C12",
+      "displayName": "Bambu Lab P1S",
+      "firmwareBlocks": ["00.00.00.00", "01.02.99.10", "01.03.50.01", "01.04.50.01", "01.07.50.00"],
+      "liveviewLocal": { "00.00.00.00": "local" }
+    },
+    {
+      "file": "resources/printers/N1.json",
+      "modelId": "N1",
+      "displayName": "Bambu Lab A1 mini",
+      "firmwareBlocks": ["00.00.00.00", "01.01.50.01"],
+      "liveviewLocal": { "00.00.00.00": "local" }
+    },
+    {
+      "file": "resources/printers/N2S.json",
+      "modelId": "N2S",
+      "displayName": "Bambu Lab A1",
+      "firmwareBlocks": ["00.00.00.00", "01.01.50.01"],
+      "liveviewLocal": { "00.00.00.00": "local" }
+    },
+    {
+      "file": "resources/printers/N9.json",
+      "modelId": "N9",
+      "displayName": "Bambu Lab A2L",
+      "firmwareBlocks": ["00.00.00.00", "01.01.50.01"],
+      "liveviewLocal": { "00.00.00.00": "local" }
+    }
+  ]
+}

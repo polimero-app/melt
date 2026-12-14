@@ -52,10 +52,10 @@ const REGISTRY: &[QuirkEntry] = &[
         firmware_min: None,
         firmware_max: None,
         effect: QuirkEffect::PreferMjpegCamera,
-        qualification: Qualification::Provisional,
-        evidence: "Bambuddy source at 8d3abf4; conflicts with Open Bambu Networking and dynamic Bambu Studio fields",
+        qualification: Qualification::Expired,
+        evidence: "Bambuddy source at 8d3abf4; superseded by the exact-model default from Bambu Studio resources/printers/C12.json at 2273fab",
         owner: "bambu-camera",
-        removal_condition: "replace with exact module-firmware physical captures",
+        removal_condition: "remove once an exact module-firmware physical capture qualifies or contradicts the default",
     },
     QuirkEntry {
         id: "p1s-rtsps-community-report",
@@ -64,10 +64,10 @@ const REGISTRY: &[QuirkEntry] = &[
         firmware_min: None,
         firmware_max: None,
         effect: QuirkEffect::PreferRtspsCamera,
-        qualification: Qualification::Provisional,
-        evidence: "Open Bambu Networking at 7f8ba03; conflicts with Bambuddy",
+        qualification: Qualification::Contradicted,
+        evidence: "Open Bambu Networking at 7f8ba03; contradicted by Bambu Studio resources/printers/C12.json at 2273fab, which never moves ipcam.liveview.local off \"local\", and by Bambuddy",
         owner: "bambu-camera",
-        removal_condition: "replace with exact module-firmware physical captures",
+        removal_condition: "remove once an exact module-firmware physical capture confirms the classic transport, or re-scope to the firmware a capture shows serving RTSPS",
     },
     QuirkEntry {
         id: "p2s-nonadvancing-rtp-timestamps",
@@ -265,15 +265,18 @@ mod tests {
     }
 
     #[test]
-    fn provisional_conflicts_never_change_runtime_behavior() {
+    fn superseded_p1s_camera_reports_stay_diagnostic_only() {
         let identity = ModelIdentity::parse("P1S");
         assert!(applicable(&identity, &FirmwareInventory::default()).is_empty());
         assert_eq!(
-            registry()
+            matching(&identity)
                 .iter()
-                .filter(|entry| entry.model == CanonicalModel::P1S)
-                .count(),
-            2
+                .map(|entry| (entry.effect, entry.qualification))
+                .collect::<Vec<_>>(),
+            [
+                (QuirkEffect::PreferMjpegCamera, Qualification::Expired),
+                (QuirkEffect::PreferRtspsCamera, Qualification::Contradicted),
+            ]
         );
     }
 

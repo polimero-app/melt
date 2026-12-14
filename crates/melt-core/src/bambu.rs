@@ -343,20 +343,11 @@ impl RuntimeCapabilities {
         };
         let model_family = identity.family;
         let (camera, storage_transport, storage_volumes, extruder_count) = match model_family {
-            ModelFamily::A1 | ModelFamily::A2 => (
+            // Bambu Studio's profiles for P1P, P1S, A1, A1 mini and A2L keep
+            // `ipcam.liveview.local` at "local", the port-6000 transport, in
+            // every firmware block. A live advertisement or probe outranks it.
+            ModelFamily::A1 | ModelFamily::A2 | ModelFamily::P1 => (
                 CameraTransport::MjpegTls,
-                StorageTransport::Ftps,
-                vec![StorageVolume::SdCard],
-                Some(1),
-            ),
-            ModelFamily::P1 => (
-                if identity.canonical == CanonicalModel::P1S {
-                    // Community implementations disagree across P1S firmware;
-                    // negotiate from a live advertisement or safe probe.
-                    CameraTransport::Unknown
-                } else {
-                    CameraTransport::MjpegTls
-                },
                 StorageTransport::Ftps,
                 vec![StorageVolume::SdCard],
                 Some(1),
@@ -1004,6 +995,25 @@ mod tests {
             ("future-printer", ModelFamily::Unknown),
         ] {
             assert_eq!(ModelFamily::from_model(model), family, "{model}");
+        }
+    }
+
+    #[test]
+    fn manufacturer_profiles_naming_the_classic_transport_set_the_camera_default() {
+        let profiles: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/bambu/camera/classic-liveview-profiles/profiles.json"
+        ))
+        .unwrap();
+        let profiles = profiles["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 5);
+        for profile in profiles {
+            let model = profile["modelId"].as_str().unwrap();
+            assert_eq!(profile["liveviewLocal"]["00.00.00.00"], "local", "{model}");
+            assert_eq!(
+                RuntimeCapabilities::for_model(model).camera,
+                CameraTransport::MjpegTls,
+                "{model}"
+            );
         }
     }
 

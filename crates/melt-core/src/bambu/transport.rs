@@ -7442,8 +7442,8 @@ mod tests {
         assert_eq!(capabilities.identity.canonical, CanonicalModel::P1S);
         assert_eq!(capabilities.model_source, ModelSource::SerialPrefix);
         assert_eq!(capabilities.storage_transport, StorageTransport::Ftps);
-        // P1S camera stays disputed; detection must not settle it.
-        assert_eq!(capabilities.camera, CameraTransport::Unknown);
+        // Detection re-derives the exact-model default from the vendor profile.
+        assert_eq!(capabilities.camera, CameraTransport::MjpegTls);
     }
 
     #[test]

@@ -181,19 +181,29 @@ payload, after which the printer closes. It is provisional `documentation`
 evidence for classic frame validation, with header words the notes do not
 state left out.
 
+`camera/classic-liveview-profiles` summarizes the camera field of five Bambu
+Studio printer profiles at revision
+`2273faba1db5df289d62bb06884547c632bb9768`: P1P, P1S, A1 mini, A1 and A2L set
+`print.ipcam.liveview.local` to `local` in their base block and no later
+firmware block changes it. It is provisional `source` evidence for those
+models' exact-model default camera transport and qualifies no firmware line.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
-`make cargo-test`. The three runtime camera quirks remain provisional. Tapo
+`make cargo-test`. None of the three runtime camera quirks is active: the two
+P1S reports are expired and contradicted, and the P2S one is provisional. Tapo
 SDP captures follow their [separate camera fixture notes](../fixtures/tapo/README.md),
 not the Bambu manifest schema.
 
 ## Conflict handling and runtime precedence
 
 Conflicting evidence remains visible and cross-referenced. Narrow the affected
-rule instead of replacing an older fixture. P1S camera transport, for example,
-must be selected from live `print.ipcam` fields or a safe probe until exact
-firmware-scoped physical evidence establishes a default.
+rule instead of replacing an older fixture. The disputed P1S camera reports,
+for example, stay in the registry as expired and contradicted entries now that
+the manufacturer's exact-model profile seeds a provisional classic default.
+Live `print.ipcam` fields and a safe probe still outrank that default, and
+only exact firmware-scoped physical evidence can qualify it.
 
 Runtime behavior resolves in this order:
 
