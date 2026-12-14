@@ -198,6 +198,11 @@ It does not follow the feed selected for that printer's desktop card. Use
 printer; select takes printer then camera. The camera must already be linked
 before selection.
 
+When a Bambu printer answers the camera request with its live-view rejection
+instead of an image, the command fails with `invalid_printer_state` (exit 2)
+and a message naming the LAN Only Liveview printer setting; no image file is
+written.
+
 Stream commands serve `http://127.0.0.1:<port>/stream` while the process stays
 running, optionally bounded by `--duration`. The CLI HTTP server permits one
 active viewer at a time. MJPEG is browser-compatible;

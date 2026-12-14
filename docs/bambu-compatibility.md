@@ -15,7 +15,8 @@ falls back to insecure mode or silently rewrites a profile.
 Camera fan-out operates on complete encoded media units. RTSPS sources retain
 their original RTP packets for WebRTC and Annex-B access units for WebCodecs;
 they enable the software JPEG decoder only while a snapshot or MJPEG consumer
-is attached. Classic camera sources expose complete JPEG frames. This boundary
+is attached. Classic camera sources expose complete JPEG frames, each checked
+for its start-of-image marker. This boundary
 permits snapshots and multiple viewers to share one upstream without
 transcoding native H.264 viewers.
 
@@ -102,9 +103,21 @@ LAN Only Liveview switched off. While that report is fresh, the shared camera
 owner opens no camera connection and probes neither transport. The desktop
 viewer reports the preview as unavailable, and its compatibility diagnostics
 show the advertisement and name the printer setting to enable. One-shot CLI
-camera commands do not read the status report and are unaffected. This follows
-Bambu Studio's status parser; the evidence (`mqtt/ipcam-liveview-disabled`) is
-source-derived and provisional, not a physical capture.
+camera commands do not read the status report; on such a printer they end in
+the live-view rejection described below. This follows Bambu Studio's status
+parser; the evidence (`mqtt/ipcam-liveview-disabled`) is source-derived and
+provisional, not a physical capture.
+
+Only a frame proves the classic transport. Upstream protocol notes report
+that a printer completes TLS and takes the auth packet even when it refuses
+live view, then answers with a short non-image reply. Opening or probing the
+classic transport therefore succeeds only after one JPEG frame arrives within
+the caller's deadline, and a later non-JPEG frame is a stream failure that
+reconnects instead of reaching viewers. A first answer that is not a JPEG
+frame is reported as a live-view rejection naming the LAN Only Liveview
+setting; it is never published as a frame, saved as a snapshot, or cached as
+the working transport. The reply shape (`camera/classic-liveview-reject`) is
+documentation-derived and provisional.
 
 P1S deliberately has no unconditional camera default because current community
 implementations disagree between RTSPS and the classic TLS-MJPEG transport.

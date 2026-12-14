@@ -24,11 +24,12 @@ review, and quirk-promotion procedure in
 | `tunnel-6000-upload-frag-id` | Executable test, upstream revision `7f8ba03057f394e844a6a336414425786d0a68c1`, captured 2026-08-04 | Upload `frag_id` is top-level; replies match command type and sequence |
 | `discovery-notify-broadcast-source` | Source, upstream revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | The UDP 2021 announcement is an HTTP-style `NOTIFY` with `USN`, `NT` and `Dev*.bambu.com` headers |
 | `ipcam-liveview-disabled-source` | Source, Bambu Studio revision `2273faba1db5df289d62bb06884547c632bb9768`, reviewed 2026-12-14 | `print.ipcam.rtsp_url` equal to `disable` means LAN Only Liveview is switched off |
+| `camera-classic-liveview-reject` | Documentation, Open Bambu Networking revision `09e98c8f1d34104a036ba4678e911d9d5e83a865`, reviewed 2026-12-14 | A refused classic live-view request is answered with an 8-byte non-JPEG payload |
 
 The transcript uses a synthetic device and zeroed file bytes. Its qualified
 confidence applies to that executable assertion, not a physical model/firmware
-pair. The source-derived rows are provisional and are not physical captures.
-FTPS and camera are supported evidence categories but currently have no
+pair. The source- and documentation-derived rows are provisional and are not
+physical captures. FTPS is a supported evidence category but currently has no
 checked-in manifests. No physical Bambu no-update capture or completed
 qualification row is present.
 

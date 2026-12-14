@@ -5248,13 +5248,14 @@ fn driver_error(error: DriverError) -> AppError {
             code: "printer_unavailable",
             message: "printer request failed".into(),
         },
-        DriverError::Camera(camera @ melt_core::bambu::CameraError::LiveViewDisabled) => {
-            AppError {
-                exit_code: 2,
-                code: "invalid_printer_state",
-                message: camera.to_string(),
-            }
-        }
+        DriverError::Camera(
+            camera @ (melt_core::bambu::CameraError::LiveViewDisabled
+            | melt_core::bambu::CameraError::LiveViewRejected),
+        ) => AppError {
+            exit_code: 2,
+            code: "invalid_printer_state",
+            message: camera.to_string(),
+        },
         DriverError::Camera(_) => AppError {
             exit_code: 1,
             code: "printer_unavailable",
@@ -6529,6 +6530,17 @@ mod tests {
         assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::Z]).is_some());
         assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::X, Axis::Y, Axis::Z]).is_none());
         assert!(bambu_home_note(drivers::Driver::Moonraker, &[Axis::Z]).is_none());
+    }
+
+    #[test]
+    fn a_refused_live_view_names_the_printer_setting_to_enable() {
+        let error = driver_error(DriverError::Camera(
+            melt_core::bambu::CameraError::LiveViewRejected,
+        ));
+
+        assert_eq!(error.exit_code, 2);
+        assert_eq!(error.code, "invalid_printer_state");
+        assert!(error.message.contains("LAN Only Liveview"));
     }
 
     #[test]

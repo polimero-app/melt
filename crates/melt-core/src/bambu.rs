@@ -82,6 +82,7 @@ const CAMERA_PORT: u16 = 6000;
 const CAMERA_AUTH_SIZE: usize = 80;
 const CAMERA_FRAME_HEADER_SIZE: usize = 16;
 const CAMERA_MAX_FRAME_SIZE: u32 = 1 << 20;
+const JPEG_START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
 const MJPEG_BOUNDARY: &str = "frame";
 
 #[derive(Clone, Debug)]
@@ -632,6 +633,10 @@ pub enum CameraError {
         "Bambu camera live view is switched off; enable LAN Only Liveview on the printer screen"
     )]
     LiveViewDisabled,
+    #[error(
+        "Bambu camera rejected the live-view request; check that LAN Only Liveview is enabled on the printer screen"
+    )]
+    LiveViewRejected,
 }
 
 /// A real Bambu LAN camera stream, converted from whichever protocol the
@@ -647,7 +652,8 @@ pub struct MjpegStream {
 }
 
 enum MjpegSource {
-    Classic(SslStream<TcpStream>),
+    /// The connection and the frame that proved it while it was opened.
+    Classic(SslStream<TcpStream>, Option<Vec<u8>>),
     H264(Box<H264Stream>),
 }
 
@@ -663,14 +669,17 @@ impl MjpegStream {
     /// Returns a socket handle that can interrupt a blocked stream read.
     pub fn shutdown_handle(&self) -> io::Result<TcpStream> {
         match &self.source {
-            MjpegSource::Classic(connection) => connection.get_ref().try_clone(),
+            MjpegSource::Classic(connection, _) => connection.get_ref().try_clone(),
             MjpegSource::H264(stream) => stream.shutdown_handle(),
         }
     }
 
     pub fn next_frame(&mut self) -> io::Result<Vec<u8>> {
         match &mut self.source {
-            MjpegSource::Classic(connection) => read_camera_frame(connection),
+            MjpegSource::Classic(connection, first_frame) => match first_frame.take() {
+                Some(frame) => Ok(frame),
+                None => read_camera_frame(connection),
+            },
             MjpegSource::H264(stream) => stream.next_jpeg_frame(),
         }
     }
@@ -741,6 +750,9 @@ pub fn open_mjpeg_stream(
 
 /// Opens only the classic framed-TLS MJPEG transport. Camera negotiation uses
 /// this after an explicit advertisement or as one arm of a safe probe.
+///
+/// The printer completes TLS and takes the auth packet even when it refuses
+/// live view, so success means one JPEG frame arrived within `timeout`.
 pub fn open_classic_mjpeg_stream(
     profile: &Profile,
     access_code: Option<&str>,
@@ -750,10 +762,23 @@ pub fn open_classic_mjpeg_stream(
     let access_code = access_code
         .filter(|value| !value.is_empty())
         .ok_or(CameraError::MissingAccessCode)?;
-    let mut connection = open_camera_connection(profile, fingerprint, timeout)?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
+    let mut connection = open_camera_connection(profile, fingerprint, deadline)?;
     send_camera_auth(&mut connection, access_code).map_err(CameraError::Authentication)?;
+    transport::set_socket_idle_timeout(connection.get_ref(), camera_time_remaining(deadline)?)
+        .map_err(|_| CameraError::Tls)?;
+    // ponytail: the remaining budget bounds each read, not the whole frame; a
+    // printer that trickles its first frame can overrun the caller's deadline.
+    let first_frame = read_first_camera_frame(&mut connection)?;
+    // The first frame used the remaining connect budget, which on the RTSPS
+    // fallback path can be a fraction of a second. A live stream needs the
+    // profile's steady-state idle budget instead.
+    transport::set_socket_idle_timeout(connection.get_ref(), profile.timeout())
+        .map_err(|_| CameraError::Tls)?;
     Ok(MjpegStream {
-        source: MjpegSource::Classic(connection),
+        source: MjpegSource::Classic(connection, Some(first_frame)),
         pending: Vec::new(),
     })
 }
@@ -809,11 +834,8 @@ pub fn snapshot(
 fn open_camera_connection(
     profile: &Profile,
     fingerprint: Option<&str>,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<SslStream<TcpStream>, CameraError> {
-    let deadline = Instant::now()
-        .checked_add(timeout)
-        .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
     let connector = transport::tls_connector().map_err(|_| CameraError::Tls)?;
     let (stream, _) = transport::open_tls(
         &connector,
@@ -831,11 +853,6 @@ fn open_camera_connection(
         TransportError::Timeout => CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)),
         _ => CameraError::Connect(io::Error::from(io::ErrorKind::ConnectionRefused)),
     })?;
-    // `timeout` here is the remaining connect budget, which on the RTSPS
-    // fallback path can be a fraction of a second. A live stream needs the
-    // profile's steady-state idle budget instead.
-    transport::set_socket_idle_timeout(stream.get_ref(), profile.timeout())
-        .map_err(|_| CameraError::Tls)?;
     Ok(stream)
 }
 
@@ -867,7 +884,22 @@ fn read_camera_frame(connection: &mut impl Read) -> io::Result<Vec<u8>> {
     }
     let mut frame = vec![0; size as usize];
     connection.read_exact(&mut frame)?;
+    if !frame.starts_with(&JPEG_START_OF_IMAGE) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "camera frame is not a JPEG image",
+        ));
+    }
     Ok(frame)
+}
+
+/// Reads the printer's answer to the auth packet. Anything other than a JPEG
+/// frame is the printer refusing live view, or a port that is not its camera.
+fn read_first_camera_frame(connection: &mut impl Read) -> Result<Vec<u8>, CameraError> {
+    read_camera_frame(connection).map_err(|error| match error.kind() {
+        io::ErrorKind::InvalidData => CameraError::LiveViewRejected,
+        _ => CameraError::Stream(error),
+    })
 }
 
 fn multipart_frame(frame: &[u8]) -> Vec<u8> {
@@ -1072,8 +1104,40 @@ mod tests {
     }
 
     #[test]
+    fn the_live_view_rejection_is_not_a_camera_frame() {
+        let exchange: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/bambu/camera/classic-liveview-reject/exchange.json"
+        ))
+        .unwrap();
+        let reply = &exchange["reply"];
+        let status = reply["status"].as_str().unwrap().trim_start_matches("0x");
+        let payload = reply["payloadHex"].as_str().unwrap();
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(reply["payloadLength"].as_u64().unwrap() as u32).to_le_bytes());
+        wire.extend_from_slice(&u32::from_str_radix(status, 16).unwrap().to_le_bytes());
+        wire.extend_from_slice(&[0; CAMERA_FRAME_HEADER_SIZE - 8]);
+        wire.extend(
+            (0..payload.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&payload[at..at + 2], 16).unwrap()),
+        );
+
+        let err = read_camera_frame(&mut io::Cursor::new(&wire)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(matches!(
+            read_first_camera_frame(&mut io::Cursor::new(&wire)),
+            Err(CameraError::LiveViewRejected)
+        ));
+        // A peer that closes without answering is a stream failure instead.
+        assert!(matches!(
+            read_first_camera_frame(&mut io::empty()),
+            Err(CameraError::Stream(_))
+        ));
+    }
+
+    #[test]
     fn camera_frames_are_bounded_and_reemitted_as_mjpeg() {
-        let jpeg = b"jpeg";
+        let jpeg = b"\xFF\xD8jpeg";
         let mut wire = Vec::new();
         wire.extend_from_slice(&(jpeg.len() as u32).to_le_bytes());
         wire.extend_from_slice(&[0; CAMERA_FRAME_HEADER_SIZE - 4]);
@@ -1083,7 +1147,7 @@ mod tests {
         assert_eq!(frame, jpeg);
         assert_eq!(
             multipart_frame(&frame),
-            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\njpeg\r\n"
+            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 6\r\n\r\n\xFF\xD8jpeg\r\n"
         );
 
         let err =
