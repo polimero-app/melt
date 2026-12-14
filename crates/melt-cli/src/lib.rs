@@ -207,7 +207,7 @@ const LEAF_COMMANDS: &[LeafCommand] = &[
         path: &["motion", "home"],
         short: "Home printer axes",
         args: "<printer> [flags]",
-        flags: "      --axis string             comma-separated axes to home: x,y,z (default: all)\n  -h, --help                    help for home\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
+        flags: "      --axis string             comma-separated axes to home: x,y,z (default: all; Bambu printers always home all)\n  -h, --help                    help for home\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
     },
     LeafCommand {
         path: &["motion", "jog"],
@@ -4703,10 +4703,17 @@ fn motion_home(
     ) {
         return write_error("motion home", format, error, out, err);
     }
+    let all_axes_note = bambu_home_note(printer.driver_kind, &axes);
     if let Err(code) = require_confirmation(
         "motion home",
         options.enabled("yes"),
-        &format!("Home axes on {}? Type 'yes' to continue: ", printer.name),
+        &format!(
+            "{}Home axes on {}? Type 'yes' to continue: ",
+            all_axes_note
+                .map(|note| format!("{note} "))
+                .unwrap_or_default(),
+            printer.name
+        ),
         format,
         out,
         err,
@@ -4727,14 +4734,27 @@ fn motion_home(
                 driver: printer.driver_kind.name(),
                 action: "home",
                 state: result.state,
-                warnings: Vec::new(),
+                warnings: all_axes_note.map(str::to_owned).into_iter().collect(),
                 capabilities: printer.driver_kind.capabilities(),
             },
-            |out| writeln!(out, "Homing command accepted."),
+            |out| match all_axes_note {
+                Some(note) => writeln!(out, "Homing command accepted. {note}"),
+                None => writeln!(out, "Homing command accepted."),
+            },
             out,
         ),
         Err(error) => write_error("motion home", format, driver_error(error), out, err),
     }
+}
+
+/// The Bambu driver has one homing sequence and runs it for any request, so
+/// a narrower `--axis` must not read as if only those axes moved.
+fn bambu_home_note(
+    driver: drivers::Driver,
+    axes: &[melt_core::moonraker::Axis],
+) -> Option<&'static str> {
+    (driver == drivers::Driver::BambuLan && axes.len() < 3)
+        .then_some("Bambu printers always home all axes; --axis is not applied.")
 }
 
 fn home_axes(value: Option<&str>) -> Result<Vec<melt_core::moonraker::Axis>, AppError> {
@@ -6493,6 +6513,15 @@ mod tests {
                 .contains("Melt does not support signed mutations")
         );
         assert!(!error.message.contains("signed client"));
+    }
+
+    #[test]
+    fn a_partial_home_request_is_flagged_only_where_the_driver_homes_everything() {
+        use melt_core::moonraker::Axis;
+
+        assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::Z]).is_some());
+        assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::X, Axis::Y, Axis::Z]).is_none());
+        assert!(bambu_home_note(drivers::Driver::Moonraker, &[Axis::Z]).is_none());
     }
 
     #[test]
