@@ -3918,9 +3918,11 @@ fn drying_status(code: u64) -> DryingStatus {
 }
 
 /// Bambuddy's rule: `dry_time` reads 0 through the closing cooling phase, so
-/// the phase also counts. HeatOutOfControl is never "expected heat".
+/// the phase also counts. HeatOutOfControl is never "expected heat". A
+/// countdown under an explicit Off phase is parked, not running: the unit
+/// accepted a start and never heated, and its timer stays where it was set.
 fn unit_drying_active(minutes: Option<u32>, status: DryingStatus) -> bool {
-    minutes.is_some()
+    (minutes.is_some() && status != DryingStatus::Off)
         || matches!(
             status,
             DryingStatus::Checking | DryingStatus::Drying | DryingStatus::Cooling
@@ -4091,8 +4093,9 @@ fn drying_payload(ams_id: u32, start: Option<(u16, u16, &str)>) -> String {
     .to_string()
 }
 
-/// Start is proven once the unit leaves Off (Checking counts); stop once it is
-/// neither checking nor drying and has no time left.
+/// Start is proven once the unit reports Checking or Drying. A countdown alone
+/// is not proof, because a unit can hold one without ever heating. Stop is
+/// proven once it is neither checking nor drying and has no time left.
 fn drying_reached(report: &Value, ams_id: u32, start: bool) -> bool {
     let Some(unit) = report
         .pointer("/print/ams/ams")
@@ -4110,7 +4113,7 @@ fn drying_reached(report: &Value, ams_id: u32, start: bool) -> bool {
     };
     let running = matches!(drying.status, DryingStatus::Checking | DryingStatus::Drying);
     if start {
-        running || drying.minutes_remaining.is_some()
+        running
     } else {
         !running && drying.minutes_remaining.is_none()
     }
@@ -8070,7 +8073,7 @@ mod tests {
             ]}}})
         };
         assert!(drying_reached(&report("0", "10", 0), 0, true)); // Checking counts as started
-        assert!(drying_reached(&report("0", "0", 720), 0, true));
+        assert!(!drying_reached(&report("0", "0", 720), 0, true)); // a countdown alone does not
         assert!(!drying_reached(&report("0", "0", 0), 0, true));
         assert!(drying_reached(&report("0", "40", 0), 0, false)); // Stopping
         assert!(drying_reached(&report("0", "0", 0), 0, false));
@@ -8078,6 +8081,25 @@ mod tests {
         // Unit 1 is drying, but unit 0 is the target.
         assert!(!drying_reached(&report("0", "0", 0), 0, true));
         assert!(!drying_reached(&json!({"print": {}}), 0, true));
+    }
+
+    #[test]
+    fn a_parked_countdown_neither_proves_nor_blocks_a_start() {
+        let report: Value = serde_json::from_slice(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/ams-ht-parked-drying-countdown/report.json"
+        ))
+        .unwrap();
+        let units = ams_data(report["print"].as_object().unwrap())
+            .unwrap()
+            .units;
+        let drying = units[0].drying.as_ref().unwrap();
+        assert_eq!(drying.status, DryingStatus::Off);
+        assert_eq!(drying.minutes_remaining, Some(720));
+        assert!(!drying.active);
+        assert_eq!(start_block_reason(drying), None);
+        assert!(!drying_reached(&report, 128, true));
+        // Stop still reaches the unit, so the leftover timer can be cleared.
+        assert!(!stop_is_noop(drying));
     }
 
     fn drying_test_client(port: u16, host: String) -> Client {
