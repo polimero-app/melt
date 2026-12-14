@@ -232,6 +232,19 @@ a fault; the second code, `0x0500400E`, comes from Bambuddy and BambuHelper.
 This is provisional `source` evidence for one model at rest, not a capture of
 a stop. The upstream MIT notice accompanies the subset.
 
+`mqtt/p1p-failed-at-rest` is a hand-written subset of ha-bambulab's P1P test
+sample at the same revision (OTA `01.07.00.00`). It rests in
+`gcode_state: FAILED` with `print_error: 0`, `print_type: "idle"` and an empty
+`hms` list, and publishes neither `fail_reason` nor `mc_print_error_code`.
+print-farm-manager (`server/drivers/bambu.js`) and Kiln (`printers/bambu.py`)
+read this shape as a settled stop, and Bambu Studio treats `FAILED` as a
+finished job that accepts a new one (`DeviceManager.cpp`
+`is_printing_finished`, `Jobs/PrintJob.cpp`). Bambuddy
+(`print_scheduler.py`) and BambuHelper (`src/display_split.cpp`) record that a
+failure's code can arrive one report after `FAILED`. This is provisional
+`source` evidence of one report at rest; it does not show what preceded it.
+The upstream MIT notice accompanies the subset.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

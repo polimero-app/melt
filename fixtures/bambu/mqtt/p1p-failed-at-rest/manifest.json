@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "p1p-failed-at-rest-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "P1P",
+    "hardwareRevision": null,
+    "modules": { "ota": "01.07.00.00" }
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/blob/efad4189991d19d77db24e0666e3e2fe9a5004ef/tests/pybambu/P1P.json",
+  "sourceRevision": "efad4189991d19d77db24e0666e3e2fe9a5004ef",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the source sample: only the job state, error, progress and stage fields are kept.",
+    "The source stores the report body under push_all; it is placed under print here, the envelope a printer publishes.",
+    "Omitted all serials, credentials, endpoints, the job name and every task, project and profile identifier.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "The P1P source sample rests in gcode_state FAILED with print_error 0, print_type \"idle\" and an empty hms list, and publishes neither fail_reason nor mc_print_error_code.",
+  "qualification": "Source-derived regression input for the status parser. The model is named by the source file. It shows one report at rest; it does not show whether a stop or a failure preceded it, or whether a code was reported before.",
+  "removalCondition": "Supplement with consented physical captures of a stopped and of a failed job scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["report.json", "LICENSE"]
+}

@@ -169,22 +169,31 @@ verification event and slot-scoped AMS auto-refill progress/completion events
 are diagnostic-only regardless of their encoded severity, so they cannot
 create false print-fault notifications. So is any event the catalogue lists
 with blank text for the printer's model (see
-[offline descriptions](#offline-hms-and-print-error-descriptions)). A printer
-whose primary state is explicitly `error` still receives a generic error when
-no actionable event explains it.
+[offline descriptions](#offline-hms-and-print-error-descriptions)). The
+generic error for an `error` state that nothing explains is kept as a fallback.
+The Bambu parser no longer produces such a state: it reports `error` only
+together with the print error that explains it.
 
-A job the user stopped rests in `gcode_state: FAILED`, the state a failed job
-also rests in, until the next job starts. Melt reads that as `idle`, with no
-error listed, when the report carries a user-cancel code: `0x0300400C` ("The
-task was canceled.") or `0x0500400E` ("Printing was cancelled.") in
-`print_error`, or in `fail_reason` once `print_error` is back to zero. Any
-other `FAILED` report stays `error` and keeps its print error. A stop command
-is confirmed when the printer leaves the job for `IDLE`, `FINISH` or `FAILED`,
-with or without the code. This rests on source-derived, provisional
-[evidence](bambu-protocol-evidence.md#checked-in-evidence). Upstream projects
-report that P1 and A1 firmware clears `print_error` a few seconds after a stop
-and publishes no `fail_reason`; such a printer then reads `error` with the
-generic explanation until its next job, although it accepts one.
+A job that did not complete, whether it failed or the user stopped it, rests in
+`gcode_state: FAILED` until the next job starts. Melt reads that as `error`
+only while the printer still reports a print error for the job, in
+`print_error` or, once that is back to zero, in `fail_reason`. The error is
+then listed. A user-cancel code, `0x0300400C` ("The task was canceled.") or
+`0x0500400E` ("Printing was cancelled."), says how the job ended and is never
+listed, and an internal code stays hidden. A `FAILED` report with nothing else
+to report reads as `idle` with no error entry: the job is over and the printer
+needs no attention. That is where a P1 sample rests, with `print_error` 0 and
+no `fail_reason` field, and where upstream projects report P1 and A1 printers
+settle a few seconds after a stop. HMS alerts are listed independently of the
+job, as for any idle printer. A stop command is confirmed when the printer
+leaves the job for `IDLE`, `FINISH` or `FAILED`, with or without a code.
+
+The print error can arrive one report after `FAILED`. Such a failure reads
+`idle` for that report and `error` from the next, and the desktop's failure
+notification follows the error. A job that ends in `FAILED` without the
+printer ever reporting an error for it raises none. This rests on
+source-derived, provisional
+[evidence](bambu-protocol-evidence.md#checked-in-evidence).
 
 ## Print preparation stages
 
@@ -283,9 +292,8 @@ A code the catalogue lists with blank text for the printer's model (or, with no
 model-specific entry, generically) is vendor-internal: Bambu Studio hides it
 and leaves it out of its error count. Melt does the same whatever the encoded
 severity. Such an HMS event stays in detailed status with its raw identifier
-but is diagnostic-only, and such a print error is not listed. If the printer's
-state is `error` and nothing else explains it, the generic error carries the
-internal code as its raw identifier.
+but is diagnostic-only. Such a print error is not listed and does not make a
+failed job read as `error`.
 
 The print error is `print.print_error`, the field Bambu Studio displays.
 Firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so that

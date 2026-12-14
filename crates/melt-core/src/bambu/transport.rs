@@ -835,8 +835,9 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        // A stopped job rests in `FAILED`, which reads as `Error` until the
-        // report carries the cancel code. Either way the job has ended.
+        // A stopped job rests in `FAILED`, which reads as `Idle` unless the
+        // printer reports an error for it: a stop during bed levelling can
+        // leave one. Either way the job has ended.
         self.job_control(
             access_code,
             fingerprint,
@@ -3088,13 +3089,18 @@ fn parse_status_value_with_capabilities(
         .and_then(|job| job.get("job_state"))
         .and_then(Value::as_str)
         .or_else(|| print.get("gcode_state").and_then(Value::as_str));
+    let model = capabilities.identity.canonical;
+    let print_error = reported_print_error(print, reported_state == Some("FAILED"), model);
     let state = match reported_state {
         Some("IDLE" | "FINISH") => PrinterState::Idle,
         Some("PRINTING" | "PREPARE" | "RUNNING" | "SLICING") => PrinterState::Printing,
         // Firmware reports PAUSE; PAUSED is accepted for third-party stacks.
         Some("PAUSE" | "PAUSED") => PrinterState::Paused,
-        Some("FAILED") if cancelled_by_user(print) => PrinterState::Idle,
-        Some("FAILED") => PrinterState::Error,
+        // A job that did not complete rests in FAILED until the next one
+        // starts, whether it failed or was stopped. It is a fault only while
+        // the printer still reports an error for it.
+        Some("FAILED") if print_error.is_some() => PrinterState::Error,
+        Some("FAILED") => PrinterState::Idle,
         Some(_) => PrinterState::Unknown,
         None => return Err(Error::InvalidResponse),
     };
@@ -3143,9 +3149,8 @@ fn parse_status_value_with_capabilities(
         id: synthetic_job_id(print, &name),
         name,
     });
-    let model = capabilities.identity.canonical;
     let hms = super::hms::events(print, model);
-    let errors = status_errors(print, state, &hms, model);
+    let errors = status_errors(print, state, print_error, &hms);
     let fans = status_fans(print);
     let lights = lights(report);
     let (controls, airduct_fans) =
@@ -3316,34 +3321,26 @@ fn heater(print: &Map<String, Value>, current: &str, target: &str) -> Option<Tem
 fn status_errors(
     print: &Map<String, Value>,
     state: PrinterState,
+    print_error: Option<(String, super::error_catalogue::Description)>,
     hms: &[crate::moonraker::HmsEvent],
-    model: super::CanonicalModel,
 ) -> Vec<StatusError> {
     let mut errors = Vec::new();
-    let mut internal_code = None;
-    if let Some(value) = print_error_code(print).filter(|code| !USER_CANCEL_CODES.contains(code)) {
-        let raw_code = format!("{value:08X}");
-        let description =
-            super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
-        if description.internal {
-            internal_code = Some(raw_code);
-        } else {
-            errors.push(StatusError {
-                code: "printer_error",
-                message: description
-                    .message
-                    .unwrap_or("printer reported an error")
-                    .into(),
-                translations: description.translations,
-                guide_url: description.guide_url,
-                raw_code: Some(raw_code),
-                image_id: print
-                    .get("err2")
-                    .and_then(|error| string(error.get("img_id")))
-                    .filter(|value| !value.is_empty()),
-                recoverable: None,
-            });
-        }
+    if let Some((raw_code, description)) = print_error {
+        errors.push(StatusError {
+            code: "printer_error",
+            message: description
+                .message
+                .unwrap_or("printer reported an error")
+                .into(),
+            translations: description.translations,
+            guide_url: description.guide_url,
+            raw_code: Some(raw_code),
+            image_id: print
+                .get("err2")
+                .and_then(|error| string(error.get("img_id")))
+                .filter(|value| !value.is_empty()),
+            recoverable: None,
+        });
     }
     for event in hms.iter().filter(|event| event.alert) {
         errors.push(StatusError {
@@ -3356,14 +3353,15 @@ fn status_errors(
             recoverable: None,
         });
     }
+    // Every error state this parser produces now carries its print error.
+    // Kept so that an error state can never be shown without an explanation.
     if errors.is_empty() && state == PrinterState::Error {
         errors.push(StatusError {
             code: "printer_error",
             message: "printer reported an error state".into(),
             translations: BTreeMap::new(),
             guide_url: None,
-            // An internal code is not explained, only kept for diagnosis.
-            raw_code: internal_code,
+            raw_code: None,
             image_id: None,
             recoverable: None,
         });
@@ -3385,13 +3383,25 @@ fn print_error_code(print: &Map<String, Value>) -> Option<i64> {
 /// the user's request, not a printer fault.
 const USER_CANCEL_CODES: [i64; 2] = [0x0300_400C, 0x0500_400E];
 
-/// A user stop leaves `gcode_state` at `FAILED`, the state a real failure also
-/// rests in. The cancel code shows in `print_error` for a few seconds; newer
-/// firmware keeps it in `fail_reason` after `print_error` returns to zero.
-fn cancelled_by_user(print: &Map<String, Value>) -> bool {
-    print_error_code(print)
-        .or_else(|| integer(print.get("fail_reason")))
-        .is_some_and(|code| USER_CANCEL_CODES.contains(&code))
+/// The print error worth showing, with its catalogue description. A
+/// user-cancel code says how the job ended and a code the catalogue lists with
+/// blank text is vendor-internal, so neither is a fault. A job at rest in
+/// `FAILED` keeps its reason in `fail_reason` after `print_error` returns to
+/// zero; a running job is not judged by a reason left from an earlier one.
+fn reported_print_error(
+    print: &Map<String, Value>,
+    failed: bool,
+    model: super::CanonicalModel,
+) -> Option<(String, super::error_catalogue::Description)> {
+    let code = print_error_code(print)
+        .or_else(|| integer(print.get("fail_reason")).filter(|code| failed && *code != 0))?;
+    if USER_CANCEL_CODES.contains(&code) {
+        return None;
+    }
+    let raw_code = format!("{code:08X}");
+    let description =
+        super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
+    (!description.internal).then_some((raw_code, description))
 }
 
 fn status_fans(print: &Map<String, Value>) -> BTreeMap<String, u8> {
@@ -5807,14 +5817,11 @@ mod tests {
         assert_eq!(unlisted.errors[0].message, "printer reported an error");
         assert_eq!(unlisted.errors[0].raw_code.as_deref(), Some("00000011"));
 
-        // An error state with nothing else to explain it keeps the generic
-        // error, carrying the internal code for diagnosis.
+        // A failed job whose only code is internal has nothing to show.
         let failed =
             parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":83918896}}"#).unwrap();
-        assert_eq!(failed.state, PrinterState::Error);
-        assert_eq!(failed.errors.len(), 1);
-        assert_eq!(failed.errors[0].message, "printer reported an error state");
-        assert_eq!(failed.errors[0].raw_code.as_deref(), Some("05008030"));
+        assert_eq!(failed.state, PrinterState::Idle);
+        assert!(failed.errors.is_empty());
     }
 
     #[test]
@@ -6842,16 +6849,72 @@ mod tests {
         assert_eq!(failed.state, PrinterState::Error);
         assert_eq!(failed.errors.len(), 1);
         assert_eq!(failed.errors[0].raw_code.as_deref(), Some("03004000"));
+    }
 
-        let unexplained = parse_status(
-            br#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"0"}}"#,
+    #[test]
+    fn a_failed_job_with_nothing_to_report_reads_as_idle() {
+        // Where P1 firmware rests: no print error, no `fail_reason` field.
+        let resting = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/p1p-failed-at-rest/report.json"
+        ))
+        .unwrap();
+        assert_eq!(resting.state, PrinterState::Idle);
+        assert!(resting.errors.is_empty());
+        assert!(!resting.job_completed);
+
+        for report in [
+            r#"{"print":{"gcode_state":"FAILED"}}"#,
+            r#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"0"}}"#,
+            r#"{"print":{"gcode_state":"FAILED","mc_print_error_code":"0","print_error":0}}"#,
+        ] {
+            let status = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(status.state, PrinterState::Idle, "{report}");
+            assert!(status.errors.is_empty(), "{report}");
+        }
+
+        // An alert is listed whatever the job state; it does not turn the
+        // ended job into a fault.
+        let report = format!(
+            r#"{{"print":{{"gcode_state":"FAILED","print_error":0,"hms":[{{"attr":{},"code":{}}}]}}}}"#,
+            0x0300_0200, 0x0001_0001
+        );
+        let alerting = parse_status(report.as_bytes()).unwrap();
+        assert_eq!(alerting.state, PrinterState::Idle);
+        assert_eq!(alerting.errors.len(), 1);
+        assert_eq!(
+            alerting.errors[0].raw_code.as_deref(),
+            Some("0300-0200-0001-0001")
+        );
+
+        // The reason for a failure outlives `print_error` in `fail_reason`.
+        let reason = parse_status(
+            br#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"50348032"}}"#,
         )
         .unwrap();
-        assert_eq!(unexplained.state, PrinterState::Error);
-        assert_eq!(
-            unexplained.errors[0].message,
-            "printer reported an error state"
-        );
+        assert_eq!(reason.state, PrinterState::Error);
+        assert_eq!(reason.errors.len(), 1);
+        assert_eq!(reason.errors[0].raw_code.as_deref(), Some("03004000"));
+        // Only the job at rest is judged by it, never a running one.
+        let running = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","print_error":0,"fail_reason":"50348032"}}"#,
+        )
+        .unwrap();
+        assert_eq!(running.state, PrinterState::Printing);
+        assert!(running.errors.is_empty());
+    }
+
+    #[test]
+    fn a_print_error_that_follows_the_failed_state_turns_idle_into_an_error() {
+        // The code can land one report after `gcode_state` goes FAILED.
+        let before =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":0}}"#).unwrap();
+        assert_eq!(before.state, PrinterState::Idle);
+        assert!(!before.job_completed);
+
+        let after =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":50348032}}"#).unwrap();
+        assert_eq!(after.state, PrinterState::Error);
+        assert_eq!(after.errors[0].raw_code.as_deref(), Some("03004000"));
     }
 
     #[test]
@@ -7686,15 +7749,28 @@ mod tests {
     }
 
     #[test]
-    fn cancel_is_confirmed_when_the_printer_settles_in_failed() {
+    fn cancel_is_confirmed_in_every_state_the_printer_settles_in() {
         for (after, state) in [
             (
+                json!({"print": {"gcode_state": "IDLE"}}),
+                PrinterState::Idle,
+            ),
+            (
+                json!({"print": {"gcode_state": "FINISH"}}),
+                PrinterState::Idle,
+            ),
+            (
                 json!({"print": {"gcode_state": "FAILED", "print_error": 0}}),
-                PrinterState::Error,
+                PrinterState::Idle,
             ),
             (
                 json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300_400C}}),
                 PrinterState::Idle,
+            ),
+            // A stop during bed levelling can leave a real print error behind.
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300_4000}}),
+                PrinterState::Error,
             ),
         ] {
             let (host, port, server) = stop_broker(after);

@@ -4554,6 +4554,12 @@ mod tests {
             super::notification_kind(&preferences, &printing, &failed),
             Some("failure")
         );
+        // A failure whose error arrives one report late passes through an idle
+        // sample first. That sample announces nothing and the error still does.
+        assert_eq!(
+            super::notification_kind(&preferences, &cancelled, &failed),
+            Some("failure")
+        );
     }
 
     #[test]
