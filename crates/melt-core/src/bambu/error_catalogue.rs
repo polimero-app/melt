@@ -79,6 +79,41 @@ fn select(variants: Option<&Variants>, model: CanonicalModel) -> Option<&str> {
 mod tests {
     use super::*;
 
+    /// A tag the identity table cannot resolve silently selects the generic
+    /// text for that model, so a refresh that brings a new tag needs its row.
+    #[test]
+    fn every_model_tag_resolves_through_the_identity_table() {
+        let catalogue = &*CATALOGUE;
+        let tags: std::collections::BTreeSet<&str> = [
+            &catalogue.en.device_hms,
+            &catalogue.en.device_error,
+            &catalogue.portuguese.device_hms,
+            &catalogue.portuguese.device_error,
+            &catalogue.wiki,
+        ]
+        .into_iter()
+        .flat_map(BTreeMap::values)
+        .flat_map(BTreeMap::values)
+        .flatten()
+        .map(String::as_str)
+        .collect();
+        for tag in tags {
+            assert_ne!(
+                ModelIdentity::parse(tag).canonical,
+                CanonicalModel::Unknown,
+                "{tag}"
+            );
+        }
+        for (model, unit) in [
+            (CanonicalModel::H3C, "AMS 3H"),
+            (CanonicalModel::P3C, "AMS 3P"),
+        ] {
+            let description = describe(Kind::Hms, "0300A10000010001", model);
+            assert!(description.message.unwrap().contains(unit), "{unit}");
+            assert!(description.translations["pt-BR"].contains(unit), "{unit}");
+        }
+    }
+
     #[test]
     fn model_specific_messages_outrank_generic_entries_in_both_languages() {
         let right = describe(Kind::Hms, "0300020000010001", CanonicalModel::H2D);
