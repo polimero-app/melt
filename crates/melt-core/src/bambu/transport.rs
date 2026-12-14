@@ -682,7 +682,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
         device_path: &str,
-        options: JobStartOptions,
+        mut options: JobStartOptions,
     ) -> Result<JobResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::PrintStart)?;
         let transport = self.ensure_storage_transport(access_code, fingerprint)?;
@@ -691,6 +691,7 @@ impl Client {
             return Err(Error::InvalidDevicePath);
         }
         validate_job_options(&self.profile, &options)?;
+        address_spool_holder(&self.profile, &mut options);
         if self.storage_transport() != super::StorageTransport::Tunnel6000 {
             let mut ftp = FtpsConnection::open(&self.profile, access_code, fingerprint)?;
             storage = ftp.resolve_mount(storage)?.0;
@@ -744,7 +745,7 @@ impl Client {
             && mapping.status == MappingStatus::Exact
             && !mapping.ams_mapping.is_empty()
         {
-            options.use_ams = true;
+            options.use_ams = mapping.use_ams;
             options.ams_mapping.clone_from(&mapping.ams_mapping);
             options.ams_mapping2.clone_from(&mapping.ams_mapping2);
             if options.nozzle_mapping.is_empty() {
@@ -2759,14 +2760,18 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
         || options.bed_type.as_ref().is_some_and(|value| {
             value.is_empty() || value.len() > 64 || value.chars().any(char::is_control)
         })
+        // Spool holders (254 and 255) are named only in `ams_mapping2`, and a
+        // print fed from them alone keeps `use_ams` off.
         || (!options.use_ams
-            && (!options.ams_mapping.is_empty() || !options.ams_mapping2.is_empty()))
-        || [&options.ams_mapping, &options.nozzle_mapping]
-            .into_iter()
-            .any(|mapping| {
-                mapping.len() > MAX_PROJECT_FILAMENTS as usize
-                    || mapping.iter().any(|slot| !(-1..=255).contains(slot))
-            })
+            && (options.ams_mapping.iter().any(|tray| *tray >= 0)
+                || options.ams_mapping2.iter().any(|slot| slot.ams_id < 254)))
+        || options.ams_mapping.len() > MAX_PROJECT_FILAMENTS as usize
+        || options.ams_mapping.iter().any(|tray| !(-1..254).contains(tray))
+        || options.nozzle_mapping.len() > MAX_PROJECT_FILAMENTS as usize
+        || options
+            .nozzle_mapping
+            .iter()
+            .any(|nozzle| !(-1..=255).contains(nozzle))
         || (!options.ams_mapping2.is_empty()
             && options.ams_mapping2.len() != options.ams_mapping.len())
     {
@@ -2780,6 +2785,18 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
         ));
     }
     Ok(())
+}
+
+/// A single-extruder printer reports its spool holder as tray 254 but is
+/// addressed as 255, the id Bambu Studio gives a legacy `vt_tray`.
+fn address_spool_holder(profile: &Profile, options: &mut JobStartOptions) {
+    if profile.default_capabilities().extruder_count == Some(1) {
+        for slot in &mut options.ams_mapping2 {
+            if slot.ams_id == 254 {
+                slot.ams_id = 255;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -6785,17 +6802,25 @@ mod tests {
         };
         let mapping = crate::bambu::reconcile_filaments(
             &crate::bambu::PlateManifest {
-                project_filament_count: Some(3),
-                filaments: vec![requirement(0, "GFA00"), requirement(2, "GFG00")],
+                project_filament_count: Some(4),
+                filaments: vec![
+                    requirement(0, "GFA00"),
+                    requirement(2, "GFG00"),
+                    requirement(3, "GFL99"),
+                ],
                 ..Default::default()
             },
             &AmsData {
                 active_filament: None,
-                units: vec![unit(1, 1, 5, "GFA00"), unit(128, 0, 128, "GFG00")],
+                units: vec![
+                    unit(1, 1, 5, "GFA00"),
+                    unit(128, 0, 128, "GFG00"),
+                    unit(255, 0, 255, "GFL99"),
+                ],
             },
         );
         let options = JobStartOptions {
-            use_ams: true,
+            use_ams: mapping.use_ams,
             ams_mapping: mapping.ams_mapping,
             ams_mapping2: mapping.ams_mapping2,
             ..Default::default()
@@ -6939,6 +6964,19 @@ mod tests {
             )
             .is_err()
         );
+        let mut holder_only = JobStartOptions {
+            ams_mapping: vec![-1],
+            ams_mapping2: vec![AmsSlot {
+                ams_id: 254,
+                slot_id: 0,
+            }],
+            ..Default::default()
+        };
+        assert!(validate_job_options(&p1, &holder_only).is_ok());
+        address_spool_holder(&p1, &mut holder_only);
+        assert_eq!(holder_only.ams_mapping2[0].ams_id, 255);
+        holder_only.ams_mapping = vec![254];
+        assert!(validate_job_options(&p1, &holder_only).is_err());
 
         let h2d = Profile::new("printer.local", "SN001", true)
             .unwrap()
@@ -6953,6 +6991,16 @@ mod tests {
             )
             .is_ok()
         );
+        let mut left_holder = JobStartOptions {
+            ams_mapping: vec![-1],
+            ams_mapping2: vec![AmsSlot {
+                ams_id: 254,
+                slot_id: 0,
+            }],
+            ..Default::default()
+        };
+        address_spool_holder(&h2d, &mut left_holder);
+        assert_eq!(left_holder.ams_mapping2[0].ams_id, 254);
     }
 
     #[test]
