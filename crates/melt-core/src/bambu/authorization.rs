@@ -60,7 +60,7 @@ pub fn resolve_authorization(report: &Value) -> AuthorizationResolution {
             active: true,
         });
     }
-    if let Some(fun) = print.get("fun").and_then(Value::as_u64) {
+    if let Some(fun) = super::transport::hex_mask(print, "fun") {
         observations.push(AuthorizationObservation {
             field: "print.fun[29]".into(),
             mode: if fun & (1 << 29) == 0 {
@@ -122,13 +122,26 @@ mod tests {
 
     #[test]
     fn provisional_fun_bit_is_diagnostic_only() {
-        let resolution = resolve_authorization(&json!({"print":{"fun":536870912}}));
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/print-fun-hex/report.json"
+        ))
+        .unwrap();
+        let resolution = resolve_authorization(&report);
         assert_eq!(resolution.effective, AuthorizationMode::Unknown);
         assert_eq!(
             resolution.observations[0].mode,
             AuthorizationMode::SigningRequired
         );
         assert!(!resolution.observations[0].active);
+
+        let cleared = resolve_authorization(&json!({"print":{"fun":"40C000000F0F"}}));
+        assert_eq!(
+            cleared.observations[0].mode,
+            AuthorizationMode::DeveloperMode
+        );
+        // Some firmware sends an empty `fun`; that reports nothing.
+        let empty = resolve_authorization(&json!({"print":{"fun":""}}));
+        assert!(empty.observations.is_empty());
     }
 
     #[test]
