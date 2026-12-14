@@ -1095,14 +1095,19 @@ fn moonraker_update_report(result: &Value) -> FirmwareUpdateReport {
         .as_deref()
         .zip(available_version.as_deref())
         .map(|(current, available)| current == available);
+    // A checkout with local commits or on another branch differs from the
+    // remote hash without being behind it, so the count decides when
+    // Moonraker reports one; older servers fall back to the hash and version.
     let commits_behind = klipper
         .get("commits_behind_count")
         .and_then(Value::as_u64)
-        .is_some_and(|count| count > 0)
-        || klipper
-            .get("commits_behind")
-            .and_then(Value::as_array)
-            .is_some_and(|commits| !commits.is_empty());
+        .map(|count| count > 0)
+        .or_else(|| {
+            klipper
+                .get("commits_behind")
+                .and_then(Value::as_array)
+                .map(|commits| !commits.is_empty())
+        });
     let invalid = klipper.get("is_valid").and_then(Value::as_bool) == Some(false)
         || klipper.get("corrupt").and_then(Value::as_bool) == Some(true);
     let warnings = klipper
@@ -1122,16 +1127,19 @@ fn moonraker_update_report(result: &Value) -> FirmwareUpdateReport {
             message: "Moonraker reports that the local Klipper updater cannot safely determine updates.",
         });
         FirmwareUpdateAvailability::Unknown
+    } else if let Some(behind) = commits_behind {
+        if behind {
+            FirmwareUpdateAvailability::Available
+        } else {
+            FirmwareUpdateAvailability::Current
+        }
     } else if hash_match.is_none() && version_match.is_none() {
         issues.push(FirmwareUpdateIssue {
             code: "incompleteUpdateData",
             message: "Moonraker did not provide enough version data to determine update availability.",
         });
         FirmwareUpdateAvailability::Unknown
-    } else if commits_behind
-        || hash_match == Some(false)
-        || (hash_match.is_none() && version_match == Some(false))
-    {
+    } else if hash_match == Some(false) || (hash_match.is_none() && version_match == Some(false)) {
         FirmwareUpdateAvailability::Available
     } else if hash_match == Some(true) || (hash_match.is_none() && version_match == Some(true)) {
         FirmwareUpdateAvailability::Current
@@ -2568,6 +2576,16 @@ mod tests {
         }}});
         assert_eq!(
             moonraker_update_report(&hash_authoritative).availability,
+            FirmwareUpdateAvailability::Current
+        );
+
+        let ahead = serde_json::json!({"version_info":{"klipper":{
+            "version":"v0.13.0-2-gabc", "remote_version":"v0.13.0",
+            "current_hash":"local", "remote_hash":"upstream", "is_valid":true,
+            "commits_behind":[], "commits_behind_count":0
+        }}});
+        assert_eq!(
+            moonraker_update_report(&ahead).availability,
             FirmwareUpdateAvailability::Current
         );
 
