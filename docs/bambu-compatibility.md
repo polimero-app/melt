@@ -185,6 +185,16 @@ range. A target of zero switches the heater off and is always allowed for a
 controllable entry, even when the range starts above zero, as in Bambu Studio.
 Melt carries no per-model limit table beyond the seeded defaults below.
 
+The portable `temperatures.nozzle` reading follows the nozzle in use. When a
+report lists more than one extruder, it is the `device.extruder.info` entry
+selected by the extruder ID in `state` bits 4–7, the same selection as the
+[active filament path](#active-filament-path), because dual-nozzle firmware
+keeps publishing a flat `nozzle_temper` pair that does not track the active
+nozzle. Single-extruder and legacy reports keep the flat pair and read the
+device tree only when it is absent; the flat pair is also kept when the active
+extruder cannot be decided. Per-nozzle inventory entries are unaffected. This
+source-derived rule remains provisional hardware evidence.
+
 Legacy firmware may publish zero-valued Aux and Exhaust speed slots on models
 without that hardware. Matching Bambu Studio, Melt includes those items in
 the control inventory only when `support_aux_fan` or `support_chamber_fan`

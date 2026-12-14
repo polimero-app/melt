@@ -141,6 +141,13 @@ provisional `source` evidence. Studio calls the external-input rule a
 workaround for nozzle-rack firmware; neither sample shows what that firmware
 sends.
 
+`mqtt/h2d-active-extruder-temperature` is a hand-written sample derived from
+BambuHelper at revision `041243c6e8cb7ee5aa2bb15634ca045c1064dd6b`. It records
+that a dual-nozzle report's flat nozzle pair is not the nozzle in use, while
+the `device.extruder.info` entry named by `state` bits 4–7 is. The readings are
+synthetic and no module firmware is asserted; it is provisional `source`
+evidence, not a physical capture.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in
