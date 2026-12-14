@@ -71,6 +71,15 @@ ha-bambulab `0aedefdd16df0d101cd314c657063a55df25a55d` publishes the same unit.
 This is provisional `source` evidence; no physical printer has confirmed the
 exchange or how firmware treats other values.
 
+`mqtt/h2s-airduct-fans` retains only the `device.airduct` block of
+ha-bambulab's H2S sample at revision
+`0aedefdd16df0d101cd314c657063a55df25a55d`, whose OTA inventory identifies
+`01.01.00.00`. Part states are whole percentages and every `range` is
+`6553600` (minimum 0, maximum 100). Bambu Studio at
+`2273faba1db5df289d62bb06884547c632bb9768` keeps the low eight bits of
+`state`; the sample sets no upper bits, so their meaning stays unestablished.
+It is provisional `source` evidence with the upstream MIT notice alongside.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

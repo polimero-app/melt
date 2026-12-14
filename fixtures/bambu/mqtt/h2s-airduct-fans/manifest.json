@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "h2s-airduct-fans-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H2S",
+    "hardwareRevision": null,
+    "modules": { "ota": "01.01.00.00" }
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/blob/0aedefdd16df0d101cd314c657063a55df25a55d/custom_components/bambu_lab/pybambu/mock_data/MOCK-H2S.json",
+  "sourceRevision": "0aedefdd16df0d101cd314c657063a55df25a55d",
+  "confidence": "provisional",
+  "sanitization": [
+    "Whitelisted only the status shape and the device.airduct block.",
+    "Omitted all serials, credentials, endpoints, task identifiers and every other status field.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "The H2S source sample reports each air-duct part's state as a whole percentage (10, 0, 0, 100) and range 6553600: minimum 0 in the low 16 bits and maximum 100 in the high 16 bits.",
+  "qualification": "Source-derived regression input for the shared parser. Bambu Studio revision 2273faba1db5df289d62bb06884547c632bb9768 decodes the same fields in src/slic3r/GUI/DeviceCore/DevFan.cpp and keeps only the low eight bits of state. The sample has no upper bits set and does not show what they carry.",
+  "removalCondition": "Supplement with consented physical captures scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["report.json", "LICENSE"]
+}
