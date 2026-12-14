@@ -4004,7 +4004,15 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
             "printerOperationFailed"
         }
     };
-    CommandError::of(code, operation)
+    let failure = CommandError::of(code, operation);
+    match error {
+        // The driver has already reduced the printer's reason to one bounded
+        // line without control characters.
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(_, Some(reason))) => {
+            failure.with_detail(reason)
+        }
+        _ => failure,
+    }
 }
 
 #[tauri::command(async)]
@@ -4336,6 +4344,44 @@ mod tests {
             assert_eq!(error.code, "cameraPreviewUnavailable");
             assert!(error.detail.unwrap().contains("LAN Only Liveview"));
         }
+    }
+
+    #[test]
+    fn moonraker_refusals_carry_the_printer_reason_as_detail() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let body = r#"{"error":{"code":400,"message":"Must home axis first"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let profile = moonraker::Profile::new(&host, false, Duration::from_secs(5)).unwrap();
+        let refused = moonraker::Client::new(profile)
+            .unwrap()
+            .emergency_stop(None)
+            .unwrap_err();
+        server.join().unwrap();
+
+        let error = operation_error(
+            drivers::DriverError::Moonraker(refused),
+            Operation::EmergencyStop,
+        );
+
+        assert_eq!(error.code, "printerOperationFailed");
+        assert_eq!(error.detail.as_deref(), Some("Must home axis first"));
     }
 
     /// The settings panel shows the model rather than accepting one, so a

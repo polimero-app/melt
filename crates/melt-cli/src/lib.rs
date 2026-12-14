@@ -5135,15 +5135,20 @@ fn driver_error(error: DriverError) -> AppError {
             code: "connection_failed",
             message: "printer connection failed".into(),
         },
-        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(status))
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(status, reason))
             if matches!(status.as_u16(), 502..=504) =>
         {
             AppError {
                 exit_code: 4,
                 code: "connection_failed",
-                message: "printer connection failed".into(),
+                message: with_reason("printer connection failed", reason),
             }
         }
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(_, reason)) => AppError {
+            exit_code: 1,
+            code: "printer_unavailable",
+            message: with_reason("printer request failed", reason),
+        },
         DriverError::Moonraker(melt_core::moonraker::Error::Unsupported(_)) => AppError {
             exit_code: 5,
             code: "capability_unsupported",
@@ -5266,6 +5271,15 @@ fn driver_error(error: DriverError) -> AppError {
             code: "printer_unavailable",
             message: "printer camera request failed".into(),
         },
+    }
+}
+
+/// Appends the reason a printer gave for refusing a request. The driver has
+/// already reduced it to one bounded line without control characters.
+fn with_reason(message: &str, reason: Option<String>) -> String {
+    match reason {
+        Some(reason) => format!("{message}: {reason}"),
+        None => message.into(),
     }
 }
 
@@ -6510,6 +6524,39 @@ mod tests {
 
         assert_eq!(error.exit_code, 4);
         assert_eq!(error.code, "timeout");
+    }
+
+    #[test]
+    fn moonraker_refusals_keep_their_code_and_report_the_printer_reason() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"code":400,"message":"Must home axis first"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let profile =
+            melt_core::moonraker::Profile::new(&host, false, Duration::from_secs(5)).unwrap();
+        let refused = melt_core::moonraker::Client::new(profile)
+            .unwrap()
+            .emergency_stop(None)
+            .unwrap_err();
+        server.join().unwrap();
+
+        let error = driver_error(DriverError::Moonraker(refused));
+
+        assert_eq!((error.exit_code, error.code), (1, "printer_unavailable"));
+        assert_eq!(
+            error.message,
+            "printer request failed: Must home axis first"
+        );
     }
 
     #[test]

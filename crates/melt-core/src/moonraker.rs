@@ -34,6 +34,8 @@ use crate::{
 pub const DEFAULT_PORT: u16 = 7125;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_RESPONSE_BYTES: u64 = 8 << 20;
+const MAX_ERROR_RESPONSE_BYTES: u64 = 64 << 10;
+const MAX_ERROR_REASON_BYTES: usize = 200;
 const MIN_TRANSFER_BYTES_PER_SECOND: u64 = 64 << 10;
 /// Klipper answers homing and print pause, resume and cancel only once the
 /// G-code or macro has finished, so those requests outlast a network round
@@ -137,8 +139,10 @@ pub enum Error {
     InvalidAccessCode,
     #[error("Moonraker authentication rejected")]
     Authentication,
+    /// The second field is Moonraker's own reason for the refusal, when it
+    /// gave one, already reduced to a single bounded line.
     #[error("Moonraker request failed with status {0}")]
-    HttpStatus(StatusCode),
+    HttpStatus(StatusCode, Option<String>),
     #[error("Moonraker transport failed")]
     Transport(#[source] reqwest::Error),
     #[error("Moonraker response is too large")]
@@ -229,7 +233,7 @@ impl Client {
 
         match result {
             Ok(value) => Ok(moonraker_update_report(&value)),
-            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)) => {
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND, _)) => {
                 Ok(FirmwareUpdateReport::unsupported(
                     FirmwareUpdateSource::MoonrakerUpdateManager,
                     "updateManagerUnavailable",
@@ -436,7 +440,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                return Err(Error::HttpStatus(status));
+                return Err(Error::HttpStatus(status, error_reason(response)));
             }
             StatusCode::CREATED => {}
             _ => {
@@ -685,7 +689,7 @@ impl Client {
                 .into_iter()
                 .find(|entry| entry.name == filename)
                 .map(|entry| entry.entry_type)),
-            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)) => Ok(None),
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND, _)) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -914,7 +918,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                return Err(Error::HttpStatus(status));
+                return Err(Error::HttpStatus(status, error_reason(response)));
             }
             _ => {}
         }
@@ -999,7 +1003,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                Err(Error::HttpStatus(status))
+                Err(Error::HttpStatus(status, error_reason(response)))
             }
             _ => Ok(response),
         }
@@ -1200,6 +1204,45 @@ fn bounded_update_value(
         issues.push(provider_data_truncated());
     }
     Some(value)
+}
+
+/// Reads Moonraker's `{"error": {"message": …}}` from a refused request. The
+/// body is read up to a fixed size, and a body that cannot be read or parsed
+/// only loses the reason.
+fn error_reason(response: reqwest::blocking::Response) -> Option<String> {
+    let mut body = Vec::new();
+    response
+        .take(MAX_ERROR_RESPONSE_BYTES)
+        .read_to_end(&mut body)
+        .ok()?;
+    let message = serde_json::from_slice::<Envelope>(&body)
+        .ok()?
+        .error?
+        .message;
+    bounded_reason(&message)
+}
+
+/// The text is supplied by the device and ends up in terminals and the
+/// desktop, so only its first line is kept, without control characters and
+/// up to a fixed length.
+fn bounded_reason(message: &str) -> Option<String> {
+    // Klipper's own errors arrive as the text of a Python dict,
+    // `{'error': 'WebRequestError', 'message': '…'}`, with newlines escaped.
+    let message = message
+        .strip_prefix("{'error': ")
+        .and_then(|rest| rest.split_once("'message': ")?.1.strip_suffix('}'))
+        .and_then(|quoted| quoted.strip_prefix(['\'', '"'])?.strip_suffix(['\'', '"']))
+        .unwrap_or(message);
+    let line: String = message
+        .split("\\n")
+        .next()?
+        .lines()
+        .next()?
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let (line, _) = bounded_provider_text(&line, MAX_ERROR_REASON_BYTES);
+    (!line.is_empty()).then_some(line)
 }
 
 fn map_request_error(error: reqwest::Error) -> Error {
@@ -2553,6 +2596,43 @@ mod tests {
         server.join().unwrap();
     }
 
+    #[test]
+    fn refused_requests_carry_the_reason_klipper_gives() {
+        let (host, _requests, server) = scripted_server(vec![
+            r#"__400__{"error":{"code":400,"message":"{'error': 'WebRequestError', 'message': 'Must home axis first: 10.000 0.000 0.000 [0.000]'}","traceback":"Traceback (most recent call last)"}}"#,
+        ]);
+        let error = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap())
+            .unwrap()
+            .speed_set(None, "standard")
+            .unwrap_err();
+
+        server.join().unwrap();
+        assert!(matches!(
+            error,
+            Error::HttpStatus(StatusCode::BAD_REQUEST, Some(reason))
+                if reason == "Must home axis first: 10.000 0.000 0.000 [0.000]"
+        ));
+    }
+
+    #[test]
+    fn refusal_reasons_are_one_bounded_line_without_control_characters() {
+        for (message, reason) in [
+            ("Klippy Host not connected", "Klippy Host not connected"),
+            (
+                r#"{'error': 'WebRequestError', 'message': "Extrude below minimum temp\nSee the 'min_extrude_temp' config option for details"}"#,
+                "Extrude below minimum temp",
+            ),
+            ("  bad\x1b[31m\u{7} reply\r\nsecond line", "bad[31m reply"),
+        ] {
+            assert_eq!(bounded_reason(message).as_deref(), Some(reason));
+        }
+        assert_eq!(bounded_reason(" \n"), None);
+        assert_eq!(
+            bounded_reason(&"é".repeat(MAX_ERROR_REASON_BYTES)).map(|reason| reason.len()),
+            Some(MAX_ERROR_REASON_BYTES)
+        );
+    }
+
     #[derive(Debug, Default)]
     struct RecordingTracer(std::sync::Mutex<Vec<crate::trace::TraceEvent>>);
 
@@ -3115,9 +3195,13 @@ mod tests {
         let (sender, requests) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             for body in bodies {
-                let (status, body) = body
-                    .strip_prefix("__201__")
-                    .map_or(("200 OK", body), |body| ("201 Created", body));
+                let (status, body) = ["201 Created", "400 Bad Request"]
+                    .into_iter()
+                    .find_map(|status| {
+                        let body = body.strip_prefix(&format!("__{}__", &status[..3]))?;
+                        Some((status, body))
+                    })
+                    .unwrap_or(("200 OK", body));
                 let (delay, body) = body
                     .strip_prefix("__slow__")
                     .map_or((Duration::ZERO, body), |body| {

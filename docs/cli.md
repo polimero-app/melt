@@ -55,6 +55,11 @@ For predictable automation, supply `--yes` on commands that require it.
 Use `error.code` for the specific recovery action. The stable response and
 fixture rules are in [CLI contract fixtures](cli-contract-fixtures.md).
 
+When Moonraker refuses a request, `error.message` ends with the printer's own
+reason, for example `printer request failed: Must home axis first`. The
+reason is one line of at most 200 bytes with control characters removed; the
+code and exit status do not depend on it.
+
 ## Printer profiles, status and firmware
 
 | Command | Arguments and main options |
