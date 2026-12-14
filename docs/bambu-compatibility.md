@@ -264,6 +264,11 @@ classification remain unchanged, including command-verification and AMS-refill
 notifications. The desktop accepts the API's existing snake-case error
 identifiers as well as retained camel-case payloads.
 
+The print error is `print.print_error`, the field Bambu Studio displays.
+Firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so that
+field is consulted only when `print_error` is zero or absent and a zero in it
+never hides a reported `print_error`.
+
 Official model-specific wiki paths are preferred to the existing HMS search
 link when supplied by the pinned catalogue. These links open only when the
 operator follows them; status parsing remains offline.
