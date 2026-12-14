@@ -2556,8 +2556,8 @@ fn set_fan_payload(index: u8, speed_percent: u8) -> String {
             "sequence_id": next_sequence_id(),
             "command": "set_fan",
             "fan_index": index,
-            // New-protocol reports and commands use tenths of a percent.
-            "speed": u16::from(speed_percent) * 10,
+            // A whole percentage, as Bambu Studio sends it (0-100).
+            "speed": speed_percent,
         }
     })
     .to_string()
@@ -5189,7 +5189,7 @@ mod tests {
             serde_json::from_str(&fan_command_payload(true, "auxiliary", 50).unwrap()).unwrap();
         assert_eq!(modern["print"]["command"], "set_fan");
         assert_eq!(modern["print"]["fan_index"], 2);
-        assert_eq!(modern["print"]["speed"], 500);
+        assert_eq!(modern["print"]["speed"], 50);
 
         let legacy: Value =
             serde_json::from_str(&fan_command_payload(false, "auxiliary", 50).unwrap()).unwrap();
@@ -6416,10 +6416,13 @@ mod tests {
         assert_eq!(modern_fan_index("parts"), Some(1));
         assert_eq!(modern_fan_index("auxiliarySecondary"), Some(10));
         assert_eq!(modern_fan_index("partCooling"), None);
-        let fan: Value = serde_json::from_str(&set_fan_payload(3, 42)).unwrap();
-        assert_eq!(fan["print"]["command"], "set_fan");
-        assert_eq!(fan["print"]["fan_index"], 3);
-        assert_eq!(fan["print"]["speed"], 420);
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/set-fan-percent/command.json"
+        ))
+        .unwrap();
+        let mut fan: Value = serde_json::from_str(&set_fan_payload(1, 50)).unwrap();
+        fan["print"]["sequence_id"] = evidence["print"]["sequence_id"].clone();
+        assert_eq!(fan, evidence);
 
         assert_eq!(nozzle_index("nozzleRight"), Some(0));
         assert_eq!(nozzle_index("nozzleLeft"), Some(1));

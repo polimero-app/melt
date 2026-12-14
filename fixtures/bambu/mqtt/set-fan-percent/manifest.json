@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "set-fan-percent-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "client-to-printer",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_NO_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceCore/DevFan.cpp",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the upstream command builder; it is not a capture.",
+    "Contains no serial, credential, endpoint or account identifier.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "set_fan carries fan_index and a whole-percent speed. Bambu Studio's only caller passes a 0-10 gear multiplied by ten, so the manufacturer's wire values are 0, 10, ... 100.",
+  "qualification": "Source-derived regression input for Melt's command builder. ha-bambulab revision 0aedefdd16df0d101cd314c657063a55df25a55d publishes the same percentage for fan_index 15 in custom_components/bambu_lab/pybambu/models.py. No physical printer has shown how firmware treats values off the ten-percent grid.",
+  "removalCondition": "Replace or supplement with a consented physical capture of an accepted set_fan exchange, scoped to model and module firmware.",
+  "files": ["command.json"]
+}
