@@ -16,8 +16,10 @@ the compatibility fields shown by older clients:
   is recorded with the `bambuLanAdvertisement` source.
 - `PrinterAdvertised` — Bambu `print.upgrade_state`: the `new_ver` of each
   `new_ver_list` entry (`name`, `cur_ver`, `new_ver`) and the legacy named
-  `*_new_version_number` fields. For Bambu this is the only source that can
-  populate legacy `availableVersion` or `required` fields.
+  `*_new_version_number` fields; and a target an `info.get_version` module
+  lists for itself (`sw_new_ver`, or `new_ver` when the module also carries
+  `visible`). For Bambu these are the only sources that can populate legacy
+  `availableVersion` or `required` fields.
 - `DeviceCatalogue` — the read-only Bambu `upgrade.get_history` response.
 - `PublicStable` — the latest stable-looking version from an allowlisted
   official Bambu model page, when explicitly enabled.
