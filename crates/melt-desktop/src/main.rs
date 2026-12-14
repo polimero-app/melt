@@ -2343,7 +2343,7 @@ fn print_library_file(
         if let Some(mapping) = &preflight.filament_mapping
             && mapping.status == melt_core::bambu::MappingStatus::Exact
         {
-            options.use_ams = !mapping.ams_mapping.is_empty();
+            options.use_ams = mapping.use_ams;
             options.ams_mapping.clone_from(&mapping.ams_mapping);
             options.ams_mapping2.clone_from(&mapping.ams_mapping2);
             options.nozzle_mapping.clone_from(&mapping.nozzle_mapping);

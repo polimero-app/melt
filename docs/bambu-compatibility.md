@@ -399,6 +399,18 @@ builds both arrays the same way
 (`SelectMachineDialog::get_ams_mapping_result` and `DevMapping.cpp`, revision
 `2273faba1db5df289d62bb06884547c632bb9768`).
 
+A filament fed from a spool holder (trays 254 and 255) stays `-1` in
+`ams_mapping` and is named only in `ams_mapping2`, as `{254, 0}` or
+`{255, 0}`. `use_ams` is true only when at least one filament maps to an AMS
+tray, so a print fed from spool holders alone sends `use_ams: false`. Job
+options that name an AMS tray with `use_ams` off, or carry 254 or 255 in
+`ams_mapping`, are rejected. A single-extruder model reports its holder as
+tray 254 but is addressed as 255, the id Bambu Studio gives a legacy
+`vt_tray`; Bambuddy (`backend/app/services/bambu_mqtt.py`, revision
+`2ddb5b51e2190813bea4bf9ce923fd1d1244c038`) reports that sending 254 there
+targets AMS tray 0. Studio's print-from-storage branch leaves 254 and 255 in
+`ams_mapping`; Melt follows its plater branch, which Bambuddy corroborates.
+
 This is provisional source evidence, recorded in
 `fixtures/bambu/mqtt/project-file-ams-mapping`, not physical-printer
 qualification.

@@ -203,9 +203,11 @@ from Bambu Studio's mapping builder
 `2273faba1db5df289d62bb06884547c632bb9768`. It records that `ams_mapping` is
 indexed by zero-based project filament, with `-1` for a filament the plate
 does not use, and that `ams_mapping2` pairs the same positions with an AMS
-unit and slot, `255`/`255` when unused. This is provisional `source`
-evidence: the closed network plugin writes the JSON keys and nothing was
-captured from a printer. The core unit test
+unit and slot, `255`/`255` when unused. A spool holder is `-1` in
+`ams_mapping` and named only in `ams_mapping2`; the manifest records that
+Studio's print-from-storage branch differs there. This is provisional
+`source` evidence: the closed network plugin writes the JSON keys and nothing
+was captured from a printer. The core unit test
 `maps_project_filaments_as_the_evidenced_project_file_does` reproduces the
 sample.
 

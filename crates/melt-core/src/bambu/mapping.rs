@@ -47,6 +47,8 @@ impl AmsSlot {
 pub struct FilamentMapping {
     pub status: MappingStatus,
     pub assignments: Vec<FilamentAssignment>,
+    /// Whether any filament feeds from an AMS tray rather than a spool holder.
+    pub use_ams: bool,
     pub ams_mapping: Vec<i32>,
     pub ams_mapping2: Vec<AmsSlot>,
     pub nozzle_mapping: Vec<i32>,
@@ -124,10 +126,15 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
         if let Some(tray) = assignment.tray_index
             && let Some((.., slot)) = trays.iter().find(|(index, ..)| *index == tray)
         {
-            ams_mapping[assignment.requirement_index as usize] = tray;
+            // Bambu Studio names a spool holder (trays 254 and 255) only in
+            // `ams_mapping2` and leaves it unmapped in the legacy array.
+            if tray < 254 {
+                ams_mapping[assignment.requirement_index as usize] = tray;
+            }
             ams_mapping2[assignment.requirement_index as usize] = *slot;
         }
     }
+    let use_ams = ams_mapping.iter().any(|tray| *tray >= 0);
     let nozzle_mapping = plate
         .filaments
         .iter()
@@ -142,6 +149,7 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     FilamentMapping {
         status,
         assignments,
+        use_ams,
         ams_mapping,
         ams_mapping2,
         nozzle_mapping,
@@ -317,6 +325,45 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn leaves_spool_holders_unmapped_without_enabling_the_ams() {
+        let holder = AmsUnit {
+            id: 254,
+            trays: vec![tray(254, "GFB00", "000000FF")],
+            ..Default::default()
+        };
+        let mut inventory = AmsData {
+            active_filament: None,
+            units: vec![holder],
+        };
+        let selected = plate(&[("GFB00", "000000FF"), ("GFA00", "FFFFFFFF")]);
+        let holder_only = reconcile_filaments(
+            &PlateManifest {
+                filaments: selected.filaments[..1].to_vec(),
+                ..Default::default()
+            },
+            &inventory,
+        );
+        assert_eq!(holder_only.status, MappingStatus::Exact);
+        assert!(!holder_only.use_ams);
+        assert_eq!(holder_only.ams_mapping, [-1]);
+        assert_eq!(
+            holder_only.ams_mapping2,
+            [AmsSlot {
+                ams_id: 254,
+                slot_id: 0
+            }]
+        );
+
+        inventory.units.push(AmsUnit {
+            trays: vec![tray(0, "GFA00", "FFFFFFFF")],
+            ..Default::default()
+        });
+        let mixed = reconcile_filaments(&selected, &inventory);
+        assert!(mixed.use_ams);
+        assert_eq!(mixed.ams_mapping, [-1, 0]);
     }
 
     #[test]
