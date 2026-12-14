@@ -133,8 +133,17 @@ fn normalized(value: Option<&str>) -> Option<String> {
         .map(str::to_ascii_uppercase)
 }
 
+/// Sliced files write `#RRGGBB` and trays report `RRGGBBAA`; a color without
+/// alpha is opaque, as Bambu Studio decodes it.
 fn normalized_color(value: Option<&str>) -> Option<String> {
-    normalized(value).map(|value| value.trim_start_matches('#').to_owned())
+    normalized(value).map(|value| {
+        let value = value.trim_start_matches('#');
+        if value.len() == 6 {
+            format!("{value}FF")
+        } else {
+            value.to_owned()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -186,6 +195,20 @@ mod tests {
         );
         assert_eq!(mapping.status, MappingStatus::Exact);
         assert_eq!(mapping.ams_mapping, vec![1, 0]);
+    }
+
+    #[test]
+    fn matches_sliced_rgb_colors_against_opaque_tray_colors() {
+        let inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                trays: vec![tray(0, "GFA00", "00AE4280"), tray(1, "GFA00", "00AE42FF")],
+                ..Default::default()
+            }],
+        };
+        let mapping = reconcile_filaments(&plate(&[("GFA00", "#00ae42")]), &inventory);
+        assert_eq!(mapping.status, MappingStatus::Exact);
+        assert_eq!(mapping.ams_mapping, vec![1]);
     }
 
     #[test]

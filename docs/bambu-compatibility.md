@@ -608,7 +608,8 @@ profile.
   sanitize and UTF-8 truncate only the remote name.
 - Reconcile sliced filament requirements deterministically against live AMS
   trays and apply mappings only when every requirement has one unambiguous
-  compatible tray.
+  compatible tray. Colours compare as `RRGGBBAA`; a sliced `#RRGGBB` colour is
+  opaque.
 - Derive nozzle mappings from package metadata and omit incomplete mappings.
 - Cache observed printer capabilities and successful storage transports. Safe
   connection/protocol failures may fall back; authentication, TLS identity,
