@@ -625,10 +625,21 @@ impl Client {
             return Err(Error::InvalidJog);
         }
         parts.push(format!("F{}", delta.feedrate_mm_per_min));
-        let moved = self.gcode(access_code, &format!("G91\nG1 {}", parts.join(" ")));
-        let restored = self.gcode(access_code, "G90");
+        // Saving and restoring the G-code state leaves the positioning mode
+        // and feedrate as they were instead of forcing absolute mode.
+        let moved = self.gcode(
+            access_code,
+            &format!(
+                "SAVE_GCODE_STATE NAME=_melt_jog\nG91\nG1 {}\nRESTORE_GCODE_STATE NAME=_melt_jog",
+                parts.join(" ")
+            ),
+        );
+        // Klipper stops a script at the line it refuses, which would leave
+        // relative positioning on.
+        if matches!(moved, Err(Error::HttpStatus(..))) {
+            let _ = self.gcode(access_code, "RESTORE_GCODE_STATE NAME=_melt_jog");
+        }
         moved?;
-        restored?;
         Ok(MotionResult {
             state: MotionState::Accepted,
         })
@@ -2876,28 +2887,37 @@ mod tests {
     }
 
     #[test]
-    fn jog_restores_absolute_coordinates_after_an_accepted_move() {
-        let (host, requests, server) =
-            scripted_server(vec![r#"{"result":"ok"}"#, r#"{"result":"ok"}"#]);
+    fn jog_restores_the_previous_gcode_state_even_when_the_move_is_refused() {
+        let jog = JogDelta {
+            x_millimeters: Some(1.0),
+            feedrate_mm_per_min: 1500,
+            ..JogDelta::default()
+        };
+        let (host, requests, server) = scripted_server(vec![
+            r#"{"result":"ok"}"#,
+            r#"__400__{"error":{"code":400,"message":"Must home axis first"}}"#,
+            r#"{"result":"ok"}"#,
+        ]);
         let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
 
-        let result = client
-            .motion_jog(
-                None,
-                JogDelta {
-                    x_millimeters: Some(1.0),
-                    feedrate_mm_per_min: 1500,
-                    ..JogDelta::default()
-                },
-            )
-            .unwrap();
+        let accepted = client.motion_jog(None, jog).unwrap();
+        let refused = client.motion_jog(None, jog);
 
         server.join().unwrap();
-        let first = requests.recv().unwrap();
-        let second = requests.recv().unwrap();
-        assert_eq!(result.state, MotionState::Accepted);
-        assert!(first.contains("script=G91%0AG1+X1.000+F1500"));
-        assert!(second.contains("script=G90"));
+        let script = "script=SAVE_GCODE_STATE+NAME%3D_melt_jog%0AG91%0AG1+X1.000+F1500%0ARESTORE_GCODE_STATE+NAME%3D_melt_jog ";
+        assert_eq!(accepted.state, MotionState::Accepted);
+        assert!(requests.recv().unwrap().contains(script));
+        assert!(matches!(
+            refused,
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST, _))
+        ));
+        assert!(requests.recv().unwrap().contains(script));
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .contains("script=RESTORE_GCODE_STATE+NAME%3D_melt_jog ")
+        );
     }
 
     #[test]
