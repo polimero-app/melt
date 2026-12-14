@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::moonraker::{AmsData, AmsTray};
 
-use super::PlateManifest;
+use super::{PlateManifest, package::MAX_PROJECT_FILAMENTS};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,7 +49,11 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     for requirement in &plate.filaments {
         let candidates = trays
             .iter()
-            .filter(|(index, tray)| !claimed.contains(index) && tray_matches(requirement, tray))
+            .filter(|(index, tray)| {
+                requirement.index < MAX_PROJECT_FILAMENTS
+                    && !claimed.contains(index)
+                    && tray_matches(requirement, tray)
+            })
             .map(|(index, _)| *index)
             .collect::<Vec<_>>();
         let (status, tray_index) = match candidates.as_slice() {
@@ -80,10 +84,23 @@ pub fn reconcile_filaments(plate: &PlateManifest, inventory: &AmsData) -> Filame
     } else {
         MappingStatus::Exact
     };
-    let ams_mapping = assignments
+    // Bambu Studio sends one entry per project filament and leaves the ones
+    // the plate does not use unmapped.
+    let length = plate
+        .filaments
         .iter()
-        .map(|assignment| assignment.tray_index.unwrap_or(-1))
-        .collect();
+        .map(|requirement| requirement.index.saturating_add(1))
+        .max()
+        .map_or(0, |used| {
+            used.max(plate.project_filament_count.unwrap_or(0))
+                .min(MAX_PROJECT_FILAMENTS)
+        });
+    let mut ams_mapping = vec![-1; length as usize];
+    for assignment in &assignments {
+        if let Some(tray) = assignment.tray_index {
+            ams_mapping[assignment.requirement_index as usize] = tray;
+        }
+    }
     let nozzle_mapping = plate
         .filaments
         .iter()
@@ -209,6 +226,35 @@ mod tests {
         let mapping = reconcile_filaments(&plate(&[("GFA00", "#00ae42")]), &inventory);
         assert_eq!(mapping.status, MappingStatus::Exact);
         assert_eq!(mapping.ams_mapping, vec![1]);
+    }
+
+    #[test]
+    fn indexes_the_mapping_by_project_filament() {
+        let inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                trays: vec![tray(0, "GFA00", "FFFFFFFF"), tray(1, "GFB00", "000000FF")],
+                ..Default::default()
+            }],
+        };
+        let mut selected = plate(&[("GFA00", "FFFFFFFF"), ("GFB00", "000000FF")]);
+        selected.filaments[1].index = 2;
+        selected.project_filament_count = Some(4);
+        assert_eq!(
+            reconcile_filaments(&selected, &inventory).ams_mapping,
+            [0, -1, 1, -1]
+        );
+
+        selected.project_filament_count = None;
+        assert_eq!(
+            reconcile_filaments(&selected, &inventory).ams_mapping,
+            [0, -1, 1]
+        );
+
+        selected.filaments[1].index = MAX_PROJECT_FILAMENTS;
+        let beyond = reconcile_filaments(&selected, &inventory);
+        assert_eq!(beyond.status, MappingStatus::Unavailable);
+        assert_eq!(beyond.ams_mapping.len(), MAX_PROJECT_FILAMENTS as usize);
     }
 
     #[test]

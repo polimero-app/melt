@@ -197,6 +197,16 @@ reports it on an H2S and elsewhere on a P2S; ha-bambulab revision
 No module firmware is recorded and it is not a physical capture. The core unit
 test `a_cleartext_421_on_the_ftps_port_is_a_busy_file_service` replays it.
 
+`mqtt/project-file-ams-mapping` is a hand-written `project_file` sample derived
+from Bambu Studio's mapping builder
+(`SelectMachineDialog::get_ams_mapping_result`) at revision
+`2273faba1db5df289d62bb06884547c632bb9768`. It records that `ams_mapping` is
+indexed by zero-based project filament, with `-1` for a filament the plate
+does not use. This is provisional `source` evidence: the closed network plugin
+writes the JSON keys and nothing was captured from a printer. The core unit
+test `maps_project_filaments_as_the_evidenced_project_file_does` reproduces
+the sample.
+
 `make bambu-evidence-check` validates manifests and sanitization. The transcript
 is also exercised by the core unit test
 `executable_upload_transcript_keeps_frag_id_top_level`, included in

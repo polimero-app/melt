@@ -194,7 +194,10 @@ mod tests {
         assert!(preflight.ready);
         assert_eq!(preflight.names.display_name, "Customer part");
         assert_eq!(preflight.selected_plate.filaments[0].index, 1);
-        assert_eq!(preflight.filament_mapping.unwrap().ams_mapping, vec![3]);
+        assert_eq!(
+            preflight.filament_mapping.unwrap().ams_mapping,
+            vec![-1, 3, -1]
+        );
     }
 
     #[test]
