@@ -207,10 +207,15 @@ Official model-specific wiki paths are preferred to the existing HMS search
 link when supplied by the pinned catalogue. These links open only when the
 operator follows them; status parsing remains offline.
 
-To update, review the pinned ha-bambulab revision in
-`scripts/update_bambu_errors.py`, run `python scripts/update_bambu_errors.py`,
-and review the generated model variants and accompanying
-`crates/melt-core/data/bambu-errors.LICENSE`.
+To update, set the pinned ha-bambulab revision in
+`scripts/update_bambu_errors.py` and in the source URL of
+`crates/melt-core/data/bambu-errors.LICENSE`, run
+`python scripts/update_bambu_errors.py`, and review the generated model
+variants and the notice.
+Every model tag in the catalogue must resolve through the model identity
+table; a unit test fails on a tag without a row, because that model would
+silently receive the generic text. The H3C and P3C variants select text only
+and qualify nothing about those printers.
 `python scripts/update_bambu_errors.py --check` verifies a byte-identical regeneration.
 The notice is also embedded in the generated catalogue shipped in the binary.
 Neither flattened Bambu Bar tables nor vendor application code are copied.

@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from urllib.request import urlopen
 
-REVISION = "0e027ff135a6d9265cb756d3e246747954c76722"
+REVISION = "c4461a7a742bce427309c82a93f782ca10d03440"
 SOURCE = f"https://raw.githubusercontent.com/greghesp/ha-bambulab/{REVISION}/custom_components/bambu_lab/pybambu/hms_error_text"
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/melt-core/data/bambu-errors.json"
 
