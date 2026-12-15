@@ -34,7 +34,15 @@ use crate::{
 pub const DEFAULT_PORT: u16 = 7125;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_RESPONSE_BYTES: u64 = 8 << 20;
+const MAX_ERROR_RESPONSE_BYTES: u64 = 64 << 10;
+const MAX_ERROR_REASON_BYTES: usize = 200;
 const MIN_TRANSFER_BYTES_PER_SECOND: u64 = 64 << 10;
+/// Klipper answers homing and print pause, resume and cancel only once the
+/// G-code or macro has finished, so those requests outlast a network round
+/// trip.
+// ponytail: fixed ceiling; a homing sequence or macro that runs longer still
+// times out while the printer carries on.
+const LONG_COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -59,6 +67,14 @@ impl Profile {
         } else {
             format!("http://{host}")
         };
+        // The parser drops a port equal to the scheme default, so an explicit
+        // `:80` is only visible in the text.
+        let explicit_port = host
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split(['/', '?', '#']).next()?.rsplit_once(':'))
+            .is_some_and(|(_, port)| {
+                !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+            });
         let mut base_url = Url::parse(&host).map_err(|_| Error::InvalidProfile)?;
         if !matches!(base_url.scheme(), "http" | "https")
             || base_url.host_str().is_none()
@@ -69,7 +85,7 @@ impl Profile {
         {
             return Err(Error::InvalidProfile);
         }
-        if base_url.scheme() == "http" && base_url.port().is_none() {
+        if base_url.scheme() == "http" && base_url.port().is_none() && !explicit_port {
             base_url
                 .set_port(Some(DEFAULT_PORT))
                 .map_err(|_| Error::InvalidProfile)?;
@@ -123,8 +139,10 @@ pub enum Error {
     InvalidAccessCode,
     #[error("Moonraker authentication rejected")]
     Authentication,
+    /// The second field is Moonraker's own reason for the refusal, when it
+    /// gave one, already reduced to a single bounded line.
     #[error("Moonraker request failed with status {0}")]
-    HttpStatus(StatusCode),
+    HttpStatus(StatusCode, Option<String>),
     #[error("Moonraker transport failed")]
     Transport(#[source] reqwest::Error),
     #[error("Moonraker response is too large")]
@@ -215,12 +233,17 @@ impl Client {
 
         match result {
             Ok(value) => Ok(moonraker_update_report(&value)),
-            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)) => {
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND, _)) => {
                 Ok(FirmwareUpdateReport::unsupported(
                     FirmwareUpdateSource::MoonrakerUpdateManager,
                     "updateManagerUnavailable",
                     "Moonraker's update manager is not available on this printer.",
                 ))
+            }
+            // Moonraker answers a refresh with 503 while a print or an update
+            // is in progress or the update manager is still starting.
+            Err(Error::HttpStatus(StatusCode::SERVICE_UNAVAILABLE, Some(_))) if refresh => {
+                Err(Error::UpdateRefreshRejected)
             }
             Err(error) => Err(error),
         }
@@ -283,6 +306,19 @@ impl Client {
         device_path: &str,
         recursive: bool,
     ) -> Result<FileList, Error> {
+        let mut list = self.file_list_with_hidden(access_code, device_path, recursive)?;
+        // Moonraker keeps thumbnails (`.thumbs`) and other housekeeping in
+        // dot-entries.
+        list.entries.retain(|entry| !entry.name.starts_with('.'));
+        Ok(list)
+    }
+
+    fn file_list_with_hidden(
+        &self,
+        access_code: Option<&str>,
+        device_path: &str,
+        recursive: bool,
+    ) -> Result<FileList, Error> {
         let device_path = normalize_device_path(device_path)?;
         let mut entries: Vec<FileEntry> =
             if recursive {
@@ -329,14 +365,11 @@ impl Client {
             return Err(Error::InvalidDevicePath);
         }
         let endpoint = format!("server/files/gcodes/{relative}");
-        let mut response = self.response_with_timeout(
-            &self.transfer_http,
-            Method::GET,
-            &endpoint,
-            &[],
-            access_code,
-            Some(self.profile.timeout),
-        )?;
+        // A request timeout is a deadline for the whole body. The client
+        // timeout instead bounds the wait for the response and for each read,
+        // so a stalled transfer fails while a large file takes as long as it
+        // needs.
+        let mut response = self.response(&self.http, Method::GET, &endpoint, &[], access_code)?;
         let label = format!("GET {endpoint}");
         let status = response.status();
         match std::io::copy(&mut response, destination) {
@@ -425,7 +458,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                return Err(Error::HttpStatus(status));
+                return Err(Error::HttpStatus(status, error_reason(response)));
             }
             StatusCode::CREATED => {}
             _ => {
@@ -447,7 +480,10 @@ impl Client {
         if envelope.error.is_some() {
             return Err(Error::Api);
         }
-        envelope.result.ok_or(Error::MissingResult)?;
+        envelope
+            .item
+            .or(envelope.result)
+            .ok_or(Error::MissingResult)?;
         Ok(metadata.len())
     }
 
@@ -482,17 +518,17 @@ impl Client {
     }
 
     pub fn job_pause(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/pause", &[], access_code)?;
+        self.post_long("printer/print/pause", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Paused)
     }
 
     pub fn job_resume(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/resume", &[], access_code)?;
+        self.post_long("printer/print/resume", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Printing)
     }
 
     pub fn job_cancel(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
-        self.post("printer/print/cancel", &[], access_code)?;
+        self.post_long("printer/print/cancel", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Idle)
     }
 
@@ -563,7 +599,7 @@ impl Client {
             gcode.push(' ');
             gcode.push(axis.letter());
         }
-        self.gcode(access_code, &gcode)?;
+        self.post_long("printer/gcode/script", &[("script", gcode)], access_code)?;
         Ok(MotionResult {
             state: MotionState::Accepted,
         })
@@ -589,10 +625,21 @@ impl Client {
             return Err(Error::InvalidJog);
         }
         parts.push(format!("F{}", delta.feedrate_mm_per_min));
-        let moved = self.gcode(access_code, &format!("G91\nG1 {}", parts.join(" ")));
-        let restored = self.gcode(access_code, "G90");
+        // Saving and restoring the G-code state leaves the positioning mode
+        // and feedrate as they were instead of forcing absolute mode.
+        let moved = self.gcode(
+            access_code,
+            &format!(
+                "SAVE_GCODE_STATE NAME=_melt_jog\nG91\nG1 {}\nRESTORE_GCODE_STATE NAME=_melt_jog",
+                parts.join(" ")
+            ),
+        );
+        // Klipper stops a script at the line it refuses, which would leave
+        // relative positioning on.
+        if matches!(moved, Err(Error::HttpStatus(..))) {
+            let _ = self.gcode(access_code, "RESTORE_GCODE_STATE NAME=_melt_jog");
+        }
         moved?;
-        restored?;
         Ok(MotionResult {
             state: MotionState::Accepted,
         })
@@ -610,8 +657,9 @@ impl Client {
             ));
         }
         let pwm = (u16::from(speed_percent) * 255 + 50) / 100;
+        let expected = self.fan_readback(access_code, f64::from(pwm) / 255.0)?;
         self.gcode(access_code, &format!("M106 S{pwm}"))?;
-        self.wait_for_fan_speed(access_code, speed_percent)?;
+        self.wait_for_fan_speed(access_code, expected)?;
         Ok(FanResult {
             fan: fan.to_owned(),
             speed_percent,
@@ -641,19 +689,36 @@ impl Client {
             .map(|_| ())
     }
 
+    fn post_long(
+        &self,
+        endpoint: &str,
+        query: &[(&str, String)],
+        access_code: Option<&str>,
+    ) -> Result<(), Error> {
+        let timeout = self.profile.timeout.max(LONG_COMMAND_TIMEOUT);
+        self.json_request_with_timeout::<Value>(
+            Method::POST,
+            endpoint,
+            query,
+            access_code,
+            Some(timeout),
+        )
+        .map(|_| ())
+    }
+
     fn remote_file_type(
         &self,
         access_code: Option<&str>,
         parent: &str,
         filename: &str,
     ) -> Result<Option<FileEntryType>, Error> {
-        match self.file_list(access_code, parent, false) {
+        match self.file_list_with_hidden(access_code, parent, false) {
             Ok(listing) => Ok(listing
                 .entries
                 .into_iter()
                 .find(|entry| entry.name == filename)
                 .map(|entry| entry.entry_type)),
-            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND)) => Ok(None),
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND, _)) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -707,7 +772,29 @@ impl Client {
         }
     }
 
-    fn wait_for_fan_speed(&self, access_code: Option<&str>, expected: u8) -> Result<(), Error> {
+    /// Klipper reports `fan.speed` after applying `max_power` and `off_below`
+    /// from the `[fan]` section, so the value a request settles at depends on
+    /// the printer's configuration.
+    fn fan_readback(&self, access_code: Option<&str>, requested: f64) -> Result<f64, Error> {
+        let payload: StatusPayload = self.json_request(
+            Method::GET,
+            "printer/objects/query",
+            &[("configfile", "settings".into())],
+            access_code,
+        )?;
+        let fan = payload
+            .status
+            .get("configfile")
+            .and_then(|configfile| configfile.get("settings")?.get("fan")?.as_object());
+        let setting = |name, default| fan.and_then(|fan| number(fan, name)).unwrap_or(default);
+        Ok(if requested < setting("off_below", 0.0) {
+            0.0
+        } else {
+            requested * setting("max_power", 1.0)
+        })
+    }
+
+    fn wait_for_fan_speed(&self, access_code: Option<&str>, expected: f64) -> Result<(), Error> {
         let deadline = Instant::now() + self.profile.timeout;
         loop {
             let objects = self.object_status_with_timeout(
@@ -719,7 +806,7 @@ impl Client {
                 .get("fan")
                 .and_then(Value::as_object)
                 .and_then(|status| number(status, "speed"))
-                .is_some_and(|speed| (speed * 100.0 - f64::from(expected)).abs() <= 1.0)
+                .is_some_and(|speed| (speed - expected).abs() <= 0.01)
             {
                 return Ok(());
             }
@@ -860,7 +947,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                return Err(Error::HttpStatus(status));
+                return Err(Error::HttpStatus(status, error_reason(response)));
             }
             _ => {}
         }
@@ -873,15 +960,7 @@ impl Client {
         }) {
             return Err(Error::Authentication);
         }
-        if let Some(error) = envelope.error {
-            let message = error.message.to_ascii_lowercase();
-            if endpoint == "machine/update/refresh"
-                && ["busy", "print", "update"]
-                    .iter()
-                    .any(|reason| message.contains(reason))
-            {
-                return Err(Error::UpdateRefreshRejected);
-            }
+        if envelope.error.is_some() {
             return Err(Error::Api);
         }
         serde_json::from_value(envelope.result.ok_or(Error::MissingResult)?)
@@ -945,7 +1024,7 @@ impl Client {
             }
             status if !status.is_success() => {
                 self.trace(TraceEvent::response("http", label).with_outcome(status.as_str()));
-                Err(Error::HttpStatus(status))
+                Err(Error::HttpStatus(status, error_reason(response)))
             }
             _ => Ok(response),
         }
@@ -1001,12 +1080,14 @@ impl Client {
 
     fn endpoint(&self, endpoint: &str) -> Url {
         let mut url = self.profile.base_url.clone();
-        let path = format!(
-            "{}/{}",
-            url.path().trim_end_matches('/'),
-            endpoint.trim_start_matches('/')
-        );
-        url.set_path(&path);
+        // `Url::set_path` keeps `%` and resolves `%2e%2e`, so a file name
+        // could be decoded into another name or climb out of its root.
+        // Appending segment by segment percent-encodes each one, `%` included.
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(endpoint.trim_start_matches('/').split('/'));
+        }
         url
     }
 }
@@ -1038,14 +1119,19 @@ fn moonraker_update_report(result: &Value) -> FirmwareUpdateReport {
         .as_deref()
         .zip(available_version.as_deref())
         .map(|(current, available)| current == available);
+    // A checkout with local commits or on another branch differs from the
+    // remote hash without being behind it, so the count decides when
+    // Moonraker reports one; older servers fall back to the hash and version.
     let commits_behind = klipper
         .get("commits_behind_count")
         .and_then(Value::as_u64)
-        .is_some_and(|count| count > 0)
-        || klipper
-            .get("commits_behind")
-            .and_then(Value::as_array)
-            .is_some_and(|commits| !commits.is_empty());
+        .map(|count| count > 0)
+        .or_else(|| {
+            klipper
+                .get("commits_behind")
+                .and_then(Value::as_array)
+                .map(|commits| !commits.is_empty())
+        });
     let invalid = klipper.get("is_valid").and_then(Value::as_bool) == Some(false)
         || klipper.get("corrupt").and_then(Value::as_bool) == Some(true);
     let warnings = klipper
@@ -1065,16 +1151,19 @@ fn moonraker_update_report(result: &Value) -> FirmwareUpdateReport {
             message: "Moonraker reports that the local Klipper updater cannot safely determine updates.",
         });
         FirmwareUpdateAvailability::Unknown
+    } else if let Some(behind) = commits_behind {
+        if behind {
+            FirmwareUpdateAvailability::Available
+        } else {
+            FirmwareUpdateAvailability::Current
+        }
     } else if hash_match.is_none() && version_match.is_none() {
         issues.push(FirmwareUpdateIssue {
             code: "incompleteUpdateData",
             message: "Moonraker did not provide enough version data to determine update availability.",
         });
         FirmwareUpdateAvailability::Unknown
-    } else if commits_behind
-        || hash_match == Some(false)
-        || (hash_match.is_none() && version_match == Some(false))
-    {
+    } else if hash_match == Some(false) || (hash_match.is_none() && version_match == Some(false)) {
         FirmwareUpdateAvailability::Available
     } else if hash_match == Some(true) || (hash_match.is_none() && version_match == Some(true)) {
         FirmwareUpdateAvailability::Current
@@ -1096,6 +1185,7 @@ fn moonraker_update_report(result: &Value) -> FirmwareUpdateReport {
             available_version: available_version.clone(),
             availability,
             required: false,
+            serial: None,
             evidence: [
                 current_version
                     .as_ref()
@@ -1147,6 +1237,45 @@ fn bounded_update_value(
     Some(value)
 }
 
+/// Reads Moonraker's `{"error": {"message": …}}` from a refused request. The
+/// body is read up to a fixed size, and a body that cannot be read or parsed
+/// only loses the reason.
+fn error_reason(response: reqwest::blocking::Response) -> Option<String> {
+    let mut body = Vec::new();
+    response
+        .take(MAX_ERROR_RESPONSE_BYTES)
+        .read_to_end(&mut body)
+        .ok()?;
+    let message = serde_json::from_slice::<Envelope>(&body)
+        .ok()?
+        .error?
+        .message;
+    bounded_reason(&message)
+}
+
+/// The text is supplied by the device and ends up in terminals and the
+/// desktop, so only its first line is kept, without control characters and
+/// up to a fixed length.
+fn bounded_reason(message: &str) -> Option<String> {
+    // Klipper's own errors arrive as the text of a Python dict,
+    // `{'error': 'WebRequestError', 'message': '…'}`, with newlines escaped.
+    let message = message
+        .strip_prefix("{'error': ")
+        .and_then(|rest| rest.split_once("'message': ")?.1.strip_suffix('}'))
+        .and_then(|quoted| quoted.strip_prefix(['\'', '"'])?.strip_suffix(['\'', '"']))
+        .unwrap_or(message);
+    let line: String = message
+        .split("\\n")
+        .next()?
+        .lines()
+        .next()?
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let (line, _) = bounded_provider_text(&line, MAX_ERROR_REASON_BYTES);
+    (!line.is_empty()).then_some(line)
+}
+
 fn map_request_error(error: reqwest::Error) -> Error {
     if error.is_timeout() {
         Error::Timeout
@@ -1162,7 +1291,7 @@ fn remaining_operation(deadline: Instant) -> Result<Duration, Error> {
         .ok_or(Error::Timeout)
 }
 
-fn transfer_timeout(profile_timeout: Duration, bytes: u64) -> Duration {
+pub(crate) fn transfer_timeout(profile_timeout: Duration, bytes: u64) -> Duration {
     let estimated_millis = bytes
         .saturating_mul(1_000)
         .div_ceil(MIN_TRANSFER_BYTES_PER_SECOND)
@@ -1193,6 +1322,9 @@ fn map_body_error(error: std::io::Error, otherwise: impl FnOnce(std::io::Error) 
 #[derive(Deserialize)]
 struct Envelope {
     result: Option<Value>,
+    /// The upload endpoint answers with the created item at the top level
+    /// instead of inside `result`.
+    item: Option<Value>,
     error: Option<ApiError>,
 }
 
@@ -1725,6 +1857,12 @@ impl Extensions {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub state: PrinterState,
+    /// The last job ran to completion (Bambu `FINISH`, Klipper `complete`).
+    /// A cancelled job reads as `Idle` too; this is what tells them apart.
+    // ponytail: one in-process bit for the completion notification, kept off
+    // the wire. Reporting how a job ended needs a job outcome model.
+    #[serde(skip)]
+    pub job_completed: bool,
     pub temperatures: Option<Temperatures>,
     pub job: Option<Job>,
     pub progress: Option<Progress>,
@@ -1993,6 +2131,9 @@ impl Status {
 
         Self {
             state,
+            job_completed: object(&status, "print_stats")
+                .and_then(|object| string(object, "state"))
+                .is_some_and(|state| state.eq_ignore_ascii_case("complete")),
             temperatures,
             job: active.then(|| map_job(&status)).flatten(),
             progress: active.then_some(progress).flatten(),
@@ -2231,11 +2372,16 @@ fn speed_percent(profile: &str) -> Option<u16> {
 }
 
 fn map_state(status: &BTreeMap<String, Value>) -> PrinterState {
-    if object(status, "webhooks")
+    match object(status, "webhooks")
         .and_then(|object| string(object, "state"))
-        .is_some_and(|state| matches!(state.to_ascii_lowercase().as_str(), "shutdown" | "error"))
+        .map(|state| state.to_ascii_lowercase())
+        .as_deref()
     {
-        return PrinterState::Error;
+        Some("shutdown" | "error") => return PrinterState::Error,
+        // Klipper is still starting. `print_stats` already answers `standby`,
+        // but nothing can be commanded yet.
+        Some("startup") => return PrinterState::Unknown,
+        _ => {}
     }
 
     match object(status, "print_stats")
@@ -2428,6 +2574,16 @@ mod tests {
     fn profile_validation_normalizes_the_moonraker_base_url() {
         let profile = Profile::new("http://printer.local/api/", false, DEFAULT_TIMEOUT).unwrap();
         assert_eq!(profile.base_url().as_str(), "http://printer.local:7125/api");
+        for (host, base_url) in [
+            ("printer.local", "http://printer.local:7125/"),
+            ("printer.local:80", "http://printer.local/"),
+            ("http://printer.local:80/api", "http://printer.local/api"),
+            ("http://[::1]", "http://[::1]:7125/"),
+            ("http://[::1]:80", "http://[::1]/"),
+        ] {
+            let profile = Profile::new(host, false, DEFAULT_TIMEOUT).unwrap();
+            assert_eq!(profile.base_url().as_str(), base_url, "{host}");
+        }
 
         for host in [
             "",
@@ -2522,6 +2678,16 @@ mod tests {
             FirmwareUpdateAvailability::Current
         );
 
+        let ahead = serde_json::json!({"version_info":{"klipper":{
+            "version":"v0.13.0-2-gabc", "remote_version":"v0.13.0",
+            "current_hash":"local", "remote_hash":"upstream", "is_valid":true,
+            "commits_behind":[], "commits_behind_count":0
+        }}});
+        assert_eq!(
+            moonraker_update_report(&ahead).availability,
+            FirmwareUpdateAvailability::Current
+        );
+
         let warned = serde_json::json!({"version_info":{"klipper":{
             "version":"v1", "remote_version":"v2",
             "is_valid":true, "warnings":["detached repository"]
@@ -2535,7 +2701,7 @@ mod tests {
     #[test]
     fn firmware_update_refresh_has_a_specific_busy_error() {
         let (host, _requests, server) = scripted_server(vec![
-            r#"{"error":{"code":409,"message":"Update refresh is busy while printing"}}"#,
+            r#"__503__{"error":{"code":503,"message":"Server is busy, cannot perform refresh"}}"#,
         ]);
         let error = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap())
             .unwrap()
@@ -2544,6 +2710,43 @@ mod tests {
 
         assert!(matches!(error, Error::UpdateRefreshRejected));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn refused_requests_carry_the_reason_klipper_gives() {
+        let (host, _requests, server) = scripted_server(vec![
+            r#"__400__{"error":{"code":400,"message":"{'error': 'WebRequestError', 'message': 'Must home axis first: 10.000 0.000 0.000 [0.000]'}","traceback":"Traceback (most recent call last)"}}"#,
+        ]);
+        let error = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap())
+            .unwrap()
+            .speed_set(None, "standard")
+            .unwrap_err();
+
+        server.join().unwrap();
+        assert!(matches!(
+            error,
+            Error::HttpStatus(StatusCode::BAD_REQUEST, Some(reason))
+                if reason == "Must home axis first: 10.000 0.000 0.000 [0.000]"
+        ));
+    }
+
+    #[test]
+    fn refusal_reasons_are_one_bounded_line_without_control_characters() {
+        for (message, reason) in [
+            ("Klippy Host not connected", "Klippy Host not connected"),
+            (
+                r#"{'error': 'WebRequestError', 'message': "Extrude below minimum temp\nSee the 'min_extrude_temp' config option for details"}"#,
+                "Extrude below minimum temp",
+            ),
+            ("  bad\x1b[31m\u{7} reply\r\nsecond line", "bad[31m reply"),
+        ] {
+            assert_eq!(bounded_reason(message).as_deref(), Some(reason));
+        }
+        assert_eq!(bounded_reason(" \n"), None);
+        assert_eq!(
+            bounded_reason(&"é".repeat(MAX_ERROR_REASON_BYTES)).map(|reason| reason.len()),
+            Some(MAX_ERROR_REASON_BYTES)
+        );
     }
 
     #[derive(Debug, Default)]
@@ -2635,6 +2838,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_completed_job_reports_completion() {
+        let (host, _requests, server) = scripted_server(vec![
+            r#"{"result":{"status":{"print_stats":{"state":"complete"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"cancelled"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"standby"}}}}"#,
+        ]);
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        for completed in [true, false, false] {
+            let status = client.status(None).unwrap();
+            assert_eq!(status.state, PrinterState::Idle);
+            assert_eq!(status.job_completed, completed);
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
     fn classifies_file_media_without_frontend_specific_rules() {
         assert_eq!(
             infer_file_media_type("cube.gcode.3mf"),
@@ -2676,6 +2896,20 @@ mod tests {
     }
 
     #[test]
+    fn klipper_that_is_still_starting_is_not_idle() {
+        let (host, _request, server) = server(
+            r#"{"result":{"status":{"webhooks":{"state":"startup","state_message":"Printer is not ready"},"print_stats":{"state":"standby"}}}}"#,
+        );
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        let status = client.status(None).unwrap();
+
+        server.join().unwrap();
+        assert_eq!(status.state, PrinterState::Unknown);
+        assert!(status.errors.is_empty());
+    }
+
+    #[test]
     fn file_requests_reject_path_traversal_before_contacting_the_printer() {
         let profile = Profile::new("http://127.0.0.1:9", false, DEFAULT_TIMEOUT).unwrap();
         let client = Client::new(profile).unwrap();
@@ -2689,6 +2923,34 @@ mod tests {
                 "{path:?}"
             );
         }
+    }
+
+    #[test]
+    fn file_paths_are_percent_encoded_per_segment() {
+        let (host, requests, server) = scripted_server(vec!["G28\n", r#"{"result":{}}"#]);
+        let base = format!("{host}/proxy");
+        let client = Client::new(Profile::new(&base, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        client
+            .download_to(None, "/50%ABS/é part#1?.gcode", &mut Vec::new())
+            .unwrap();
+        client
+            .delete_file(None, "/%2e%2e/config/printer.cfg")
+            .unwrap();
+
+        server.join().unwrap();
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .starts_with("GET /proxy/server/files/gcodes/50%25ABS/%C3%A9%20part%231%3F.gcode")
+        );
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .starts_with("DELETE /proxy/server/files/gcodes/%252e%252e/config/printer.cfg")
+        );
     }
 
     #[test]
@@ -2715,35 +2977,60 @@ mod tests {
     }
 
     #[test]
-    fn jog_restores_absolute_coordinates_after_an_accepted_move() {
-        let (host, requests, server) =
-            scripted_server(vec![r#"{"result":"ok"}"#, r#"{"result":"ok"}"#]);
+    fn file_listing_hides_dot_entries_but_upload_still_sees_them() {
+        let directory = r#"{"result":{"dirs":[{"dirname":".thumbs"},{"dirname":"models"}],"files":[{"filename":".cube.gcode","size":12}]}}"#;
+        let (host, _requests, server) = scripted_server(vec![directory, directory]);
         let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
 
-        let result = client
-            .motion_jog(
-                None,
-                JogDelta {
-                    x_millimeters: Some(1.0),
-                    feedrate_mm_per_min: 1500,
-                    ..JogDelta::default()
-                },
-            )
-            .unwrap();
+        let listing = client.file_list(None, "/", false).unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let upload = client.upload_file(None, &source, "/.cube.gcode", false);
 
         server.join().unwrap();
-        let first = requests.recv().unwrap();
-        let second = requests.recv().unwrap();
-        assert_eq!(result.state, MotionState::Accepted);
-        assert!(first.contains("script=G91%0AG1+X1.000+F1500"));
-        assert!(second.contains("script=G90"));
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].device_path, "gcodes:/models");
+        assert!(matches!(upload, Err(Error::FileAlreadyExists)));
+    }
+
+    #[test]
+    fn jog_restores_the_previous_gcode_state_even_when_the_move_is_refused() {
+        let jog = JogDelta {
+            x_millimeters: Some(1.0),
+            feedrate_mm_per_min: 1500,
+            ..JogDelta::default()
+        };
+        let (host, requests, server) = scripted_server(vec![
+            r#"{"result":"ok"}"#,
+            r#"__400__{"error":{"code":400,"message":"Must home axis first"}}"#,
+            r#"{"result":"ok"}"#,
+        ]);
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+        let accepted = client.motion_jog(None, jog).unwrap();
+        let refused = client.motion_jog(None, jog);
+
+        server.join().unwrap();
+        let script = "script=SAVE_GCODE_STATE+NAME%3D_melt_jog%0AG91%0AG1+X1.000+F1500%0ARESTORE_GCODE_STATE+NAME%3D_melt_jog ";
+        assert_eq!(accepted.state, MotionState::Accepted);
+        assert!(requests.recv().unwrap().contains(script));
+        assert!(matches!(
+            refused,
+            Err(Error::HttpStatus(StatusCode::BAD_REQUEST, _))
+        ));
+        assert!(requests.recv().unwrap().contains(script));
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .contains("script=RESTORE_GCODE_STATE+NAME%3D_melt_jog ")
+        );
     }
 
     #[test]
     fn upload_checks_the_destination_before_streaming_a_regular_file() {
         let (host, requests, server) = scripted_server(vec![
             r#"{"result":{"dirs":[],"files":[]}}"#,
-            r#"__201__{"result":{"item":{"path":"gcodes/copy.toml"}}}"#,
+            r#"__201__{"item":{"path":"copy.toml","root":"gcodes"},"print_started":false,"print_queued":false,"action":"create_file"}"#,
         ]);
         let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -2796,6 +3083,39 @@ mod tests {
     }
 
     #[test]
+    fn fan_set_confirms_the_speed_klipper_reports_for_the_fan_configuration() {
+        let config = r#"{"result":{"status":{"configfile":{"settings":{"fan":{"max_power":0.8,"off_below":0.2}}}}}}"#;
+        for (percent, command, reported) in [
+            (
+                100,
+                "script=M106+S255",
+                r#"{"result":{"status":{"fan":{"speed":0.8}}}}"#,
+            ),
+            (
+                10,
+                "script=M106+S26",
+                r#"{"result":{"status":{"fan":{"speed":0.0}}}}"#,
+            ),
+        ] {
+            let (host, requests, server) =
+                scripted_server(vec![config, r#"{"result":"ok"}"#, reported]);
+            let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+
+            let result = client.fan_set(None, "partCooling", percent).unwrap();
+
+            server.join().unwrap();
+            assert_eq!(result.speed_percent, percent);
+            assert!(
+                requests
+                    .recv()
+                    .unwrap()
+                    .starts_with("GET /printer/objects/query?configfile=settings ")
+            );
+            assert!(requests.recv().unwrap().contains(command));
+        }
+    }
+
+    #[test]
     fn confirmation_loops_do_not_start_requests_after_the_operation_deadline() {
         type ConfirmationOperation = fn(&Client) -> Result<(), Error>;
         let cases: [(&str, ConfirmationOperation); 4] = [
@@ -2816,7 +3136,7 @@ mod tests {
                 },
             ),
             (r#"{"result":{"status":{"fan":{"speed":0}}}}"#, |client| {
-                client.wait_for_fan_speed(None, 100)
+                client.wait_for_fan_speed(None, 1.0)
             }),
             (
                 r#"{"result":{"status":{"gcode_move":{"speed_factor":1}}}}"#,
@@ -2832,6 +3152,39 @@ mod tests {
 
             assert!(matches!(operation(&client), Err(Error::Timeout)));
             assert!(started.elapsed() < Duration::from_millis(120));
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn homing_and_print_control_wait_for_klipper_beyond_the_profile_timeout() {
+        type LongOperation = fn(&Client) -> Result<(), Error>;
+        let cases: [(Vec<&'static str>, LongOperation); 3] = [
+            (vec![r#"__slow__{"result":"ok"}"#], |client| {
+                client.motion_home(None, &[Axis::X]).map(|_| ())
+            }),
+            (
+                vec![
+                    r#"__slow__{"result":"ok"}"#,
+                    r#"{"result":{"status":{"print_stats":{"state":"paused"}}}}"#,
+                ],
+                |client| client.job_pause(None).map(|_| ()),
+            ),
+            (
+                vec![
+                    r#"__slow__{"result":"ok"}"#,
+                    r#"{"result":{"status":{"print_stats":{"state":"printing"}}}}"#,
+                ],
+                |client| client.job_resume(None).map(|_| ()),
+            ),
+        ];
+
+        for (bodies, operation) in cases {
+            let (host, _requests, server) = scripted_server(bodies);
+            let profile = Profile::new(&host, false, Duration::from_millis(250)).unwrap();
+            let client = Client::new(profile).unwrap();
+
+            operation(&client).unwrap();
             server.join().unwrap();
         }
     }
@@ -2901,6 +3254,25 @@ mod tests {
         upload_server.join().unwrap();
     }
 
+    #[test]
+    fn download_outlasting_the_timeout_succeeds_while_data_keeps_arriving() {
+        const CHUNK: &[u8] = &[b'G'; 64];
+        let (host, server) = trickling_server(CHUNK, 6, Duration::from_millis(100));
+        let profile = Profile::new(&host, false, Duration::from_millis(400)).unwrap();
+        let client = Client::new(profile).unwrap();
+        let mut destination = Vec::new();
+        let started = Instant::now();
+
+        let bytes = client
+            .download_to(None, "/cube.gcode", &mut destination)
+            .unwrap();
+
+        server.join().unwrap();
+        assert!(started.elapsed() > Duration::from_millis(400));
+        assert_eq!(bytes, 6 * 64);
+        assert_eq!(destination, CHUNK.repeat(6));
+    }
+
     fn stalling_server() -> (String, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -2925,6 +3297,32 @@ mod tests {
             .unwrap();
             stream.flush().unwrap();
             thread::sleep(Duration::from_millis(100));
+        });
+        (host, server)
+    }
+
+    fn trickling_server(
+        chunk: &'static [u8],
+        chunks: usize,
+        gap: Duration,
+    ) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                chunk.len() * chunks
+            )
+            .unwrap();
+            for _ in 0..chunks {
+                thread::sleep(gap);
+                stream.write_all(chunk).unwrap();
+                stream.flush().unwrap();
+            }
         });
         (host, server)
     }
@@ -2997,9 +3395,18 @@ mod tests {
         let (sender, requests) = std::sync::mpsc::channel();
         let server = thread::spawn(move || {
             for body in bodies {
-                let (status, body) = body
-                    .strip_prefix("__201__")
-                    .map_or(("200 OK", body), |body| ("201 Created", body));
+                let (status, body) = ["201 Created", "400 Bad Request", "503 Service Unavailable"]
+                    .into_iter()
+                    .find_map(|status| {
+                        let body = body.strip_prefix(&format!("__{}__", &status[..3]))?;
+                        Some((status, body))
+                    })
+                    .unwrap_or(("200 OK", body));
+                let (delay, body) = body
+                    .strip_prefix("__slow__")
+                    .map_or((Duration::ZERO, body), |body| {
+                        (Duration::from_millis(400), body)
+                    });
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = Vec::new();
                 let mut chunk = [0; 1024];
@@ -3025,6 +3432,7 @@ mod tests {
                     request.extend_from_slice(&chunk[..read]);
                 }
                 sender.send(String::from_utf8(request).unwrap()).unwrap();
+                thread::sleep(delay);
                 write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

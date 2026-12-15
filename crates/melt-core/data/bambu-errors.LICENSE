@@ -1,5 +1,5 @@
 HMS/print-error messages and model-aware wiki paths are generated from
-https://github.com/greghesp/ha-bambulab/tree/0e027ff135a6d9265cb756d3e246747954c76722/custom_components/bambu_lab/pybambu/hms_error_text
+https://github.com/greghesp/ha-bambulab/tree/c4461a7a742bce427309c82a93f782ca10d03440/custom_components/bambu_lab/pybambu/hms_error_text
 by scripts/update_bambu_errors.py. Model variants are preserved.
 
 MIT License

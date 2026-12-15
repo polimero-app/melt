@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 use time::{Date, Month, OffsetDateTime, Time, format_description::well_known::Rfc3339};
 
+use super::{AmsSlot, package::MAX_PROJECT_FILAMENTS};
 use super::{
     AuthorizationMode, BedLevelingSupport, CanonicalModel, FirmwareInventory, MQTT_USERNAME,
     MappingStatus, MqttTopics, PrintStage, PrintStageEvent, Profile, RuntimeCapabilities,
@@ -48,6 +49,14 @@ const FILE_ROOT: &str = "sdcard";
 const MAX_MQTT_PACKET_SIZE: usize = 8 << 20;
 const MAX_FTP_REPLY_SIZE: usize = 64 << 10;
 const MAX_FTP_LISTING_SIZE: u64 = 8 << 20;
+const FTP_LISTING_CLOCK_SKEW: time::Duration = time::Duration::DAY;
+// ponytail: fixed wait. A refusing FTP service greets at once; only a port
+// that speaks TLS after all stays silent for the whole of it.
+const FTP_CLEARTEXT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// An upload's stall and completion waits last at least this many command
+/// timeouts (a minute by default): storage pauses mid-file for longer than a
+/// command takes, and the final reply can trail the last byte by 30 s.
+const FTP_TRANSFER_TIMEOUT_FACTOR: u32 = 6;
 const MAX_LIST_DEPTH: u8 = 32;
 const MAX_LIST_ENTRIES: usize = 50_000;
 const PUSHALL_INTERVAL: Duration = Duration::from_secs(3);
@@ -105,6 +114,10 @@ pub enum Error {
     DirectoryDestination,
     #[error("Bambu file transfer failed")]
     FileTransfer,
+    #[error(
+        "Bambu printer file service is busy or out of connections; retry later, or restart the printer if it keeps refusing"
+    )]
+    FileServiceBusy,
     #[error("Bambu does not support {0}")]
     Unsupported(&'static str),
     #[error("invalid Bambu temperature target")]
@@ -168,7 +181,7 @@ pub struct JobStartOptions {
     pub timelapse: bool,
     pub use_ams: bool,
     pub ams_mapping: Vec<i32>,
-    pub ams_mapping2: Vec<i32>,
+    pub ams_mapping2: Vec<AmsSlot>,
     pub nozzle_mapping: Vec<i32>,
     pub nozzle_offset_calibration: bool,
 }
@@ -688,7 +701,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
         device_path: &str,
-        options: JobStartOptions,
+        mut options: JobStartOptions,
     ) -> Result<JobResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::PrintStart)?;
         let transport = self.ensure_storage_transport(access_code, fingerprint)?;
@@ -697,6 +710,7 @@ impl Client {
             return Err(Error::InvalidDevicePath);
         }
         validate_job_options(&self.profile, &options)?;
+        address_spool_holder(&self.profile, &mut options);
         if self.storage_transport() != super::StorageTransport::Tunnel6000 {
             let mut ftp = FtpsConnection::open(&self.profile, access_code, fingerprint)?;
             storage = ftp.resolve_mount(storage)?.0;
@@ -750,8 +764,9 @@ impl Client {
             && mapping.status == MappingStatus::Exact
             && !mapping.ams_mapping.is_empty()
         {
-            options.use_ams = true;
+            options.use_ams = mapping.use_ams;
             options.ams_mapping.clone_from(&mapping.ams_mapping);
+            options.ams_mapping2.clone_from(&mapping.ams_mapping2);
             if options.nozzle_mapping.is_empty() {
                 options.nozzle_mapping.clone_from(&mapping.nozzle_mapping);
             }
@@ -818,7 +833,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "pause", PrinterState::Paused)
+        self.job_control(access_code, fingerprint, "pause", &[PrinterState::Paused])
     }
 
     pub fn job_resume(
@@ -826,7 +841,12 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "resume", PrinterState::Printing)
+        self.job_control(
+            access_code,
+            fingerprint,
+            "resume",
+            &[PrinterState::Printing],
+        )
     }
 
     pub fn job_cancel(
@@ -834,7 +854,15 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<JobResult, Error> {
-        self.job_control(access_code, fingerprint, "stop", PrinterState::Idle)
+        // A stopped job rests in `FAILED`, which reads as `Idle` unless the
+        // printer reports an error for it: a stop during bed levelling can
+        // leave one. Either way the job has ended.
+        self.job_control(
+            access_code,
+            fingerprint,
+            "stop",
+            &[PrinterState::Idle, PrinterState::Error],
+        )
     }
 
     /// Stops the printer and waits for the report that proves it was accepted.
@@ -992,23 +1020,17 @@ impl Client {
         })
     }
 
+    /// Runs the full homing sequence whatever subset is requested. Bambu
+    /// Studio never homes Y or Z alone, and Bambuddy reports a lone `G28 Z`
+    /// driving the bed into an unparked toolhead on H2 and X1 printers.
     pub fn motion_home(
         &self,
         access_code: Option<&str>,
         fingerprint: Option<&str>,
-        axes: &[crate::moonraker::Axis],
+        _axes: &[crate::moonraker::Axis],
     ) -> Result<MotionResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::Motion)?;
-        let mut command = String::from("G28");
-        for axis in axes {
-            command.push(' ');
-            command.push(match axis {
-                crate::moonraker::Axis::X => 'X',
-                crate::moonraker::Axis::Y => 'Y',
-                crate::moonraker::Axis::Z => 'Z',
-            });
-        }
-        self.command_accepted(access_code, fingerprint, gcode_payload(&command))
+        self.command_accepted(access_code, fingerprint, gcode_payload("G28"))
     }
 
     pub fn motion_jog(
@@ -1036,7 +1058,7 @@ impl Client {
         self.command_accepted(
             access_code,
             fingerprint,
-            gcode_payload(&format!("G91\nG1 {}\nG90", movement.join(" "))),
+            gcode_payload(&jog_gcode(&movement.join(" "))),
         )
     }
 
@@ -1426,7 +1448,7 @@ impl Client {
                 return Err(Error::FileAlreadyExists);
             }
             let mut source = File::open(source).map_err(|_| Error::LocalIo)?;
-            ftp.upload(&path, &mut source)
+            ftp.upload(&path, &mut source, metadata.len())
         })();
         ftp.quit();
         self.trace_ftps("STOR", &path, result.as_ref().err());
@@ -1480,7 +1502,7 @@ impl Client {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
         command: &str,
-        state: PrinterState,
+        states: &[PrinterState],
     ) -> Result<JobResult, Error> {
         self.authorize_mutation(access_code, fingerprint, MutationClass::PrintControl)?;
         let payload = json!({
@@ -1491,7 +1513,7 @@ impl Client {
         })
         .to_string();
         let report = self.exchange(access_code, fingerprint, payload, |report| {
-            report_state_is(report, &[state])
+            report_state_is(report, states)
         })?;
         Ok(JobResult {
             state: self.parse_status(&report)?.state,
@@ -2672,11 +2694,21 @@ fn set_fan_payload(index: u8, speed_percent: u8) -> String {
             "sequence_id": next_sequence_id(),
             "command": "set_fan",
             "fan_index": index,
-            // New-protocol reports and commands use tenths of a percent.
-            "speed": u16::from(speed_percent) * 10,
+            // A whole percentage, as Bambu Studio sends it (0-100).
+            "speed": speed_percent,
         }
     })
     .to_string()
+}
+
+/// Wraps a relative move in Bambu Studio's manual-move guards: save the
+/// soft-endstop state, enable the endstops on every axis, save the reference
+/// mode, move, then restore both. The guard lines are Studio's own text,
+/// trailing spaces included.
+fn jog_gcode(movement: &str) -> String {
+    format!(
+        "M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 {movement}\nM1002 pop_ref_mode\nM211 R"
+    )
 }
 
 /// Chooses the command for the fan protocol this firmware actually reports.
@@ -2734,13 +2766,17 @@ fn validate_temperature_control(
             "requested temperature is telemetry only",
         ));
     }
-    if control
-        .minimum_celsius
-        .is_some_and(|minimum| target_celsius < minimum)
-        || control
-            .maximum_celsius
-            .is_some_and(|maximum| target_celsius > maximum)
-    {
+    // The printer's own range, reported or seeded for the exact model, is the
+    // limit whether it is tighter or wider than the fixed caps. Those only
+    // stand in for a bound the printer does not give.
+    let minimum = control.minimum_celsius.unwrap_or(0.0);
+    let maximum = control.maximum_celsius.unwrap_or(match control.kind {
+        TemperatureKind::Nozzle => 300.0,
+        TemperatureKind::Bed | TemperatureKind::Chamber => 120.0,
+    });
+    // Zero switches the heater off, so no range may refuse it. Bambu Studio
+    // exempts zero from the same minimum.
+    if target_celsius != 0.0 && !(minimum..=maximum).contains(&target_celsius) {
         return Err(Error::InvalidTemperatureTarget);
     }
     Ok(())
@@ -2812,16 +2848,31 @@ fn job_start_payload(
         );
         print.insert("md5".into(), Value::String(String::new()));
         print.insert("ams_mapping".into(), json!(options.ams_mapping));
-        print.insert("ams_mapping2".into(), json!(options.ams_mapping2));
+        print.insert(
+            "ams_mapping2".into(),
+            options
+                .ams_mapping2
+                .iter()
+                .map(|slot| json!({"ams_id": slot.ams_id, "slot_id": slot.slot_id}))
+                .collect(),
+        );
         if !options.nozzle_mapping.is_empty() {
             print.insert("nozzle_mapping".into(), json!(options.nozzle_mapping));
         }
-        print.insert("auto_bed_leveling".into(), Value::from(0));
+        // Each calibration boolean above is paired with an integer that
+        // newer printers decide from: 1 runs the calibration and 0 skips it.
+        print.insert(
+            "auto_bed_leveling".into(),
+            Value::from(u8::from(!options.skip_leveling)),
+        );
         print.insert(
             "nozzle_offset_cali".into(),
             Value::from(u8::from(options.nozzle_offset_calibration)),
         );
-        print.insert("extrude_cali_flag".into(), Value::from(0));
+        print.insert(
+            "extrude_cali_flag".into(),
+            Value::from(u8::from(options.flow_calibration)),
+        );
     } else {
         print.insert("param".into(), Value::String(path.into()));
         print.insert(
@@ -2846,15 +2897,20 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
         || options.bed_type.as_ref().is_some_and(|value| {
             value.is_empty() || value.len() > 64 || value.chars().any(char::is_control)
         })
+        // Spool holders (254 and 255) are named only in `ams_mapping2`, and a
+        // print fed from them alone keeps `use_ams` off.
         || (!options.use_ams
-            && (!options.ams_mapping.is_empty() || !options.ams_mapping2.is_empty()))
-        || [
-            &options.ams_mapping,
-            &options.ams_mapping2,
-            &options.nozzle_mapping,
-        ]
-        .into_iter()
-        .any(|mapping| mapping.len() > 16 || mapping.iter().any(|slot| !(-1..=255).contains(slot)))
+            && (options.ams_mapping.iter().any(|tray| *tray >= 0)
+                || options.ams_mapping2.iter().any(|slot| slot.ams_id < 254)))
+        || options.ams_mapping.len() > MAX_PROJECT_FILAMENTS as usize
+        || options.ams_mapping.iter().any(|tray| !(-1..254).contains(tray))
+        || options.nozzle_mapping.len() > MAX_PROJECT_FILAMENTS as usize
+        || options
+            .nozzle_mapping
+            .iter()
+            .any(|nozzle| !(-1..=255).contains(nozzle))
+        || (!options.ams_mapping2.is_empty()
+            && options.ams_mapping2.len() != options.ams_mapping.len())
     {
         return Err(Error::Unsupported("requested print options"));
     }
@@ -2866,6 +2922,18 @@ fn validate_job_options(profile: &Profile, options: &JobStartOptions) -> Result<
         ));
     }
     Ok(())
+}
+
+/// A single-extruder printer reports its spool holder as tray 254 but is
+/// addressed as 255, the id Bambu Studio gives a legacy `vt_tray`.
+fn address_spool_holder(profile: &Profile, options: &mut JobStartOptions) {
+    if profile.default_capabilities().extruder_count == Some(1) {
+        for slot in &mut options.ams_mapping2 {
+            if slot.ams_id == 254 {
+                slot.ams_id = 255;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3137,19 +3205,27 @@ fn parse_status_value_with_capabilities(
         .and_then(|job| job.get("job_state"))
         .and_then(Value::as_str)
         .or_else(|| print.get("gcode_state").and_then(Value::as_str));
+    let model = capabilities.identity.canonical;
+    let print_error = reported_print_error(print, reported_state == Some("FAILED"), model);
     let state = match reported_state {
         Some("IDLE" | "FINISH") => PrinterState::Idle,
         Some("PRINTING" | "PREPARE" | "RUNNING" | "SLICING") => PrinterState::Printing,
         // Firmware reports PAUSE; PAUSED is accepted for third-party stacks.
         Some("PAUSE" | "PAUSED") => PrinterState::Paused,
-        Some("FAILED") => PrinterState::Error,
+        // A job that did not complete rests in FAILED until the next one
+        // starts, whether it failed or was stopped. It is a fault only while
+        // the printer still reports an error for it.
+        Some("FAILED") if print_error.is_some() => PrinterState::Error,
+        Some("FAILED") => PrinterState::Idle,
         Some(_) => PrinterState::Unknown,
         None => return Err(Error::InvalidResponse),
     };
-    let nozzle = heater(print, "nozzle_temper", "nozzle_target_temper")
+    let nozzle = active_nozzle_temperature(print)
+        .or_else(|| heater(print, "nozzle_temper", "nozzle_target_temper"))
         .or_else(|| primary_nozzle_temperature(print));
     let bed = bed_temperature(print);
-    let chamber = chamber_temperature(print);
+    let effective_print = capabilities.effective_print(print);
+    let chamber = chamber_temperature(&effective_print);
     let temperatures =
         (nozzle.is_some() || bed.is_some() || chamber.is_some()).then_some(Temperatures {
             nozzle,
@@ -3189,12 +3265,10 @@ fn parse_status_value_with_capabilities(
         id: synthetic_job_id(print, &name),
         name,
     });
-    let model = capabilities.identity.canonical;
     let hms = super::hms::events(print, model);
-    let errors = status_errors(print, state, &hms, model);
+    let errors = status_errors(print, state, print_error, &hms);
     let fans = status_fans(print);
     let lights = lights(report);
-    let effective_print = capabilities.effective_print(print);
     let (controls, airduct_fans) =
         control_inventory(&effective_print, &temperatures, &fans, &lights);
     let extension = BambuExtension {
@@ -3214,7 +3288,10 @@ fn parse_status_value_with_capabilities(
         reported_ip: reported_ip(print),
         hms,
         airduct_fans,
-        active_extruder: active_extruder(print),
+        active_extruder: print
+            .get("device")
+            .and_then(|device| device.get("extruder"))
+            .and_then(active_extruder_id),
         airduct: airduct(print, model),
         hotend_rack: hotend_rack(print),
         extrusion_command: ["cfg", "fun", "aux", "stat"]
@@ -3223,6 +3300,7 @@ fn parse_status_value_with_capabilities(
     };
     Ok(Status {
         state,
+        job_completed: reported_state == Some("FINISH"),
         temperatures,
         job,
         progress,
@@ -3246,20 +3324,20 @@ fn parse_status_value_with_capabilities(
     })
 }
 
+/// Studio's count: `state` bits 0-3, never above two, and one on a
+/// nozzle-rack printer, whose firmware over-reports it. `info` may list more
+/// entries than that, so its length decides nothing.
 fn observed_extruder_count(print: &Map<String, Value>) -> Option<u8> {
-    print
-        .get("device")?
-        .get("extruder")?
-        .get("info")?
-        .as_array()?
-        .len()
-        .try_into()
-        .ok()
-}
-
-fn active_extruder(print: &Map<String, Value>) -> Option<u8> {
     let state = integer(print.get("device")?.get("extruder")?.get("state"))?;
-    u8::try_from((state >> 4) & 0xf).ok()
+    let state = u32::try_from(state).ok()?;
+    // ponytail: counts the external inputs in this report, where Studio
+    // counts every distinct one it has seen since connecting.
+    let rack = print
+        .get("vir_slot")
+        .and_then(Value::as_array)
+        .is_some_and(|inputs| inputs.len() > 2);
+    let count = if rack { 1 } else { (state & 0xf).min(2) };
+    u8::try_from(count).ok().filter(|count| *count > 0)
 }
 
 /// Bambu Studio reads `fun` as a hexadecimal feature bitmap.
@@ -3396,6 +3474,19 @@ fn usable_reported_ip(address: Ipv4Addr) -> bool {
         && address != Ipv4Addr::BROADCAST
 }
 
+/// Dual-nozzle firmware keeps publishing the flat `nozzle_temper` pair, but it
+/// does not follow the nozzle in use, so a report listing several extruders
+/// reads the active `device.extruder.info` entry instead. Single-extruder
+/// reports keep the flat pair, which also carries fractional readings.
+fn active_nozzle_temperature(print: &Map<String, Value>) -> Option<Temperature> {
+    let extruder = print.get("device")?.get("extruder")?;
+    if extruder.get("info")?.as_array()?.len() < 2 {
+        return None;
+    }
+    let entry = active_extruder(extruder)?;
+    packed_temperature(integer(entry.get("temp"))?)
+}
+
 fn primary_nozzle_temperature(print: &Map<String, Value>) -> Option<Temperature> {
     let entries = print
         .get("device")?
@@ -3419,9 +3510,19 @@ fn bed_temperature(print: &Map<String, Value>) -> Option<Temperature> {
 /// Chamber readings move between firmware generations: X1-class printers report
 /// a flat `chamber_temper`, while H2-class printers expose the chamber
 /// temperature controller at `device.ctc.info.temp`.
+///
+/// Printers without a chamber sensor publish a fixed filler in
+/// `chamber_temper`, so the reading is dropped where Bambu Studio's
+/// `SupportChamberTempDisplay` hides it: `support_chamber_temp_display` when
+/// stated, else `support_chamber`. Reports do not carry these keys; they come
+/// from the model defaults, and a printer that states neither keeps its value.
 // ponytail: two known layouts, not a recursive key search. Add another arm if a
 // model reports the chamber somewhere else.
 fn chamber_temperature(print: &Map<String, Value>) -> Option<Temperature> {
+    let stated = |key| print.get(key).and_then(Value::as_bool);
+    if stated("support_chamber_temp_display").or_else(|| stated("support_chamber")) == Some(false) {
+        return None;
+    }
     if let Some(current_celsius) = number(print.get("chamber_temper")) {
         return Some(Temperature {
             current_celsius,
@@ -3452,17 +3553,11 @@ fn heater(print: &Map<String, Value>, current: &str, target: &str) -> Option<Tem
 fn status_errors(
     print: &Map<String, Value>,
     state: PrinterState,
+    print_error: Option<(String, super::error_catalogue::Description)>,
     hms: &[crate::moonraker::HmsEvent],
-    model: super::CanonicalModel,
 ) -> Vec<StatusError> {
     let mut errors = Vec::new();
-    if let Some(value) = integer(print.get("mc_print_error_code"))
-        .or_else(|| integer(print.get("print_error")))
-        .filter(|value| *value != 0)
-    {
-        let raw_code = format!("{value:08X}");
-        let description =
-            super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
+    if let Some((raw_code, description)) = print_error {
         errors.push(StatusError {
             code: "printer_error",
             message: description
@@ -3490,6 +3585,8 @@ fn status_errors(
             recoverable: None,
         });
     }
+    // Every error state this parser produces now carries its print error.
+    // Kept so that an error state can never be shown without an explanation.
     if errors.is_empty() && state == PrinterState::Error {
         errors.push(StatusError {
             code: "printer_error",
@@ -3502,6 +3599,41 @@ fn status_errors(
         });
     }
     errors
+}
+
+/// The active print error. `print_error` is the field Bambu Studio shows;
+/// firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so a
+/// zero in either field means "none here", not "no error".
+fn print_error_code(print: &Map<String, Value>) -> Option<i64> {
+    ["print_error", "mc_print_error_code"]
+        .into_iter()
+        .filter_map(|field| integer(print.get(field)))
+        .find(|code| *code != 0)
+}
+
+/// "The task was canceled." and "Printing was cancelled.": how a job ended at
+/// the user's request, not a printer fault.
+const USER_CANCEL_CODES: [i64; 2] = [0x0300_400C, 0x0500_400E];
+
+/// The print error worth showing, with its catalogue description. A
+/// user-cancel code says how the job ended and a code the catalogue lists with
+/// blank text is vendor-internal, so neither is a fault. A job at rest in
+/// `FAILED` keeps its reason in `fail_reason` after `print_error` returns to
+/// zero; a running job is not judged by a reason left from an earlier one.
+fn reported_print_error(
+    print: &Map<String, Value>,
+    failed: bool,
+    model: super::CanonicalModel,
+) -> Option<(String, super::error_catalogue::Description)> {
+    let code = print_error_code(print)
+        .or_else(|| integer(print.get("fail_reason")).filter(|code| failed && *code != 0))?;
+    if USER_CANCEL_CODES.contains(&code) {
+        return None;
+    }
+    let raw_code = format!("{code:08X}");
+    let description =
+        super::error_catalogue::describe(super::error_catalogue::Kind::Print, &raw_code, model);
+    (!description.internal).then_some((raw_code, description))
 }
 
 fn status_fans(print: &Map<String, Value>) -> BTreeMap<String, u8> {
@@ -3730,10 +3862,13 @@ fn airduct_fan_controls(print: &Map<String, Value>) -> Option<BTreeMap<String, F
         let part_id = (packed_id >> 4) & 0xff;
         let kind = fan_kind(part_id);
         let key = fan_key(part_id);
-        let state = integer(part.get("state")).map(normalize_airduct_percent);
+        // Bambu Studio reads only the low byte of `state` as the percentage.
+        // What the upper bits carry is not established, so they are dropped
+        // rather than interpreted.
+        let state = integer(part.get("state")).map(|state| normalize_airduct_percent(state & 0xff));
         let range = integer(part.get("range"))
             .and_then(|range| u32::try_from(range).ok())
-            .unwrap_or(1000 << 16);
+            .unwrap_or(100 << 16);
         let minimum = normalize_airduct_percent(i64::from(range & 0xffff));
         let maximum = normalize_airduct_percent(i64::from(range >> 16));
         let mode = match &mode_rules {
@@ -3776,8 +3911,7 @@ fn encoded_fan_ids(value: Option<&Value>) -> Vec<i64> {
 }
 
 fn normalize_airduct_percent(value: i64) -> u8 {
-    let percent = if value > 100 { value / 10 } else { value };
-    percent.clamp(0, 100).try_into().unwrap_or_default()
+    value.clamp(0, 100).try_into().unwrap_or_default()
 }
 
 fn fan_kind(id: i64) -> FanKind {
@@ -3969,7 +4103,7 @@ fn stage(print: &Map<String, Value>, state: PrinterState) -> Option<&'static str
         47 => Some("bed_leveling_phase_1"),
         48 => Some("bed_leveling_phase_2"),
         49 => Some("heating_chamber"),
-        50 => Some("cooling_heatbed"),
+        50 => Some("adjusting_heatbed_temperature"),
         51 => Some("printing_calibration_lines"),
         52 => Some("checking_material"),
         53 => Some("calibrating_live_view_camera"),
@@ -3986,7 +4120,16 @@ fn stage(print: &Map<String, Value>, state: PrinterState) -> Option<&'static str
         64 => Some("preparing_hotend"),
         65 => Some("calibrating_nozzle_clumping_detection"),
         66 => Some("purifying_chamber_air"),
-        74 => Some("preparing"),
+        67 => Some("measuring_rotary_attachment"),
+        68 => Some("moving_toolhead_above_purge_chute"),
+        69 => Some("cooling_nozzle"),
+        70 => Some("moving_toolhead_to_heatbed_center"),
+        71 => Some("active_arc_fitting"),
+        72 => Some("detecting_hotend_type"),
+        73 => Some("detecting_build_plate_alignment"),
+        74 => Some("detecting_heatbed_surface_foreign_objects"),
+        75 => Some("detecting_heatbed_underside_foreign_objects"),
+        76 => Some("pre_extruding"),
         77 => Some("preparing_ams"),
         _ => None,
     }
@@ -4104,9 +4247,11 @@ fn drying_status(code: u64) -> DryingStatus {
 }
 
 /// Bambuddy's rule: `dry_time` reads 0 through the closing cooling phase, so
-/// the phase also counts. HeatOutOfControl is never "expected heat".
+/// the phase also counts. HeatOutOfControl is never "expected heat". A
+/// countdown under an explicit Off phase is parked, not running: the unit
+/// accepted a start and never heated, and its timer stays where it was set.
 fn unit_drying_active(minutes: Option<u32>, status: DryingStatus) -> bool {
-    minutes.is_some()
+    (minutes.is_some() && status != DryingStatus::Off)
         || matches!(
             status,
             DryingStatus::Checking | DryingStatus::Drying | DryingStatus::Cooling
@@ -4147,8 +4292,14 @@ fn stop_is_noop(drying: &AmsDrying) -> bool {
     drying.status == DryingStatus::Off && drying.minutes_remaining.is_none()
 }
 
-/// Only heater-equipped units (AMS 2 Pro, AMS HT) report `dry_time`.
+/// Only the AMS 2 Pro and AMS HT have a heater. The classic AMS (type 1) and
+/// the AMS Lite (types 2 and 5) still publish `dry_time: 0`, so a unit whose
+/// `info` names one of those gets no block. A unit that does not name its
+/// type keeps the block its `dry_time` implies.
 fn ams_drying(unit: &Value, remote_dry: bool) -> Option<AmsDrying> {
+    if matches!(ams_type(unit), Some(1 | 2 | 5)) {
+        return None;
+    }
     let minutes = integer(unit.get("dry_time"))?;
     let minutes_remaining = u32::try_from(minutes).ok().filter(|value| *value > 0);
     let status = string(unit.get("info"))
@@ -4271,8 +4422,9 @@ fn drying_payload(ams_id: u32, start: Option<(u16, u16, &str)>) -> String {
     .to_string()
 }
 
-/// Start is proven once the unit leaves Off (Checking counts); stop once it is
-/// neither checking nor drying and has no time left.
+/// Start is proven once the unit reports Checking or Drying. A countdown alone
+/// is not proof, because a unit can hold one without ever heating. Stop is
+/// proven once it is neither checking nor drying and has no time left.
 fn drying_reached(report: &Value, ams_id: u32, start: bool) -> bool {
     let Some(unit) = report
         .pointer("/print/ams/ams")
@@ -4290,7 +4442,7 @@ fn drying_reached(report: &Value, ams_id: u32, start: bool) -> bool {
     };
     let running = matches!(drying.status, DryingStatus::Checking | DryingStatus::Drying);
     if start {
-        running || drying.minutes_remaining.is_some()
+        running
     } else {
         !running && drying.minutes_remaining.is_none()
     }
@@ -4327,28 +4479,37 @@ fn ams_data(print: &Map<String, Value>) -> Option<AmsData> {
     })
 }
 
+/// `state` bits 4–7 name the active extruder.
+fn active_extruder_id(extruder: &Value) -> Option<u8> {
+    let state = u32::try_from(integer(extruder.get("state"))?).ok()?;
+    u8::try_from((state >> 4) & 0xf).ok()
+}
+
+/// Exactly one `info` entry must carry the active id.
+fn active_extruder(extruder: &Value) -> Option<&Value> {
+    let active_id = i64::from(active_extruder_id(extruder)?);
+    let mut matches = extruder
+        .get("info")?
+        .as_array()?
+        .iter()
+        .filter(|entry| integer(entry.get("id")) == Some(active_id));
+    let entry = matches.next()?;
+    matches.next().is_none().then_some(entry)
+}
+
 fn active_filament(print: &Map<String, Value>, units: &[AmsUnit]) -> Option<ActiveFilament> {
     if let Some(extruder) = print
         .get("device")
         .and_then(|device| device.get("extruder"))
     {
         let entries = extruder.get("info").and_then(Value::as_array);
-        if let Some(state) = extruder.get("state") {
-            let state = u32::try_from(integer(Some(state))?).ok()?;
-            let entries = entries?;
-            let active_id = i64::from((state >> 4) & 0xf);
-            let mut matches = entries
-                .iter()
-                .filter(|entry| integer(entry.get("id")) == Some(active_id));
-            let entry = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+        if extruder.get("state").is_some() {
+            let entry = active_extruder(extruder)?;
             if let Some(snow) = entry.get("snow") {
                 let snow = u16::try_from(integer(Some(snow))?).ok()?;
-                return active_from_snow(print, units, state, snow);
+                return active_from_snow(print, units, snow);
             }
-            if entries.iter().any(|entry| entry.get("snow").is_some()) {
+            if entries?.iter().any(|entry| entry.get("snow").is_some()) {
                 return None;
             }
         } else if entries
@@ -4370,18 +4531,18 @@ fn active_filament(print: &Map<String, Value>, units: &[AmsUnit]) -> Option<Acti
 fn active_from_snow(
     print: &Map<String, Value>,
     units: &[AmsUnit],
-    state: u32,
     snow: u16,
 ) -> Option<ActiveFilament> {
-    if snow == u16::MAX {
-        // Studio clears 0xffff only for a single extruder. Do not apply that
-        // sentinel universally or resurrect a retained legacy selection.
-        return (state & 0xf == 1).then_some(ActiveFilament::None);
+    if snow & 0xff == 0xff {
+        // Studio clears a 0xff slot byte, whatever the unit byte, only for a
+        // single extruder. Do not apply that sentinel universally or
+        // resurrect a retained legacy selection.
+        return (observed_extruder_count(print) == Some(1)).then_some(ActiveFilament::None);
     }
     let unit_id = i64::from(snow >> 8);
     let slot = i64::from(snow & 0xff);
     if unit_id >= 254 {
-        return (slot != 255).then_some(ActiveFilament::External {
+        return Some(ActiveFilament::External {
             unit_id: Some(unit_id.try_into().ok()?),
         });
     }
@@ -4400,6 +4561,8 @@ fn active_from_snow(
     let kind = raw_unit.and_then(ams_type);
     match (unit_id, slot, kind) {
         (0..=253, 0..=3, Some(5))
+        | (0..=253, 0..=8, Some(6))
+        | (0..=253, 0..=6, Some(7))
         | (0..=3, 0..=3, None | Some(1..=3))
         | (128..=152, 0, None | Some(4)) => {}
         _ => return None,
@@ -4415,14 +4578,19 @@ fn active_from_snow(
 }
 
 fn ams_unit(unit: &Value, remote_dry: bool, presence_bits: Option<u64>) -> AmsUnit {
-    let humidity = integer(unit.get("humidity")).and_then(ams_humidity);
+    // The AMS Lite (types 2 and 5) has no humidity sensor. It publishes the
+    // driest ordinal level and a raw value of 0 as filler, not a measurement.
+    let lite = matches!(ams_type(unit), Some(2 | 5));
+    let humidity = integer(unit.get("humidity"))
+        .and_then(ams_humidity)
+        .filter(|_| !lite);
     let mut parsed = AmsUnit {
         id: integer(unit.get("id"))
             .and_then(|value| value.try_into().ok())
             .unwrap_or_default(),
-        kind: string(unit.get("ams_type")).filter(|value| !value.is_empty()),
+        kind: ams_kind(unit),
         humidity_percent: number(unit.get("humidity_raw"))
-            .filter(|value| (0.0..=100.0).contains(value)),
+            .filter(|value| !lite && (0.0..=100.0).contains(value)),
         humidity_index: humidity.map(|(index, _)| index),
         humidity_range: None,
         humidity_level: humidity.map(|(_, level)| level),
@@ -4569,13 +4737,21 @@ fn canonical_tray_index(unit: &Value, tray: &Value) -> Option<i32> {
     ams_slot_index(unit_id, slot, ams_type(unit))
 }
 
+/// Studio numbers AMS 3H (type 6) trays from 28 and AMS 3P (type 7) trays
+/// from 37, whatever the unit id. Nine and seven slots are the hotend counts
+/// of the H3C and P3C profiles; anything past them stays unknown.
 fn ams_slot_index(unit_id: i64, slot: i64, kind: Option<u8>) -> Option<i32> {
-    let index = if kind == Some(5) && (0..4).contains(&slot) {
-        24 + slot
-    } else if unit_id >= 128 {
-        unit_id
-    } else {
-        unit_id.checked_mul(4)?.checked_add(slot)?
+    let index = match kind {
+        Some(5) if (0..4).contains(&slot) => 24 + slot,
+        Some(6) if (0..9).contains(&slot) => 28 + slot,
+        Some(7) if (0..7).contains(&slot) => 37 + slot,
+        Some(6 | 7) => return None,
+        _ if unit_id >= 128 => unit_id,
+        // An untyped unit numbered 32 or above would land on an AMS HT id.
+        _ => unit_id
+            .checked_mul(4)?
+            .checked_add(slot)
+            .filter(|index| *index < 128)?,
     };
     index.try_into().ok()
 }
@@ -4583,6 +4759,19 @@ fn ams_slot_index(unit_id: i64, slot: i64, kind: Option<u8>) -> Option<i32> {
 fn ams_type(unit: &Value) -> Option<u8> {
     let info = u64::from_str_radix(unit.get("info")?.as_str()?.trim(), 16).ok()?;
     Some((info & 0xf) as u8)
+}
+
+/// Bambu Studio's product name for a decoded unit type. Reports carry no type
+/// string of their own, and a type Melt does not decode gets no invented name.
+fn ams_kind(unit: &Value) -> Option<String> {
+    let name = match ams_type(unit)? {
+        1 => "AMS",
+        2 | 5 => "AMS Lite",
+        3 => "AMS 2 Pro",
+        4 => "AMS HT",
+        _ => return None,
+    };
+    Some(name.into())
 }
 
 fn malformed_ams_type(unit: &Value) -> bool {
@@ -4597,6 +4786,8 @@ fn ams_tray_present(unit: &Value, tray: &Value, bits: Option<u64>) -> Option<boo
     let slot = integer(tray.get("id"))?;
     let bit = match (unit_id, slot, ams_type(unit)) {
         (0..=253, 0..=3, Some(5)) => 24 + slot,
+        (0..=253, 0..=8, Some(6)) => 28 + slot,
+        (0..=253, 0..=6, Some(7)) => 37 + slot,
         (0..=3, 0..=3, None | Some(1..=3)) => unit_id * 4 + slot,
         (128..=152, 0, None | Some(4)) => 16 + unit_id - 128,
         _ => return None,
@@ -4620,11 +4811,14 @@ fn sd_card_state(print: &Map<String, Value>) -> Option<&'static str> {
     }
 }
 
-/// `fun2` is a hex capability mask of arbitrary length.
+/// `fun` and `fun2` are hex capability masks of arbitrary length.
+pub(super) fn hex_mask(print: &Map<String, Value>, field: &str) -> Option<u128> {
+    let raw = string(print.get(field)).filter(|value| !value.is_empty())?;
+    u128::from_str_radix(raw.trim(), 16).ok()
+}
+
 fn fun2_bit(print: &Map<String, Value>, bit: u32) -> Option<bool> {
-    let raw = string(print.get("fun2")).filter(|value| !value.is_empty())?;
-    let bits = u128::from_str_radix(raw.trim(), 16).ok()?;
-    Some(bits & (1 << bit) != 0)
+    Some(hex_mask(print, "fun2")? & (1 << bit) != 0)
 }
 
 /// eMMC support is advertised by bit 17 of the hex `fun2` capability mask.
@@ -4692,15 +4886,17 @@ fn target_matches(heater: Option<&Temperature>, requested: Option<f64>) -> bool 
         .is_some_and(|reported| (reported - requested).abs() < 0.01)
 }
 
+/// Rejects targets no printer accepts before the status refresh. The upper
+/// limit belongs to the printer; `validate_temperature_control` applies it.
 fn validate_temperature_targets(targets: &TemperatureTargets) -> Result<(), Error> {
-    validate_temperature(targets.nozzle_celsius, 300.0)?;
-    validate_temperature(targets.bed_celsius, 120.0)?;
-    validate_temperature(targets.chamber_celsius, 120.0)
-}
-
-fn validate_temperature(value: Option<f64>, maximum: f64) -> Result<(), Error> {
-    if value.is_some_and(|value| !value.is_finite() || !(0.0..=maximum).contains(&value)) {
-        return Err(Error::InvalidTemperatureTarget);
+    for value in [
+        targets.nozzle_celsius,
+        targets.bed_celsius,
+        targets.chamber_celsius,
+    ] {
+        if value.is_some_and(|value| !value.is_finite() || value < 0.0) {
+            return Err(Error::InvalidTemperatureTarget);
+        }
     }
     Ok(())
 }
@@ -4837,18 +5033,34 @@ impl FtpsConnection {
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<Self, Error> {
+        Self::open_on_port(profile, FTP_PORT, access_code, fingerprint)
+    }
+
+    fn open_on_port(
+        profile: &Profile,
+        port: u16,
+        access_code: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Result<Self, Error> {
         let access_code = valid_access_code(access_code)?;
         validate_pin(profile, fingerprint)?;
         let timeout = profile.timeout();
         let connector = tls_connector()?;
-        let (control, _) = open_tls(
+        let (control, _) = match open_tls(
             &connector,
             profile,
-            FTP_PORT,
+            port,
             fingerprint,
             true,
             deadline_after(timeout)?,
-        )?;
+        ) {
+            // Only a handshake that never completed is re-examined: identity
+            // and pin failures come from a completed one and stay as they are.
+            Err(Error::Tls) if ftp_refused_in_cleartext(profile.host(), port, timeout) => {
+                return Err(Error::FileServiceBusy);
+            }
+            opened => opened?,
+        };
         let session = control
             .ssl()
             .session()
@@ -5018,20 +5230,44 @@ impl FtpsConnection {
         result
     }
 
-    fn upload(&mut self, path: &str, source: &mut dyn Read) -> Result<u64, Error> {
+    /// Stores `source`, whose length `size` sets how long the printer is given.
+    fn upload(&mut self, path: &str, source: &mut dyn Read, size: u64) -> Result<u64, Error> {
         let socket = self.passive_socket()?;
         let reply = self.command(&format!("STOR {path}"))?;
         if !matches!(reply.code, 125 | 150) {
             return Err(Error::FileTransfer);
         }
         let mut data = self.start_data_tls(socket)?;
+        // The printer is still writing the file out when its last byte is
+        // sent. A stalled chunk and the final reply therefore get the time
+        // the file needs at the slowest rate Melt accepts: the wait grows
+        // with the file, yet a dead printer is still given up on.
+        // ponytail: no SIZE read-back, so a reply later than this fails an
+        // upload that may have landed.
+        let transfer_timeout = crate::moonraker::transfer_timeout(
+            self.timeout.saturating_mul(FTP_TRANSFER_TIMEOUT_FACTOR),
+            size,
+        );
+        set_socket_idle_timeout(data.get_ref(), transfer_timeout)?;
         let result = copy_data(source, &mut data);
         let _ = data.flush();
-        // Several printer FTPS stacks wait indefinitely for TLS close_notify.
-        // Closing the data socket and confirming the 226 control reply is the
-        // interoperable transfer boundary for affected firmware.
+        let command_timeout = self.timeout;
+        if result.is_ok() {
+            // A strict FTP daemon answers 426 unless the upload ends with a
+            // TLS close_notify, so a complete one sends it; a truncated one
+            // must not pass for complete. The printer's close_notify is not
+            // awaited: several printer FTPS stacks never send one. Closing
+            // the data socket and confirming the 226 control reply is the
+            // interoperable transfer boundary for affected firmware.
+            let _ = data.shutdown();
+            // Only a complete transfer is still being written out; a failed
+            // one's reply is awaited for as long as any other command's.
+            self.timeout = transfer_timeout;
+        }
         drop(data);
-        self.expect(&[226, 250])?;
+        let completion = self.expect(&[226, 250]);
+        self.timeout = command_timeout;
+        completion?;
         result
     }
 
@@ -5173,6 +5409,22 @@ impl FtpsConnection {
     }
 }
 
+/// Reports whether the FTP port greets a plain connection with `421`.
+///
+/// A printer whose FTP service has no session left answers its implicit-TLS
+/// port in cleartext, which the client sees as a failed handshake. That
+/// handshake has consumed the reply, so one more connection reads it again.
+/// Nothing is sent on it.
+fn ftp_refused_in_cleartext(host: &str, port: u16, timeout: Duration) -> bool {
+    let Ok(deadline) = deadline_after(timeout.min(FTP_CLEARTEXT_PROBE_TIMEOUT)) else {
+        return false;
+    };
+    let mut greeting = [0; 4];
+    resolve_and_connect(host, port, deadline)
+        .is_ok_and(|mut socket| socket.read_exact(&mut greeting).is_ok())
+        && matches!(&greeting, b"421 " | b"421-")
+}
+
 struct FtpReply {
     code: u16,
 }
@@ -5270,9 +5522,10 @@ fn parse_ftp_listing(bytes: &[u8], parent: &str, root: &'static str) -> Vec<File
     let Ok(listing) = std::str::from_utf8(bytes) else {
         return Vec::new();
     };
+    let now = OffsetDateTime::now_utc();
     listing
         .lines()
-        .filter_map(parse_ftp_list_line)
+        .filter_map(|line| parse_ftp_list_line(line, now))
         .filter(|entry| {
             entry.name != "."
                 && entry.name != ".."
@@ -5309,7 +5562,7 @@ struct ParsedFtpEntry {
     modified_at: Option<String>,
 }
 
-fn parse_ftp_list_line(line: &str) -> Option<ParsedFtpEntry> {
+fn parse_ftp_list_line(line: &str, now: OffsetDateTime) -> Option<ParsedFtpEntry> {
     let entry_type = match line.as_bytes().first().copied()? {
         b'd' => FileEntryType::Directory,
         b'-' => FileEntryType::File,
@@ -5339,14 +5592,20 @@ fn parse_ftp_list_line(line: &str) -> Option<ParsedFtpEntry> {
         size_bytes: (entry_type == FileEntryType::File)
             .then(|| size.parse().ok())
             .flatten(),
-        modified_at: ftp_modified_at(month, day, time_or_year),
+        modified_at: ftp_modified_at(month, day, time_or_year, now),
     })
 }
 
 /// Unix `LIST` output carries either a clock time (recent entries, year
-/// implied) or a year (older entries). The implied year is the most recent one
-/// that does not place the entry in the future.
-fn ftp_modified_at(month: &str, day: &str, time_or_year: &str) -> Option<String> {
+/// implied) or a year (older entries). The implied year is the latest one that
+/// places the entry no more than a day after `now`: a printer that reports its
+/// local time is up to 14 hours ahead of UTC, and its file is not a year old.
+fn ftp_modified_at(
+    month: &str,
+    day: &str,
+    time_or_year: &str,
+    now: OffsetDateTime,
+) -> Option<String> {
     let month = match month {
         "Jan" => Month::January,
         "Feb" => Month::February,
@@ -5363,22 +5622,22 @@ fn ftp_modified_at(month: &str, day: &str, time_or_year: &str) -> Option<String>
         _ => return None,
     };
     let day: u8 = day.parse().ok()?;
-    let now = OffsetDateTime::now_utc();
-    let (year, hour, minute) = match time_or_year.split_once(':') {
+    let modified = match time_or_year.split_once(':') {
         Some((hour, minute)) => {
-            let candidate = Date::from_calendar_date(now.year(), month, day).ok()?;
-            let year = if candidate > now.date() {
-                now.year() - 1
-            } else {
-                now.year()
-            };
-            (year, hour.parse().ok()?, minute.parse().ok()?)
+            let time = Time::from_hms(hour.parse().ok()?, minute.parse().ok()?, 0).ok()?;
+            let latest = now + FTP_LISTING_CLOCK_SKEW;
+            (now.year() - 1..=now.year() + 1)
+                .rev()
+                .filter_map(|year| Date::from_calendar_date(year, month, day).ok())
+                .map(|date| date.with_time(time).assume_utc())
+                .find(|modified| *modified <= latest)?
         }
-        None => (time_or_year.parse().ok()?, 0, 0),
+        None => Date::from_calendar_date(time_or_year.parse().ok()?, month, day)
+            .ok()?
+            .midnight()
+            .assume_utc(),
     };
-    let date = Date::from_calendar_date(year, month, day).ok()?;
-    let time = Time::from_hms(hour, minute, 0).ok()?;
-    date.with_time(time).assume_utc().format(&Rfc3339).ok()
+    modified.format(&Rfc3339).ok()
 }
 
 #[cfg(test)]
@@ -5414,7 +5673,7 @@ mod tests {
             serde_json::from_str(&fan_command_payload(true, "auxiliary", 50).unwrap()).unwrap();
         assert_eq!(modern["print"]["command"], "set_fan");
         assert_eq!(modern["print"]["fan_index"], 2);
-        assert_eq!(modern["print"]["speed"], 500);
+        assert_eq!(modern["print"]["speed"], 50);
 
         let legacy: Value =
             serde_json::from_str(&fan_command_payload(false, "auxiliary", 50).unwrap()).unwrap();
@@ -5434,7 +5693,7 @@ mod tests {
     #[test]
     fn airduct_reports_flag_the_modern_fan_protocol() {
         let h2 = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[],"parts":[{"id":16,"state":750,"range":65536000}]}}}}"#,
+            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[],"parts":[{"id":16,"state":75,"range":6553600}]}}}}"#,
         )
         .unwrap();
         assert!(h2.extensions.bambu_lan.as_ref().unwrap().airduct_fans);
@@ -5543,6 +5802,34 @@ mod tests {
     }
 
     #[test]
+    fn reports_print_error_beside_a_zero_or_absent_mc_print_error_code() {
+        // P2S and H3C firmware publish `"mc_print_error_code": "0"` in every
+        // report; older firmware omits the field.
+        for other in [
+            r#""mc_print_error_code":"0","#,
+            r#""mc_print_error_code":0,"#,
+            "",
+        ] {
+            let report = format!(
+                r#"{{"print":{{"gcode_state":"RUNNING",{other}"print_error":{}}}}}"#,
+                0x0300_4000
+            );
+            let status = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(
+                status.errors[0].raw_code.as_deref(),
+                Some("03004000"),
+                "{other}"
+            );
+        }
+
+        let legacy = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","mc_print_error_code":"50348032","print_error":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.errors[0].raw_code.as_deref(), Some("03004000"));
+    }
+
+    #[test]
     fn maps_current_bambu_print_stages() {
         let expected = [
             "printing",
@@ -5595,7 +5882,7 @@ mod tests {
             "bed_leveling_phase_1",
             "bed_leveling_phase_2",
             "heating_chamber",
-            "cooling_heatbed",
+            "adjusting_heatbed_temperature",
             "printing_calibration_lines",
             "checking_material",
             "calibrating_live_view_camera",
@@ -5612,6 +5899,17 @@ mod tests {
             "preparing_hotend",
             "calibrating_nozzle_clumping_detection",
             "purifying_chamber_air",
+            "measuring_rotary_attachment",
+            "moving_toolhead_above_purge_chute",
+            "cooling_nozzle",
+            "moving_toolhead_to_heatbed_center",
+            "active_arc_fitting",
+            "detecting_hotend_type",
+            "detecting_build_plate_alignment",
+            "detecting_heatbed_surface_foreign_objects",
+            "detecting_heatbed_underside_foreign_objects",
+            "pre_extruding",
+            "preparing_ams",
         ];
 
         for (code, expected) in expected.into_iter().enumerate() {
@@ -5622,21 +5920,14 @@ mod tests {
                 "stage {code}",
             );
         }
-        for (code, expected) in [(74, "preparing"), (77, "preparing_ams")] {
-            let value = serde_json::json!({ "stg_cur": code });
-            assert_eq!(
-                stage(value.as_object().unwrap(), PrinterState::Printing),
-                Some(expected),
-            );
-        }
     }
 
     #[test]
     fn preserves_unknown_active_stage_codes_but_hides_idle_sentinels() {
         let unknown =
-            parse_status(br#"{"print":{"gcode_state":"PRINTING","stg_cur":73}}"#).unwrap();
+            parse_status(br#"{"print":{"gcode_state":"PRINTING","stg_cur":82}}"#).unwrap();
         assert_eq!(unknown.stage, None);
-        assert_eq!(unknown.stage_code, Some(73));
+        assert_eq!(unknown.stage_code, Some(82));
 
         let stale_printing =
             parse_status(br#"{"print":{"gcode_state":"IDLE","stg_cur":0}}"#).unwrap();
@@ -5746,6 +6037,30 @@ mod tests {
     }
 
     #[test]
+    fn hides_print_errors_the_catalogue_lists_with_blank_text() {
+        // 0x05008030 is listed with empty text; 0x11 is not listed at all.
+        let hidden = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","print_error":83918896,"hms":[{"attr":83887616,"code":131184}]}}"#,
+        )
+        .unwrap();
+        assert!(hidden.errors.is_empty());
+        let hms = &hidden.extensions.bambu_lan.unwrap().hms;
+        assert_eq!(hms[0].raw_code, "0500-0600-0002-0070");
+        assert!(!hms[0].alert);
+
+        let unlisted =
+            parse_status(br#"{"print":{"gcode_state":"RUNNING","print_error":17}}"#).unwrap();
+        assert_eq!(unlisted.errors[0].message, "printer reported an error");
+        assert_eq!(unlisted.errors[0].raw_code.as_deref(), Some("00000011"));
+
+        // A failed job whose only code is internal has nothing to show.
+        let failed =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":83918896}}"#).unwrap();
+        assert_eq!(failed.state, PrinterState::Idle);
+        assert!(failed.errors.is_empty());
+    }
+
+    #[test]
     fn rejects_unsafe_paths_before_the_ftp_transport() {
         for path in ["/../secret", "/models/./cube.3mf", "/bad\nname"] {
             assert!(matches!(
@@ -5773,21 +6088,30 @@ mod tests {
 
     #[test]
     fn ftp_timestamps_resolve_the_year_the_listing_leaves_implicit() {
-        // A clock time means the most recent occurrence, never the future.
-        let year = OffsetDateTime::now_utc().year();
-        let recent = ftp_modified_at("Jan", "1", "12:00").unwrap();
-        assert!(
-            recent == format!("{year}-01-01T12:00:00Z")
-                || recent == format!("{}-01-01T12:00:00Z", year - 1),
-            "{recent}"
+        let now = OffsetDateTime::parse("2026-12-31T20:00:00Z", &Rfc3339).unwrap();
+        let modified = |month, day, time| ftp_modified_at(month, day, time, now);
+        // A clock time means the most recent occurrence.
+        assert_eq!(
+            modified("Dec", "31", "19:59").as_deref(),
+            Some("2026-12-31T19:59:00Z")
         );
-        assert!(recent <= OffsetDateTime::now_utc().format(&Rfc3339).unwrap());
+        // A printer reporting local time runs ahead of UTC, here across the
+        // new year; an entry up to a day ahead is not a year old.
+        assert_eq!(
+            modified("Jan", "1", "20:00").as_deref(),
+            Some("2027-01-01T20:00:00Z")
+        );
+        // Anything further ahead can only be the previous occurrence.
+        assert_eq!(
+            modified("Jan", "1", "20:01").as_deref(),
+            Some("2026-01-01T20:01:00Z")
+        );
         // A year in place of the clock means midnight on that day.
         assert_eq!(
-            ftp_modified_at("Jun", "19", "2024").as_deref(),
+            modified("Jun", "19", "2024").as_deref(),
             Some("2024-06-19T00:00:00Z")
         );
-        assert_eq!(ftp_modified_at("Foo", "19", "2024"), None);
+        assert_eq!(modified("Foo", "19", "2024"), None);
     }
 
     #[test]
@@ -5832,6 +6156,52 @@ mod tests {
             let unit = ams_unit(&json!({"humidity": "2", "humidity_raw": raw}), false, None);
             assert_eq!(unit.humidity_percent, expected, "{raw}");
             assert_eq!(unit.humidity_index, Some(4));
+        }
+    }
+
+    #[test]
+    fn ams_lite_fillers_are_not_reported_as_humidity() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/a1-ams-lite-placeholders/report.json"
+        ))
+        .unwrap();
+        let unit = &status.extensions.bambu_lan.unwrap().ams.unwrap().units[0];
+        assert_eq!(unit.humidity_percent, None);
+        assert_eq!(unit.humidity_index, None);
+        assert_eq!(unit.humidity_level, None);
+        assert_eq!(unit.temperature, None);
+        assert_eq!(unit.drying, None);
+
+        // The A2L's mixed AMS Lite (type 5) publishes the same fillers.
+        let mixed = ams_unit(
+            &json!({"id": "16", "info": "30001005", "humidity": "5", "humidity_raw": "0"}),
+            false,
+            None,
+        );
+        assert_eq!(mixed.humidity_percent, None);
+        assert_eq!(mixed.humidity_index, None);
+    }
+
+    #[test]
+    fn ams_unit_kind_names_only_the_decoded_info_type() {
+        for (unit, expected) in [
+            (json!({"info": "1001"}), Some("AMS")),
+            (json!({"info": "1002"}), Some("AMS Lite")),
+            (json!({"info": "1003"}), Some("AMS 2 Pro")),
+            (json!({"info": "2004"}), Some("AMS HT")),
+            (json!({"info": "30001005"}), Some("AMS Lite")),
+            // Undecoded, malformed and absent types stay unnamed, and the
+            // `ams_type` string no report carries is not consulted.
+            (json!({"info": "1000"}), None),
+            (json!({"info": "1006"}), None),
+            (json!({"info": "zz"}), None),
+            (json!({"ams_type": "AMS HT"}), None),
+        ] {
+            assert_eq!(
+                ams_unit(&unit, false, None).kind.as_deref(),
+                expected,
+                "{unit}"
+            );
         }
     }
 
@@ -5892,6 +6262,10 @@ mod tests {
             ),
             (0xffff, 1, Some(ActiveFilament::None)),
             (0xffff, 2, None),
+            (0xfeff, 1, Some(ActiveFilament::None)),
+            (0xfeff, 2, None),
+            (0x03ff, 1, Some(ActiveFilament::None)),
+            (0x03ff, 2, None),
             (-1, 1, None),
             (0x10000, 1, None),
         ] {
@@ -5902,6 +6276,14 @@ mod tests {
                 "{snow}/{state}"
             );
         }
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-snow-unassigned/report.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            active_filament(report["print"].as_object().unwrap(), &[]),
+            Some(ActiveFilament::None)
+        );
         for (legacy, expected) in [
             (json!("255"), Some(ActiveFilament::None)),
             (
@@ -5999,6 +6381,65 @@ mod tests {
         assert_eq!(units[3].trays[0].present, None);
     }
 
+    /// AMS 3H (type 6) and AMS 3P (type 7) have flat tray ranges of their
+    /// own, 28 + slot and 37 + slot, which the presence mask and the active
+    /// path share. Unit 32 would otherwise be read as an AMS HT id.
+    #[test]
+    fn rack_ams_types_use_their_own_tray_index_and_presence_ranges() {
+        for (report, trays, active) in [
+            (
+                include_str!("../../../../fixtures/bambu/mqtt/rack-ams-tray-index/ams-3h.json"),
+                &[(0, 28, true), (1, 29, false), (2, 30, true), (8, 36, true)][..],
+                30,
+            ),
+            (
+                include_str!("../../../../fixtures/bambu/mqtt/rack-ams-tray-index/ams-3p.json"),
+                &[(0, 37, true), (3, 40, true), (6, 43, false)][..],
+                40,
+            ),
+        ] {
+            let report: Value = serde_json::from_str(report).unwrap();
+            let ams = ams_data(report["print"].as_object().unwrap()).unwrap();
+            let parsed: Vec<_> = ams.units[0]
+                .trays
+                .iter()
+                .map(|tray| (tray.slot, tray.tray_index, tray.present))
+                .collect();
+            let expected: Vec<_> = trays
+                .iter()
+                .map(|(slot, index, present)| (*slot, Some(*index), Some(*present)))
+                .collect();
+            assert_eq!(parsed, expected);
+            assert_eq!(
+                ams.active_filament,
+                Some(ActiveFilament::Tray { tray_index: active })
+            );
+        }
+        // Slots past the evidenced ranges, and an untyped unit 32, stay unknown.
+        for (unit, slot) in [
+            (json!({"id": 32, "info": "6"}), 9),
+            (json!({"id": 33, "info": "7"}), 7),
+            (json!({"id": 32}), 0),
+        ] {
+            let tray = json!({"id": slot});
+            assert_eq!(canonical_tray_index(&unit, &tray), None, "{unit}/{slot}");
+            assert_eq!(
+                ams_tray_present(&unit, &tray, Some(u64::MAX)),
+                None,
+                "{unit}/{slot}"
+            );
+            let snow = (unit["id"].as_i64().unwrap() << 8) | slot;
+            let print = json!({"device":{"extruder":{"state":1,"info":[
+                {"id":0,"snow":snow}
+            ]}},"ams":{"ams":[unit]}});
+            assert_eq!(
+                active_filament(print.as_object().unwrap(), &[]),
+                None,
+                "{snow}"
+            );
+        }
+    }
+
     #[test]
     fn ams_presence_keeps_missing_malformed_and_unsupported_layouts_unknown() {
         let unit = json!({"id": "0", "tray": [{"id": "0", "tray_type": "PLA"}]});
@@ -6020,7 +6461,7 @@ mod tests {
             (128, 1, "4"),
             (153, 0, "4"),
             (0, 4, "1"),
-            (0, 0, "6"),
+            (0, 0, "8"),
         ] {
             assert_eq!(
                 ams_tray_present(
@@ -6139,11 +6580,18 @@ mod tests {
 
     #[test]
     fn units_without_a_heater_report_no_drying_block() {
-        // Classic AMS and AMS Lite never send dry_time.
-        let print =
-            json!({"fun2": "20", "ams": {"ams": [{"id": "0", "info": "1001", "tray": []}]}});
-        let units = ams_data(print.as_object().unwrap()).unwrap().units;
-        assert_eq!(units[0].drying, None);
+        // Classic AMS (type 1) and AMS Lite (types 2 and 5) have no heater,
+        // whether or not their firmware publishes a `dry_time` of 0.
+        for unit in [
+            json!({"id": "0", "info": "1001", "tray": []}),
+            json!({"id": "0", "info": "1001", "dry_time": 0, "tray": []}),
+            json!({"id": "0", "info": "1002", "dry_time": 0, "tray": []}),
+            json!({"id": "16", "info": "30001005", "dry_time": 0, "dry_sf_reason": []}),
+        ] {
+            let print = json!({"fun2": "20", "ams": {"ams": [unit.clone()]}});
+            let units = ams_data(print.as_object().unwrap()).unwrap().units;
+            assert_eq!(units[0].drying, None, "{unit}");
+        }
     }
 
     #[test]
@@ -6180,10 +6628,13 @@ mod tests {
         assert_eq!(units[0].trays[0].nozzle_temp_max, Some(240));
     }
 
+    /// The count is `state` bits 0-3, capped at two, and one when more than
+    /// two external inputs mark a nozzle rack. The length of `info` decides
+    /// nothing, and a report without `state` leaves the count unknown.
     #[test]
     fn reports_the_observed_extruder_count_from_newer_device_trees() {
         let status = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","device":{"extruder":{"info":[{"id":0},{"id":1}]}}}}"#,
+            br#"{"print":{"gcode_state":"IDLE","device":{"extruder":{"state":2,"info":[{"id":0},{"id":1}]}}}}"#,
         )
         .unwrap();
 
@@ -6194,12 +6645,86 @@ mod tests {
                 .and_then(|extension| extension.extruder_count),
             Some(2)
         );
+
+        let rack: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-count-state/nozzle-rack.json"
+        ))
+        .unwrap();
+        let over_reported: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/extruder-count-state/over-reported.json"
+        ))
+        .unwrap();
+        for (report, expected) in [
+            (rack.clone(), Some(1)),
+            (over_reported, Some(2)),
+            (
+                json!({"print":{"device":{"extruder":{"state":1,"info":[{"id":0},{"id":1}]}}}}),
+                Some(1),
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"state":0x112}}}}),
+                Some(2),
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"info":[{"id":0},{"id":1}]}}}}),
+                None,
+            ),
+            (
+                json!({"print":{"device":{"extruder":{"state":0x10,"info":[{"id":0}]}}}}),
+                None,
+            ),
+        ] {
+            assert_eq!(
+                observed_extruder_count(report["print"].as_object().unwrap()),
+                expected,
+                "{report}"
+            );
+        }
+        // The unassigned-path rule reads the same count, so the rack
+        // printer's 0xfeff is unassigned although its `state` says two.
+        assert_eq!(
+            active_filament(rack["print"].as_object().unwrap(), &[]),
+            Some(ActiveFilament::None)
+        );
+    }
+
+    #[test]
+    fn dual_nozzle_reports_read_the_active_extruder_temperature() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2d-active-extruder-temperature/report.json"
+        ))
+        .unwrap();
+        // The flat pair in the same report still reads the idle nozzle, 38/0.
+        let nozzle = status.temperatures.unwrap().nozzle.unwrap();
+        assert_eq!(nozzle.current_celsius, 215.0);
+        assert_eq!(nozzle.target_celsius, Some(220.0));
+
+        // Without a decidable active extruder, and on single-extruder reports,
+        // the flat pair is still the reading.
+        let hot = (220 << 16) | 215;
+        for extruder in [
+            json!({"info": [{"id": 0, "temp": 38}, {"id": 1, "temp": hot}]}),
+            json!({"state": 0x32, "info": [{"id": 0, "temp": 38}, {"id": 1, "temp": hot}]}),
+            json!({"state": 0x12, "info": [{"id": 1, "temp": hot}, {"id": 1, "temp": 38}]}),
+            json!({"state": 1, "info": [{"id": 0, "temp": hot}]}),
+        ] {
+            let status = parse_status_value(&json!({"print": {
+                "gcode_state": "IDLE",
+                "nozzle_temper": 24.5,
+                "nozzle_target_temper": 0,
+                "device": {"extruder": extruder.clone()}
+            }}))
+            .unwrap();
+            let nozzle = status.temperatures.unwrap().nozzle.unwrap();
+            assert_eq!(nozzle.current_celsius, 24.5, "{extruder}");
+            assert_eq!(nozzle.target_celsius, Some(0.0), "{extruder}");
+        }
     }
 
     #[test]
     fn maps_h2c_device_controls_with_per_item_modes() {
         let status = parse_status(
-            br#"{"print":{"gcode_state":"IDLE","support_chamber_temp_edit_range":[20,60],"nozzle_temp_range":[20,350],"device":{"bed_temp":3932185,"ctc":{"info":{"temp":2949145}},"extruder":{"info":[{"id":0,"temp":14417951},{"id":1,"temp":14090272}]},"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":750,"range":65536000},{"id":32,"state":500,"range":65536000},{"id":48,"state":0,"range":65536000},{"id":96,"state":400,"range":65536000}]}}},"lights_report":[{"node":"chamber_light","mode":"on"},{"node":"chamber_light2","mode":"on"},{"node":"work_light","mode":"flashing"}]}"#,
+            br#"{"print":{"gcode_state":"IDLE","support_chamber_temp_edit_range":[20,60],"nozzle_temp_range":[20,350],"device":{"bed_temp":3932185,"ctc":{"info":{"temp":2949145}},"extruder":{"info":[{"id":0,"temp":14417951},{"id":1,"temp":14090272}]},"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":75,"range":6553600},{"id":32,"state":50,"range":6553600},{"id":48,"state":0,"range":6553600},{"id":96,"state":40,"range":6553600}]}}},"lights_report":[{"node":"chamber_light","mode":"on"},{"node":"chamber_light2","mode":"on"},{"node":"work_light","mode":"flashing"}]}"#,
         )
         .unwrap();
 
@@ -6361,6 +6886,38 @@ mod tests {
     }
 
     #[test]
+    fn omits_the_chamber_filler_on_models_without_a_sensor() {
+        let mut report: Value = serde_json::from_slice(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/a1-chamber-placeholder/report.json"
+        ))
+        .unwrap();
+        let chamber = |report: &Value, model: &str| {
+            let capabilities = RuntimeCapabilities::for_model(model);
+            let status = parse_status_value_with_capabilities(report, &capabilities).unwrap();
+            assert_eq!(
+                status.controls.temperatures.contains_key("chamber"),
+                status.temperatures.as_ref().unwrap().chamber.is_some(),
+                "{model}"
+            );
+            status
+                .temperatures
+                .unwrap()
+                .chamber
+                .map(|chamber| chamber.current_celsius)
+        };
+        for model in ["P1P", "P1S", "A1", "A1 mini", "A2L"] {
+            assert_eq!(chamber(&report, model), None, "{model}");
+        }
+        // Sensor-equipped and unidentified printers keep what they report.
+        for model in ["X1C", "X1E", "P2S", "H2D", ""] {
+            assert_eq!(chamber(&report, model), Some(5.0), "{model}");
+        }
+        // A flag the printer states itself outranks its model profile.
+        report["print"]["support_chamber_temp_display"] = json!(true);
+        assert_eq!(chamber(&report, "P1S"), Some(5.0));
+    }
+
+    #[test]
     fn rejects_mutation_of_a_telemetry_only_temperature() {
         let status = parse_status(
             br#"{"print":{"gcode_state":"IDLE","chamber_temper":25,"chamber_target_temper":0}}"#,
@@ -6376,6 +6933,64 @@ mod tests {
             Err(Error::Unsupported(
                 "requested temperature is telemetry only"
             ))
+        ));
+    }
+
+    #[test]
+    fn temperature_targets_follow_the_printer_range_before_the_fixed_caps() {
+        let reported = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":25,"nozzle_target_temper":0,"bed_temper":25,"bed_target_temper":0,"nozzle_temp_range":[0,350],"bed_temp_range":[0,80]}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&reported, "nozzle", 350.0).is_ok());
+        assert!(validate_temperature_control(&reported, "nozzle", 351.0).is_err());
+        assert!(validate_temperature_control(&reported, "bed", 81.0).is_err());
+        // The request-level check must not refuse what the printer allows.
+        assert!(
+            validate_temperature_targets(&TemperatureTargets {
+                nozzle_celsius: Some(350.0),
+                ..Default::default()
+            })
+            .is_ok()
+        );
+
+        let silent = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":25,"nozzle_target_temper":0,"bed_temper":25,"bed_target_temper":0}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&silent, "nozzle", 300.0).is_ok());
+        for (item, target) in [
+            ("nozzle", 301.0),
+            ("bed", 121.0),
+            ("bed", -1.0),
+            ("nozzle", f64::NAN),
+        ] {
+            assert!(
+                matches!(
+                    validate_temperature_control(&silent, item, target),
+                    Err(Error::InvalidTemperatureTarget)
+                ),
+                "{item} {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_target_switches_a_heater_off_below_the_reported_minimum() {
+        let status = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","nozzle_temper":210,"nozzle_target_temper":210,"nozzle_temp_range":[20,350],"chamber_temper":25}}"#,
+        )
+        .unwrap();
+        assert!(validate_temperature_control(&status, "nozzle", 0.0).is_ok());
+        assert!(validate_temperature_control(&status, "nozzle", 20.0).is_ok());
+        assert!(matches!(
+            validate_temperature_control(&status, "nozzle", 10.0),
+            Err(Error::InvalidTemperatureTarget)
+        ));
+        // Off is still a command: a telemetry-only entry cannot take it.
+        assert!(matches!(
+            validate_temperature_control(&status, "chamber", 0.0),
+            Err(Error::Unsupported(_))
         ));
     }
 
@@ -6412,7 +7027,7 @@ mod tests {
         // H2-class: fans live under device.airduct and never appear in
         // `Status::fans`, so the legacy map cannot confirm the command.
         let airduct: Value = serde_json::from_str(
-            r#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":750,"range":65536000},{"id":48,"state":0,"range":65536000}]}}}}"#,
+            r#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"modeCur":0,"modeList":[{"modeId":0,"ctrl":[16,32],"off":[48]}],"parts":[{"id":16,"state":75,"range":6553600},{"id":48,"state":0,"range":6553600}]}}}}"#,
         )
         .unwrap();
         let capabilities = RuntimeCapabilities::default();
@@ -6438,6 +7053,28 @@ mod tests {
             10,
             &capabilities
         ));
+    }
+
+    #[test]
+    fn airduct_state_is_the_low_byte_and_ranges_are_whole_percentages() {
+        let status = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2s-airduct-fans/report.json"
+        ))
+        .unwrap();
+        let fans = &status.controls.fans;
+        assert_eq!(fans["parts"].speed_percent, Some(10));
+        assert_eq!(fans["heat"].speed_percent, Some(100));
+        assert_eq!(
+            (fans["parts"].minimum_percent, fans["parts"].maximum_percent),
+            (0, 100)
+        );
+
+        // Bambu Studio keeps eight bits of `state`; 331 is 75 with bit 8 set.
+        let masked = parse_status(
+            br#"{"print":{"gcode_state":"IDLE","device":{"airduct":{"parts":[{"id":16,"state":331,"range":6553600}]}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(masked.controls.fans["parts"].speed_percent, Some(75));
     }
 
     #[test]
@@ -6531,6 +7168,102 @@ mod tests {
     }
 
     #[test]
+    fn a_user_cancelled_job_reads_as_idle_and_a_failed_one_as_an_error() {
+        let resting = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/h2c-user-cancel/report.json"
+        ))
+        .unwrap();
+        assert_eq!(resting.state, PrinterState::Idle);
+        assert!(resting.errors.is_empty());
+        assert!(!resting.job_completed);
+        let finished = parse_status(br#"{"print":{"gcode_state":"FINISH"}}"#).unwrap();
+        assert_eq!(finished.state, PrinterState::Idle);
+        assert!(finished.job_completed);
+
+        for code in USER_CANCEL_CODES {
+            let report = format!(r#"{{"print":{{"gcode_state":"FAILED","print_error":{code}}}}}"#);
+            let cancelled = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(cancelled.state, PrinterState::Idle, "{code:08X}");
+            assert!(cancelled.errors.is_empty(), "{code:08X}");
+        }
+
+        // A real print error outranks a cancel code left in `fail_reason`.
+        let failed = parse_status(
+            br#"{"print":{"gcode_state":"FAILED","print_error":50348032,"fail_reason":"50348044"}}"#,
+        )
+        .unwrap();
+        assert_eq!(failed.state, PrinterState::Error);
+        assert_eq!(failed.errors.len(), 1);
+        assert_eq!(failed.errors[0].raw_code.as_deref(), Some("03004000"));
+    }
+
+    #[test]
+    fn a_failed_job_with_nothing_to_report_reads_as_idle() {
+        // Where P1 firmware rests: no print error, no `fail_reason` field.
+        let resting = parse_status(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/p1p-failed-at-rest/report.json"
+        ))
+        .unwrap();
+        assert_eq!(resting.state, PrinterState::Idle);
+        assert!(resting.errors.is_empty());
+        assert!(!resting.job_completed);
+
+        for report in [
+            r#"{"print":{"gcode_state":"FAILED"}}"#,
+            r#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"0"}}"#,
+            r#"{"print":{"gcode_state":"FAILED","mc_print_error_code":"0","print_error":0}}"#,
+        ] {
+            let status = parse_status(report.as_bytes()).unwrap();
+            assert_eq!(status.state, PrinterState::Idle, "{report}");
+            assert!(status.errors.is_empty(), "{report}");
+        }
+
+        // An alert is listed whatever the job state; it does not turn the
+        // ended job into a fault.
+        let report = format!(
+            r#"{{"print":{{"gcode_state":"FAILED","print_error":0,"hms":[{{"attr":{},"code":{}}}]}}}}"#,
+            0x0300_0200, 0x0001_0001
+        );
+        let alerting = parse_status(report.as_bytes()).unwrap();
+        assert_eq!(alerting.state, PrinterState::Idle);
+        assert_eq!(alerting.errors.len(), 1);
+        assert_eq!(
+            alerting.errors[0].raw_code.as_deref(),
+            Some("0300-0200-0001-0001")
+        );
+
+        // The reason for a failure outlives `print_error` in `fail_reason`.
+        let reason = parse_status(
+            br#"{"print":{"gcode_state":"FAILED","print_error":0,"fail_reason":"50348032"}}"#,
+        )
+        .unwrap();
+        assert_eq!(reason.state, PrinterState::Error);
+        assert_eq!(reason.errors.len(), 1);
+        assert_eq!(reason.errors[0].raw_code.as_deref(), Some("03004000"));
+        // Only the job at rest is judged by it, never a running one.
+        let running = parse_status(
+            br#"{"print":{"gcode_state":"RUNNING","print_error":0,"fail_reason":"50348032"}}"#,
+        )
+        .unwrap();
+        assert_eq!(running.state, PrinterState::Printing);
+        assert!(running.errors.is_empty());
+    }
+
+    #[test]
+    fn a_print_error_that_follows_the_failed_state_turns_idle_into_an_error() {
+        // The code can land one report after `gcode_state` goes FAILED.
+        let before =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":0}}"#).unwrap();
+        assert_eq!(before.state, PrinterState::Idle);
+        assert!(!before.job_completed);
+
+        let after =
+            parse_status(br#"{"print":{"gcode_state":"FAILED","print_error":50348032}}"#).unwrap();
+        assert_eq!(after.state, PrinterState::Error);
+        assert_eq!(after.errors[0].raw_code.as_deref(), Some("03004000"));
+    }
+
+    #[test]
     fn starts_project_files_from_the_printer_sd_card() {
         let payload: Value = serde_json::from_str(
             &job_start_payload(
@@ -6558,7 +7291,17 @@ mod tests {
             timelapse: true,
             use_ams: true,
             ams_mapping: vec![0, 3, -1],
-            ams_mapping2: vec![1, 0, -1],
+            ams_mapping2: vec![
+                AmsSlot {
+                    ams_id: 0,
+                    slot_id: 0,
+                },
+                AmsSlot {
+                    ams_id: 0,
+                    slot_id: 3,
+                },
+                AmsSlot::UNUSED,
+            ],
             nozzle_mapping: vec![0, 1],
             nozzle_offset_calibration: true,
             ..Default::default()
@@ -6575,9 +7318,95 @@ mod tests {
         assert_eq!(payload["print"]["timelapse"], true);
         assert_eq!(payload["print"]["use_ams"], true);
         assert_eq!(payload["print"]["ams_mapping"], json!([0, 3, -1]));
+        assert_eq!(
+            payload["print"]["ams_mapping2"],
+            json!([
+                {"ams_id": 0, "slot_id": 0},
+                {"ams_id": 0, "slot_id": 3},
+                {"ams_id": 255, "slot_id": 255},
+            ])
+        );
         assert_eq!(payload["print"]["nozzle_mapping"], json!([0, 1]));
         assert_eq!(payload["print"]["nozzle_offset_cali"], 1);
         assert_eq!(payload["print"]["url"], "brtc://emmc/models/dual.3mf");
+    }
+
+    #[test]
+    fn calibration_integers_follow_their_booleans() {
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/project-file-calibration-flags/project_file.json"
+        ))
+        .unwrap();
+        for (case, enabled) in [("on", true), ("off", false)] {
+            let options = JobStartOptions {
+                skip_leveling: !enabled,
+                flow_calibration: enabled,
+                ..Default::default()
+            };
+            let payload: Value = serde_json::from_str(
+                &job_start_payload("sdcard", "/part.3mf", false, options).unwrap(),
+            )
+            .unwrap();
+            for (key, expected) in evidence[case]["print"].as_object().unwrap() {
+                assert_eq!(&payload["print"][key], expected, "{case}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn maps_project_filaments_as_the_evidenced_project_file_does() {
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/project-file-ams-mapping/project_file.json"
+        ))
+        .unwrap();
+        let requirement = |index, identity: &str| crate::bambu::FilamentRequirement {
+            index,
+            tray_info_id: Some(identity.into()),
+            ..Default::default()
+        };
+        let unit = |id, slot, tray_index, identity: &str| AmsUnit {
+            id,
+            trays: vec![AmsTray {
+                slot,
+                tray_index: Some(tray_index),
+                tray_info_id: Some(identity.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mapping = crate::bambu::reconcile_filaments(
+            &crate::bambu::PlateManifest {
+                project_filament_count: Some(4),
+                filaments: vec![
+                    requirement(0, "GFA00"),
+                    requirement(2, "GFG00"),
+                    requirement(3, "GFL99"),
+                ],
+                ..Default::default()
+            },
+            &AmsData {
+                active_filament: None,
+                units: vec![
+                    unit(1, 1, 5, "GFA00"),
+                    unit(128, 0, 128, "GFG00"),
+                    unit(255, 0, 255, "GFL99"),
+                ],
+            },
+        );
+        let options = JobStartOptions {
+            use_ams: mapping.use_ams,
+            ams_mapping: mapping.ams_mapping,
+            ams_mapping2: mapping.ams_mapping2,
+            ..Default::default()
+        };
+        let payload: Value = serde_json::from_str(
+            &job_start_payload("sdcard", "/part.3mf", false, options).unwrap(),
+        )
+        .unwrap();
+
+        for (key, expected) in evidence["print"].as_object().unwrap() {
+            assert_eq!(&payload["print"][key], expected, "{key}");
+        }
     }
 
     #[test]
@@ -6628,6 +7457,7 @@ mod tests {
             TlsPinError::Mismatch
         )));
         assert!(!storage_fallback_allowed(&Error::FileAlreadyExists));
+        assert!(!storage_fallback_allowed(&Error::FileServiceBusy));
     }
 
     #[test]
@@ -6682,6 +7512,46 @@ mod tests {
             .is_err()
         );
 
+        for (filaments, accepted) in [(32, true), (33, false)] {
+            assert_eq!(
+                validate_job_options(
+                    &p1,
+                    &JobStartOptions {
+                        use_ams: true,
+                        ams_mapping: vec![-1; filaments],
+                        ..Default::default()
+                    }
+                )
+                .is_ok(),
+                accepted
+            );
+        }
+        assert!(
+            validate_job_options(
+                &p1,
+                &JobStartOptions {
+                    use_ams: true,
+                    ams_mapping: vec![0, 1],
+                    ams_mapping2: vec![AmsSlot::UNUSED],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        let mut holder_only = JobStartOptions {
+            ams_mapping: vec![-1],
+            ams_mapping2: vec![AmsSlot {
+                ams_id: 254,
+                slot_id: 0,
+            }],
+            ..Default::default()
+        };
+        assert!(validate_job_options(&p1, &holder_only).is_ok());
+        address_spool_holder(&p1, &mut holder_only);
+        assert_eq!(holder_only.ams_mapping2[0].ams_id, 255);
+        holder_only.ams_mapping = vec![254];
+        assert!(validate_job_options(&p1, &holder_only).is_err());
+
         let h2d = Profile::new("printer.local", "SN001", true)
             .unwrap()
             .with_model("H2D");
@@ -6695,6 +7565,16 @@ mod tests {
             )
             .is_ok()
         );
+        let mut left_holder = JobStartOptions {
+            ams_mapping: vec![-1],
+            ams_mapping2: vec![AmsSlot {
+                ams_id: 254,
+                slot_id: 0,
+            }],
+            ..Default::default()
+        };
+        address_spool_holder(&h2d, &mut left_holder);
+        assert_eq!(left_holder.ams_mapping2[0].ams_id, 254);
     }
 
     #[test]
@@ -6747,10 +7627,13 @@ mod tests {
         assert_eq!(modern_fan_index("parts"), Some(1));
         assert_eq!(modern_fan_index("auxiliarySecondary"), Some(10));
         assert_eq!(modern_fan_index("partCooling"), None);
-        let fan: Value = serde_json::from_str(&set_fan_payload(3, 42)).unwrap();
-        assert_eq!(fan["print"]["command"], "set_fan");
-        assert_eq!(fan["print"]["fan_index"], 3);
-        assert_eq!(fan["print"]["speed"], 420);
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/set-fan-percent/command.json"
+        ))
+        .unwrap();
+        let mut fan: Value = serde_json::from_str(&set_fan_payload(1, 50)).unwrap();
+        fan["print"]["sequence_id"] = evidence["print"]["sequence_id"].clone();
+        assert_eq!(fan, evidence);
 
         assert_eq!(nozzle_index("nozzleRight"), Some(0));
         assert_eq!(nozzle_index("nozzleLeft"), Some(1));
@@ -6761,6 +7644,14 @@ mod tests {
         assert_eq!(nozzle["print"]["command"], "set_nozzle_temp");
         assert_eq!(nozzle["print"]["extruder_index"], 1);
         assert_eq!(nozzle["print"]["target_temp"], 235);
+    }
+
+    #[test]
+    fn jogs_run_inside_the_manufacturer_soft_endstop_and_reference_mode_guards() {
+        assert_eq!(
+            jog_gcode("X1.000 Z-2.500 F1500"),
+            "M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 X1.000 Z-2.500 F1500\nM1002 pop_ref_mode\nM211 R"
+        );
     }
 
     #[test]
@@ -7159,6 +8050,85 @@ mod tests {
         );
     }
 
+    /// Reports a running job until `stop` arrives, acknowledges it, then
+    /// answers the next pushall with `after`.
+    fn stop_broker(after: Value) -> (String, u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let acceptor = test_acceptor();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut stream = acceptor.accept(socket).unwrap();
+            assert_eq!(read_test_packet(&mut stream).kind, 0x10);
+            stream.write_all(&[0x20, 0x02, 0, 0]).unwrap();
+            let subscribe = read_test_packet(&mut stream);
+            let id = &subscribe.payload[..2];
+            stream.write_all(&[0x90, 0x03, id[0], id[1], 0]).unwrap();
+            stream.flush().unwrap();
+            let running = json!({"print": {"gcode_state": "RUNNING", "mc_percent": 40}});
+            let mut stopped = false;
+            loop {
+                let packet = read_test_packet(&mut stream);
+                if packet.kind >> 4 != 3 {
+                    continue;
+                }
+                let payload = mqtt_publish_payload(packet.kind, &packet.payload).unwrap();
+                if is_pushall_payload(&payload) {
+                    write_test_report(&mut stream, if stopped { &after } else { &running });
+                    if stopped {
+                        return;
+                    }
+                    continue;
+                }
+                let value: Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(value["print"]["command"], "stop");
+                write_test_report(
+                    &mut stream,
+                    &json!({"print": {
+                        "sequence_id": value["print"]["sequence_id"],
+                        "command": "stop", "result": "success"}}),
+                );
+                stopped = true;
+            }
+        });
+        (address.ip().to_string(), address.port(), server)
+    }
+
+    #[test]
+    fn cancel_is_confirmed_in_every_state_the_printer_settles_in() {
+        for (after, state) in [
+            (
+                json!({"print": {"gcode_state": "IDLE"}}),
+                PrinterState::Idle,
+            ),
+            (
+                json!({"print": {"gcode_state": "FINISH"}}),
+                PrinterState::Idle,
+            ),
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0}}),
+                PrinterState::Idle,
+            ),
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300_400C}}),
+                PrinterState::Idle,
+            ),
+            // A stop during bed levelling can leave a real print error behind.
+            (
+                json!({"print": {"gcode_state": "FAILED", "print_error": 0x0300_4000}}),
+                PrinterState::Error,
+            ),
+        ] {
+            let (host, port, server) = stop_broker(after);
+            let client = drying_test_client(port, host);
+
+            let result = client.job_cancel(Some("access-code"), None).unwrap();
+
+            server.join().unwrap();
+            assert_eq!(result.state, state);
+        }
+    }
+
     #[test]
     fn runtime_capabilities_combine_version_query_and_live_firmware_facts() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7195,7 +8165,7 @@ mod tests {
                     "bed_temp_range": [0, 120],
                     "fun2": "20000",
                     "ams": {"ams": []},
-                    "device": {"extruder": {"info": [{"id": 0}, {"id": 1}]}}
+                    "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}}
                 }}),
             );
 
@@ -7316,7 +8286,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            RuntimeCapabilities::for_model("P1S")
+            RuntimeCapabilities::for_model("X1C")
                 .model_defaults
                 .is_none()
         );
@@ -7361,8 +8331,8 @@ mod tests {
         assert_eq!(capabilities.identity.canonical, CanonicalModel::P1S);
         assert_eq!(capabilities.model_source, ModelSource::SerialPrefix);
         assert_eq!(capabilities.storage_transport, StorageTransport::Ftps);
-        // P1S camera stays disputed; detection must not settle it.
-        assert_eq!(capabilities.camera, CameraTransport::Unknown);
+        // Detection re-derives the exact-model default from the vendor profile.
+        assert_eq!(capabilities.camera, CameraTransport::MjpegTls);
     }
 
     #[test]
@@ -7374,7 +8344,7 @@ mod tests {
             Some(&json!({"print": {
                 "command": "push_status",
                 "msg": 0,
-                "device": {"extruder": {"info": [{"id": 0}, {"id": 1}]}},
+                "device": {"extruder": {"state": 2, "info": [{"id": 0}, {"id": 1}]}},
                 "support_bed_leveling": 2,
                 "nozzle_temp_range": [0, 320]
             }})),
@@ -7992,7 +8962,7 @@ mod tests {
             ]}}})
         };
         assert!(drying_reached(&report("0", "10", 0), 0, true)); // Checking counts as started
-        assert!(drying_reached(&report("0", "0", 720), 0, true));
+        assert!(!drying_reached(&report("0", "0", 720), 0, true)); // a countdown alone does not
         assert!(!drying_reached(&report("0", "0", 0), 0, true));
         assert!(drying_reached(&report("0", "40", 0), 0, false)); // Stopping
         assert!(drying_reached(&report("0", "0", 0), 0, false));
@@ -8000,6 +8970,25 @@ mod tests {
         // Unit 1 is drying, but unit 0 is the target.
         assert!(!drying_reached(&report("0", "0", 0), 0, true));
         assert!(!drying_reached(&json!({"print": {}}), 0, true));
+    }
+
+    #[test]
+    fn a_parked_countdown_neither_proves_nor_blocks_a_start() {
+        let report: Value = serde_json::from_slice(include_bytes!(
+            "../../../../fixtures/bambu/mqtt/ams-ht-parked-drying-countdown/report.json"
+        ))
+        .unwrap();
+        let units = ams_data(report["print"].as_object().unwrap())
+            .unwrap()
+            .units;
+        let drying = units[0].drying.as_ref().unwrap();
+        assert_eq!(drying.status, DryingStatus::Off);
+        assert_eq!(drying.minutes_remaining, Some(720));
+        assert!(!drying.active);
+        assert_eq!(start_block_reason(drying), None);
+        assert!(!drying_reached(&report, 128, true));
+        // Stop still reaches the unit, so the leftover timer can be cleared.
+        assert!(!stop_is_noop(drying));
     }
 
     fn drying_test_client(port: u16, host: String) -> Client {
@@ -8462,6 +9451,9 @@ mod tests {
             for _ in 0..2 {
                 let command = read_test_packet(&mut stream);
                 let command = mqtt_publish_payload(command.kind, &command.payload).unwrap();
+                // A requested subset still goes out as the full sequence.
+                let gcode: Value = serde_json::from_slice(&command).unwrap();
+                assert_eq!(gcode["print"]["param"], "G28");
                 let sequence = payload_sequence_id(&command).unwrap();
                 let command_name = command_correlation(&command).unwrap().command;
                 let refresh = read_test_packet(&mut stream);
@@ -8500,7 +9492,7 @@ mod tests {
             .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::X])
             .unwrap();
         client
-            .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::X])
+            .motion_home(Some("access-code"), None, &[crate::moonraker::Axis::Z])
             .unwrap();
 
         server.join().unwrap();
@@ -8640,6 +9632,157 @@ mod tests {
         server.join().unwrap();
         assert_eq!(reply.code, 331);
         assert_eq!(records.recv().unwrap(), b"USER bblp\r\n");
+    }
+
+    #[test]
+    fn a_cleartext_421_on_the_ftps_port_is_a_busy_file_service() {
+        let refusal =
+            include_str!("../../../../fixtures/bambu/ftps/cleartext-421-refusal/greeting.txt");
+        // Any other cleartext answer is still a failed TLS handshake.
+        for (greeting, busy) in [(refusal, true), ("220 Service ready.", false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = thread::spawn(move || {
+                // The TLS handshake, then the plain read that follows it.
+                for _ in 0..2 {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    socket
+                        .write_all(format!("{}\r\n", greeting.trim_end()).as_bytes())
+                        .unwrap();
+                    while let Ok(1..) = socket.read(&mut [0; 512]) {}
+                }
+            });
+            let profile = Profile::new("127.0.0.1", "SN001", true).unwrap();
+
+            let error = FtpsConnection::open_on_port(&profile, port, Some("access-code"), None)
+                .err()
+                .unwrap();
+
+            server.join().unwrap();
+            assert_eq!(matches!(error, Error::FileServiceBusy), busy, "{error}");
+            assert_eq!(matches!(error, Error::Tls), !busy, "{error}");
+        }
+    }
+
+    /// A logged-in control connection to a printer-side session that accepts
+    /// one `STOR /cube.3mf`, reads its data channel to the end, and then lets
+    /// `finish` answer on the control channel. Like the affected firmware, the
+    /// server never sends a TLS close_notify of its own. It yields the bytes
+    /// it stored and whether the client ended the data channel with one.
+    fn ftp_upload_session(
+        timeout: Duration,
+        finish: impl FnOnce(&mut SslStream<TcpStream>) + Send + 'static,
+    ) -> (FtpsConnection, thread::JoinHandle<(Vec<u8>, bool)>) {
+        let acceptor = test_acceptor();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let mut control = acceptor.accept(listener.accept().unwrap().0).unwrap();
+            let mut command = [0; 64];
+            let read = control.read(&mut command).unwrap();
+            assert_eq!(&command[..read], b"EPSV\r\n");
+            let passive = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = passive.local_addr().unwrap().port();
+            control
+                .write_all(
+                    format!("229 Entering Extended Passive Mode (|||{port}|)\r\n").as_bytes(),
+                )
+                .unwrap();
+            let read = control.read(&mut command).unwrap();
+            assert_eq!(&command[..read], b"STOR /cube.3mf\r\n");
+            control.write_all(b"150 Ok to send data.\r\n").unwrap();
+            let mut data = acceptor.accept(passive.accept().unwrap().0).unwrap();
+            let mut stored = Vec::new();
+            let mut chunk = [0; 512];
+            // A closed data channel reads as zero bytes or as an error,
+            // depending on how the TLS library reports a missing close_notify.
+            while let Ok(read @ 1..) = data.read(&mut chunk) {
+                stored.extend_from_slice(&chunk[..read]);
+            }
+            let closed_by_tls = data
+                .get_shutdown()
+                .contains(openssl::ssl::ShutdownState::RECEIVED);
+            finish(&mut control);
+            (stored, closed_by_tls)
+        });
+
+        let connector = tls_connector().unwrap();
+        let ssl = connector
+            .configure()
+            .unwrap()
+            .verify_hostname(false)
+            .into_ssl("SN001")
+            .unwrap();
+        let mut control = SslStream::new(ssl, TcpStream::connect(address).unwrap()).unwrap();
+        control.connect().unwrap();
+        let connection = FtpsConnection {
+            control,
+            connector,
+            profile: Profile::new("127.0.0.1", "SN001", true).unwrap(),
+            fingerprint: None,
+            timeout,
+            session: None,
+            pending: Vec::new(),
+            last_reply: String::new(),
+        };
+        (connection, server)
+    }
+
+    #[test]
+    fn an_upload_waits_out_a_late_completion_reply_but_not_a_missing_one() {
+        // The printer is still writing the file out when the last byte
+        // arrives, so its 226 trails the data channel by several command
+        // timeouts. 4 MiB at the slowest accepted rate is a 64 s budget.
+        let timeout = Duration::from_millis(100);
+        let (mut connection, server) = ftp_upload_session(timeout, move |control| {
+            thread::sleep(timeout * 4);
+            control.write_all(b"226 Transfer complete.\r\n").unwrap();
+        });
+        let uploaded = connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4 << 20);
+        assert_eq!(uploaded.unwrap(), 4);
+        assert_eq!(server.join().unwrap().0, b"G28\n");
+
+        // A reply that never comes still fails the upload, and a file too
+        // small to earn a longer budget is given the minimum one.
+        let (mut connection, server) = ftp_upload_session(timeout, |control| {
+            let _ = control.read(&mut [0; 16]);
+        });
+        let started = Instant::now();
+        assert!(matches!(
+            connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4),
+            Err(Error::Timeout)
+        ));
+        assert!(started.elapsed() >= timeout * (FTP_TRANSFER_TIMEOUT_FACTOR - 1));
+        drop(connection);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_upload_sends_close_notify_without_waiting_for_the_printers() {
+        let (mut connection, server) = ftp_upload_session(Duration::from_millis(100), |control| {
+            control.write_all(b"226 Transfer complete.\r\n").unwrap();
+        });
+        // Waiting for the printer's close_notify would use up this 64 s budget.
+        let started = Instant::now();
+        let uploaded = connection.upload("/cube.3mf", &mut &b"G28\n"[..], 4 << 20);
+
+        assert_eq!(uploaded.unwrap(), 4);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(server.join().unwrap().1, "a complete upload sends one");
+
+        // A transfer cut short must not look complete to the printer.
+        struct Unreadable;
+        impl Read for Unreadable {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::InvalidData.into())
+            }
+        }
+        let (mut connection, server) = ftp_upload_session(Duration::from_millis(100), |control| {
+            let refusal = b"426 Failure reading network stream.\r\n";
+            control.write_all(refusal).unwrap();
+        });
+        assert!(connection.upload("/cube.3mf", &mut Unreadable, 4).is_err());
+        assert!(!server.join().unwrap().1, "a failed upload sends none");
     }
 
     #[test]

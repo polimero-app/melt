@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "upgrade-new-ver-list-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_SAMPLE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceCore/DevUpgrade.cpp#L48-L57",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the key names the upstream parser reads; no printer payload was copied.",
+    "Module names and version numbers are synthetic.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "Each print.upgrade_state.new_ver_list entry names its module in name, the version it replaces in cur_ver and the advertised target in new_ver.",
+  "qualification": "Source-derived regression input for the firmware-update parser. Bambu Studio's sw_new_ver is the name of its own struct member, not a key in this list. No model or firmware line is qualified.",
+  "removalCondition": "Supplement with a consented physical capture of an advertised update, scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["report.json"]
+}

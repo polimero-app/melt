@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "h2d-active-extruder-temperature-source",
+  "capturedAt": "2026-12-14T12:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H2D",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/Keralots/BambuHelper/blob/041243c6e8cb7ee5aa2bb15634ca045c1064dd6b/src/bambu_mqtt.cpp",
+  "sourceRevision": "041243c6e8cb7ee5aa2bb15634ca045c1064dd6b",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal sample with synthetic readings; no upstream file or capture is copied.",
+    "Contains only the job state, the flat nozzle pair and the extruder state word with two packed temperatures.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "On a dual-nozzle report the flat nozzle_temper pair is not the nozzle in use: the active extruder is the device.extruder.info entry whose id equals state bits 4-7, and its temp packs the current reading in the low 16 bits and the target in the high 16 bits.",
+  "qualification": "Source-derived regression input for the status parser. The upstream client skips the flat pair on H2D/H2C reports that list two extruders; Bambu Studio's ExtderSystemParser::ParseV2_0 decodes the same state bits and packed temperature. No module firmware is asserted.",
+  "removalCondition": "Replace with a consented physical dual-nozzle capture scoped to model and module firmware that shows the flat pair and the active extruder entry in one report.",
+  "files": ["report.json"]
+}

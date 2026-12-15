@@ -1,0 +1,10 @@
+{
+  "print": {
+    "upgrade_state": {
+      "new_ver_list": [
+        { "name": "ota", "cur_ver": "01.08.00.00", "new_ver": "01.09.00.00" },
+        { "name": "ams/0", "cur_ver": "00.00.06.40", "new_ver": "00.00.06.49" }
+      ]
+    }
+  }
+}

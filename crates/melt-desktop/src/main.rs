@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    io::{Cursor, Read, Write},
+    io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Condvar, LazyLock, Mutex,
@@ -32,7 +32,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 mod plugs;
-mod preview;
+use melt_desktop::preview;
 mod webrtc_camera;
 
 #[tauri::command(async)]
@@ -212,7 +212,10 @@ fn save_slicer(
         })
         .map_err(preferences_error)?;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]
@@ -233,7 +236,10 @@ fn set_slicer_enabled(
         .ok_or_else(|| CommandError::new("slicerNotFound"))?;
     slicer.enabled = request.enabled;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]
@@ -249,7 +255,10 @@ fn remove_slicer(
     let mut stored = preferences::Preferences::open(&dir).map_err(preferences_error)?;
     stored.remove_slicer(&name).map_err(preferences_error)?;
     stored.save(&dir).map_err(preferences_error)?;
-    Ok(stored.slicers)
+    Ok(preferences::merge_slicers(
+        &stored.slicers,
+        &preferences::detect_slicers(),
+    ))
 }
 
 #[tauri::command(async)]
@@ -967,7 +976,7 @@ impl PreviewCache {
     }
 }
 
-const PREVIEW_CACHE_VERSION: &str = "zip-first-model-v1";
+const PREVIEW_CACHE_VERSION: &str = "model-previews-v4";
 
 fn preview_cache_key(request: &FilePreviewRequest, printer_key: &str) -> String {
     format!(
@@ -1046,7 +1055,7 @@ fn discover_printers(
         .scan_lock
         .lock()
         .map_err(|_| CommandError::new("discoveryFailed"))?;
-    let discovered = melt_core::bambu::discover(Duration::from_secs(5))
+    let discovered = melt_core::bambu::discover(melt_core::bambu::DISCOVERY_WINDOW)
         .map_err(|_| CommandError::new("discoveryFailed"))?;
     update_presence_cache(&state, &discovered, Duration::from_secs(60));
     Ok(discovered)
@@ -1790,6 +1799,39 @@ fn update_presence_cache(
     }
 }
 
+/// What a status change is worth announcing. Completion needs a job that ran
+/// to its end: a cancelled job lands in `Idle` as well and announces nothing.
+fn notification_kind(
+    preferences: &NotificationPreferences,
+    old: &MonitorEntry,
+    new: &MonitorEntry,
+) -> Option<&'static str> {
+    let old_state = old.status.as_ref().map(|status| status.state);
+    let new_state = new.status.as_ref().map(|status| status.state);
+    if preferences.completion
+        && matches!(
+            old_state,
+            Some(moonraker::PrinterState::Printing | moonraker::PrinterState::Paused)
+        )
+        && new_state == Some(moonraker::PrinterState::Idle)
+        && new
+            .status
+            .as_ref()
+            .is_some_and(|status| status.job_completed)
+    {
+        Some("completion")
+    } else if preferences.failure
+        && new_state == Some(moonraker::PrinterState::Error)
+        && old_state != new_state
+    {
+        Some("failure")
+    } else if preferences.disconnection && old.error.is_none() && new.error.is_some() {
+        Some("disconnection")
+    } else {
+        None
+    }
+}
+
 fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
     let current = state
         .entries
@@ -1814,27 +1856,7 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
         let Some(old) = previous.get(name) else {
             continue;
         };
-        let old_state = old.status.as_ref().map(|status| status.state);
-        let new_state = entry.status.as_ref().map(|status| status.state);
-        let kind = if preferences.completion
-            && matches!(
-                old_state,
-                Some(moonraker::PrinterState::Printing | moonraker::PrinterState::Paused)
-            )
-            && new_state == Some(moonraker::PrinterState::Idle)
-        {
-            Some("completion")
-        } else if preferences.failure
-            && new_state == Some(moonraker::PrinterState::Error)
-            && old_state != new_state
-        {
-            Some("failure")
-        } else if preferences.disconnection && old.error.is_none() && entry.error.is_some() {
-            Some("disconnection")
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
+        if let Some(kind) = notification_kind(&preferences, old, entry) {
             let _ = app.emit(
                 "printer-notification",
                 NotificationEvent {
@@ -2339,9 +2361,12 @@ fn print_library_file(
         }
         options.plate = Some(preflight.selected_plate.index);
         options.display_name = Some(preflight.names.display_name.clone());
-        if let Some(mapping) = &preflight.filament_mapping {
-            options.use_ams = !mapping.ams_mapping.is_empty();
+        if let Some(mapping) = &preflight.filament_mapping
+            && mapping.status == melt_core::bambu::MappingStatus::Exact
+        {
+            options.use_ams = mapping.use_ams;
             options.ams_mapping.clone_from(&mapping.ams_mapping);
+            options.ams_mapping2.clone_from(&mapping.ams_mapping2);
             options.nozzle_mapping.clone_from(&mapping.nozzle_mapping);
         }
         let _ = app.emit(
@@ -2388,7 +2413,7 @@ fn print_library_file(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::JobStart,
     )?;
     let result = current_pool_operation(&state, generation, Operation::JobStart, |pool| {
@@ -2433,7 +2458,7 @@ fn printer_job_action(
     };
     let (generation, printer) = pooled_desktop_printer(&state, &request.name, operation)?;
     let allowed = match request.action.as_str() {
-        "start" => &[moonraker::PrinterState::Idle][..],
+        "start" => &READY_FOR_WORK[..],
         "pause" => &[moonraker::PrinterState::Printing][..],
         "resume" => &[moonraker::PrinterState::Paused][..],
         "cancel" => &[
@@ -2503,7 +2528,7 @@ fn printer_temperature_set(
             &state,
             generation,
             &printer,
-            &[moonraker::PrinterState::Idle],
+            &READY_FOR_WORK,
             Operation::TemperatureSet,
         )?;
         let result =
@@ -2540,7 +2565,7 @@ fn printer_temperature_set(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::TemperatureSet,
     )?;
     let result = current_pool_operation(&state, generation, Operation::TemperatureSet, |pool| {
@@ -2598,7 +2623,7 @@ fn printer_motion_home(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::MotionHome,
     )?;
     let result = current_pool_operation(&state, generation, Operation::MotionHome, |pool| {
@@ -2631,7 +2656,7 @@ fn printer_motion_jog(
         &state,
         generation,
         &printer,
-        &[moonraker::PrinterState::Idle],
+        &READY_FOR_WORK,
         Operation::MotionJog,
     )?;
     let result = current_pool_operation(&state, generation, Operation::MotionJog, |pool| {
@@ -2985,59 +3010,15 @@ fn library_file_preview(
     if let Some(preview) = lookup_preview_cache(&state, &cache_key) {
         return Ok(preview);
     }
-    let extension = request
-        .path
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "3mf" | "stl" | "obj" | "zip") {
-        return Err(CommandError::new("thumbnailUnsupported"));
-    }
     let _permit = RENDER_SEMAPHORE.acquire();
     let absolute = resolve_absolute_path(&request.path)?;
-    if extension == "zip" {
-        let archive =
-            std::fs::File::open(&absolute).map_err(|_| CommandError::new("libraryUnavailable"))?;
-        let (model_extension, bytes) = preview::first_model_in_zip(archive).map_err(|error| {
-            CommandError::new(match error {
-                preview::PreviewError::TooLarge => "thumbnailTooLarge",
-                _ => "thumbnailInvalid",
-            })
-        })?;
-        return render_preview(&model_extension, bytes, cache_key, &state, size);
-    }
-    // A local file is seekable, so a 3mf's embedded thumbnail (present on
-    // nearly every slicer-exported file) can be read directly from disk
-    // without loading the whole model into memory first.
-    if extension == "3mf"
-        && let Some(thumbnail) = std::fs::File::open(&absolute)
-            .ok()
-            .and_then(extract_3mf_thumbnail)
-    {
-        let preview = FilePreviewResponse {
-            kind: "png",
-            data: STANDARD.encode(thumbnail),
-        };
-        cache_preview(&state, &cache_key, &preview, size == preview::GRID_SIZE);
-        return Ok(preview);
-    }
-    // Check the size before reading so an oversized model never lands in
-    // memory; `take` also bounds a file that grows after the metadata check.
-    let file =
-        std::fs::File::open(&absolute).map_err(|_| CommandError::new("libraryUnavailable"))?;
-    let length = file
-        .metadata()
-        .map_err(|_| CommandError::new("libraryUnavailable"))?
-        .len();
-    if length > preview::MAX_MODEL_BYTES as u64 {
-        return Err(CommandError::new("thumbnailTooLarge"));
-    }
-    let mut bytes = Vec::with_capacity(length as usize);
-    file.take(preview::MAX_MODEL_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| CommandError::new("libraryUnavailable"))?;
-    render_preview(&extension, bytes, cache_key, &state, size)
+    let png = preview::local_preview(&absolute, size).map_err(preview_error)?;
+    let response = FilePreviewResponse {
+        kind: "png",
+        data: STANDARD.encode(png),
+    };
+    cache_preview(&state, &cache_key, &response, size == preview::GRID_SIZE);
+    Ok(response)
 }
 
 /// Bounds concurrent thumbnail work (disk-cache reads and CPU-heavy
@@ -3151,39 +3132,18 @@ fn write_disk_preview_cache(cache_key: &str, preview: &FilePreviewResponse) {
     }
 }
 
-/// Scans every PNG in the bundle and prefers one with "thumbnail" in its
-/// name, falling back to the first PNG found — slicers don't all use the
-/// same handful of well-known paths, so matching only exact names like
-/// `Metadata/thumbnail.png` silently missed real files.
+#[cfg(test)]
 fn extract_3mf_thumbnail(reader: impl Read + std::io::Seek) -> Option<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(reader).ok()?;
-    let names: Vec<String> = archive
-        .file_names()
-        .filter_map(|name| name.ok().map(|name| name.into_owned()))
-        .collect();
-    let mut fallback = None;
-    let mut chosen = None;
-    for name in names {
-        if !name.to_ascii_lowercase().ends_with(".png") {
-            continue;
-        }
-        if name.to_ascii_lowercase().contains("thumbnail") {
-            chosen = Some(name);
-            break;
-        }
-        fallback.get_or_insert(name);
-    }
-    let name = chosen.or(fallback)?;
-    let entry = archive.by_name(&name).ok()?;
-    if entry.size() > preview::MAX_PREVIEW_BYTES as u64 {
-        return None;
-    }
-    let mut thumbnail = Vec::new();
-    entry
-        .take(preview::MAX_PREVIEW_BYTES as u64 + 1)
-        .read_to_end(&mut thumbnail)
-        .ok()?;
-    preview::validate_png(&thumbnail).then_some(thumbnail)
+    preview::extract_3mf_thumbnail(reader)
+}
+
+fn preview_error(error: preview::PreviewError) -> CommandError {
+    CommandError::new(match error {
+        preview::PreviewError::TooLarge => "thumbnailTooLarge",
+        preview::PreviewError::Unsupported => "thumbnailUnsupported",
+        preview::PreviewError::Unavailable => "libraryUnavailable",
+        _ => "thumbnailInvalid",
+    })
 }
 
 /// Renders (and caches) a model thumbnail from already-in-memory file bytes,
@@ -3199,56 +3159,32 @@ fn render_preview(
     state: &PreviewState,
     size: (usize, usize),
 ) -> Result<FilePreviewResponse, CommandError> {
-    // Large renders are session-scoped: a 1920x1080 PNG is 1-3 MB against
-    // roughly 50 KB for a grid thumbnail, and the on-disk cache has no
-    // eviction policy to keep a big library from filling the disk.
-    let persist = size == preview::GRID_SIZE;
-    if extension == "3mf" {
-        // A slicer's baked-in thumbnail is its own render, with plate,
-        // filament colours and supports. Our flat-shaded rasterization would
-        // be sharper at the large size and a worse picture, so the embedded
-        // one wins at every size.
-        if let Some(thumbnail) = extract_3mf_thumbnail(Cursor::new(&bytes)) {
-            let preview = FilePreviewResponse {
-                kind: "png",
-                data: STANDARD.encode(thumbnail),
-            };
-            cache_preview(state, &cache_key, &preview, persist);
-            return Ok(preview);
+    let png = preview::from_bytes(extension, &bytes, size).map_err(preview_error)?;
+    let response = FilePreviewResponse {
+        kind: "png",
+        data: STANDARD.encode(png),
+    };
+    cache_preview(state, &cache_key, &response, size == preview::GRID_SIZE);
+    Ok(response)
+}
+
+/// `spawn` succeeds even for a binary the loader then rejects (e.g. one
+/// copied out of a flatpak, missing its runtime libraries), so a slicer that
+/// exits non-zero this soon is reported as a launch failure.
+// ponytail: fixed window; a slicer that crashes later only emits
+// `slicer-process-exited`.
+const SLICER_STARTUP_GRACE: Duration = Duration::from_millis(1500);
+
+fn failed_during_startup(child: &mut std::process::Child, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        match child.try_wait() {
+            // A clean early exit means the file went to a running instance.
+            Ok(Some(status)) => return !status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            _ => return false,
         }
-        if bytes.len() > preview::MAX_MODEL_BYTES {
-            return Err(CommandError::new("thumbnailTooLarge"));
-        }
-        let png = preview::rasterize_3mf(&bytes, size).map_err(|error| {
-            CommandError::new(match error {
-                preview::PreviewError::TooLarge => "thumbnailTooLarge",
-                _ => "thumbnailInvalid",
-            })
-        })?;
-        let preview = FilePreviewResponse {
-            kind: "png",
-            data: STANDARD.encode(png),
-        };
-        cache_preview(state, &cache_key, &preview, persist);
-        return Ok(preview);
     }
-    if matches!(extension, "stl" | "obj") {
-        if bytes.len() > preview::MAX_MODEL_BYTES {
-            return Err(CommandError::new("thumbnailTooLarge"));
-        }
-        let png = preview::rasterize(extension, &bytes, size)
-            .map_err(|_| CommandError::new("thumbnailInvalid"))?;
-        let preview = FilePreviewResponse {
-            kind: "png",
-            data: STANDARD.encode(png),
-        };
-        cache_preview(state, &cache_key, &preview, persist);
-        return Ok(preview);
-    }
-    Ok(FilePreviewResponse {
-        kind: "model",
-        data: STANDARD.encode(bytes),
-    })
 }
 
 #[tauri::command(async)]
@@ -3273,10 +3209,13 @@ fn open_file_with_slicer(
         .and_then(|name| name.to_str())
         .unwrap_or("model")
         .to_owned();
-    let child = std::process::Command::new(&slicer.path)
+    let mut child = std::process::Command::new(&slicer.path)
         .arg(&absolute)
         .spawn()
         .map_err(|_| CommandError::new("slicerLaunchFailed"))?;
+    if failed_during_startup(&mut child, SLICER_STARTUP_GRACE) {
+        return Err(CommandError::new("slicerLaunchFailed"));
+    }
     let pid = child.id();
     let info = SlicerProcessInfo {
         pid,
@@ -3645,10 +3584,7 @@ fn proxy_camera_stream(
     expected: &str,
     stop: &AtomicBool,
 ) {
-    let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut request = [0; 4096];
-    let read = socket.read(&mut request).unwrap_or_default();
-    if !camera_preview_request(&request[..read], expected) {
+    if !camera_viewer_authorized(&mut socket, expected) {
         let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         return;
     }
@@ -3701,10 +3637,7 @@ fn proxy_h264_stream(
     expected: &str,
     stop: &AtomicBool,
 ) {
-    let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut request = [0; 4096];
-    let read = socket.read(&mut request).unwrap_or_default();
-    if !camera_preview_request(&request[..read], expected) {
+    if !camera_viewer_authorized(&mut socket, expected) {
         let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         return;
     }
@@ -3769,6 +3702,20 @@ fn subscribe_camera(
             capabilities.as_ref(),
         )
         .map_err(|error| operation_error(DriverError::Camera(error), operation))
+}
+
+/// Reads the viewer's request from a freshly accepted socket and checks its
+/// token.
+///
+/// The listener polls in non-blocking mode, which accepted sockets inherit on
+/// macOS and Windows but not on Linux. Reading the request and streaming frames
+/// both rely on blocking I/O, so the socket is switched back before first use.
+fn camera_viewer_authorized(socket: &mut TcpStream, expected: &str) -> bool {
+    let _ = socket.set_nonblocking(false);
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut request = [0; 4096];
+    let read = socket.read(&mut request).unwrap_or_default();
+    camera_preview_request(&request[..read], expected)
 }
 
 fn camera_preview_request(request: &[u8], expected: &str) -> bool {
@@ -3964,6 +3911,15 @@ fn invalidate(state: &MonitorState, name: &str) {
     }
 }
 
+/// States that accept a new job, motion or a temperature target. A job that
+/// failed leaves both drivers in `Error` with the device ready, and `Status`
+/// cannot tell that from a device fault, so a faulted printer's own refusal of
+/// the command is the backstop.
+const READY_FOR_WORK: [moonraker::PrinterState; 2] = [
+    moonraker::PrinterState::Idle,
+    moonraker::PrinterState::Error,
+];
+
 fn ensure_state(
     state: &MonitorState,
     generation: u64,
@@ -4099,11 +4055,26 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
             melt_core::bambu::CameraError::Pin(_)
             | melt_core::bambu::CameraError::MissingCertificate,
         ) => "cameraTlsFailed",
+        DriverError::Camera(
+            error @ (melt_core::bambu::CameraError::LiveViewDisabled
+            | melt_core::bambu::CameraError::LiveViewRejected),
+        ) => {
+            return CommandError::of("cameraPreviewUnavailable", operation)
+                .with_detail(error.to_string());
+        }
         DriverError::Moonraker(_) | DriverError::Bambu(_) | DriverError::Camera(_) => {
             "printerOperationFailed"
         }
     };
-    CommandError::of(code, operation)
+    let failure = CommandError::of(code, operation);
+    match error {
+        // The driver has already reduced the printer's reason to one bounded
+        // line without control characters.
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(_, Some(reason))) => {
+            failure.with_detail(reason)
+        }
+        _ => failure,
+    }
 }
 
 #[tauri::command(async)]
@@ -4284,6 +4255,22 @@ mod renderer_tests {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn slicer_startup_crash_is_detected() {
+        use std::{process::Command, time::Duration};
+        let grace = Duration::from_millis(300);
+        let spawn = |script| Command::new("sh").args(["-c", script]).spawn().unwrap();
+        // A slicer whose libraries are missing dies straight away.
+        assert!(super::failed_during_startup(&mut spawn("exit 127"), grace));
+        // Handing the file to an already-running instance exits cleanly.
+        assert!(!super::failed_during_startup(&mut spawn("exit 0"), grace));
+        let mut running = spawn("sleep 5");
+        assert!(!super::failed_during_startup(&mut running, grace));
+        running.kill().unwrap();
+        running.wait().unwrap();
+    }
+
     #[test]
     fn breadcrumbs_start_at_library_folder() {
         use std::path::Path;
@@ -4306,7 +4293,7 @@ mod tests {
 
     use std::{
         io::{BufRead, BufReader, Write},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
@@ -4328,8 +4315,8 @@ mod tests {
         FIRMWARE_UPDATE_STALE_AFTER, FirmwareUpdateEntry, FirmwareUpdateState,
         MonitorConnectionState, MonitorEntry, MonitorState, PresenceCache, PresenceState, Profile,
         STATUS_CACHE_HEARTBEAT, StatusCacheThrottle, Viewer, cached_monitor_entry_at,
-        cached_ui_monitor_entry, camera_error, camera_preview_request, current_firmware_entry,
-        ensure_state, extract_3mf_thumbnail, h264_codec, h264_frame_header,
+        cached_ui_monitor_entry, camera_error, camera_preview_request, camera_viewer_authorized,
+        current_firmware_entry, ensure_state, extract_3mf_thumbnail, h264_codec, h264_frame_header,
         invalidate_firmware_updates, load_status_cache_from, monitor_connection_state,
         operation_error, profile_with_observed_model, retain_firmware_update_failure,
         save_status_cache_to, store_firmware_update,
@@ -4404,6 +4391,60 @@ mod tests {
 
         assert_eq!(error.code, "printerTimeout");
         assert_eq!(error.operation, Some("status"));
+    }
+
+    #[test]
+    fn a_refused_live_view_tells_the_user_which_printer_setting_to_enable() {
+        for refusal in [
+            melt_core::bambu::CameraError::LiveViewDisabled,
+            melt_core::bambu::CameraError::LiveViewRejected,
+        ] {
+            let error = operation_error(
+                drivers::DriverError::Camera(refusal),
+                Operation::CameraStream,
+            );
+
+            assert_eq!(error.code, "cameraPreviewUnavailable");
+            assert!(error.detail.unwrap().contains("LAN Only Liveview"));
+        }
+    }
+
+    #[test]
+    fn moonraker_refusals_carry_the_printer_reason_as_detail() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let body = r#"{"error":{"code":400,"message":"Must home axis first"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let profile = moonraker::Profile::new(&host, false, Duration::from_secs(5)).unwrap();
+        let refused = moonraker::Client::new(profile)
+            .unwrap()
+            .emergency_stop(None)
+            .unwrap_err();
+        server.join().unwrap();
+
+        let error = operation_error(
+            drivers::DriverError::Moonraker(refused),
+            Operation::EmergencyStop,
+        );
+
+        assert_eq!(error.code, "printerOperationFailed");
+        assert_eq!(error.detail.as_deref(), Some("Must home axis first"));
     }
 
     /// The settings panel shows the model rather than accepting one, so a
@@ -4492,6 +4533,71 @@ mod tests {
             &[entry("t4", true)],
             start + Duration::from_secs(10) + STATUS_CACHE_HEARTBEAT,
         ));
+    }
+
+    #[test]
+    fn only_a_completed_job_announces_completion() {
+        let bodies = [
+            r#"{"result":{"status":{"print_stats":{"state":"printing"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"complete"}}}}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"cancelled"}}}}"#,
+            r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error"}}}}"#,
+        ];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for body in bodies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let profile = drivers::Profile::Moonraker(
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(2))
+                .unwrap(),
+        );
+        let [printing, completed, cancelled, failed] = bodies.map(|_| MonitorEntry {
+            name: "printer".into(),
+            driver: "moonraker".into(),
+            status: Some(drivers::status(&profile, None, None).unwrap()),
+            error: None,
+            stale: false,
+            connection_state: MonitorConnectionState::Live,
+            observed_at: None,
+        });
+        server.join().unwrap();
+        let preferences = super::NotificationPreferences::default();
+
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &completed),
+            Some("completion")
+        );
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &cancelled),
+            None
+        );
+        assert_eq!(
+            super::notification_kind(&preferences, &printing, &failed),
+            Some("failure")
+        );
+        // A failure whose error arrives one report late passes through an idle
+        // sample first. That sample announces nothing and the error still does.
+        assert_eq!(
+            super::notification_kind(&preferences, &cancelled, &failed),
+            Some("failure")
+        );
     }
 
     #[test]
@@ -4732,6 +4838,76 @@ mod tests {
         server.join().unwrap();
     }
 
+    #[test]
+    fn a_failed_job_keeps_the_printer_ready_for_new_work() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            for body in [
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error","message":"Move out of range"}}}}"#,
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"paused"}}}}"#,
+            ] {
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        let profile =
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(2))
+                .unwrap();
+        let printer = DesktopPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(profile),
+            access_code: None,
+            tls_fingerprint: None,
+        };
+        let state = MonitorState::default();
+        let generation = state.pool.lifecycle_generation();
+
+        ensure_state(
+            &state,
+            generation,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        )
+        .unwrap();
+        let busy = ensure_state(
+            &state,
+            generation,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        )
+        .unwrap_err();
+
+        server.join().unwrap();
+        assert_eq!(busy.code, "printerWrongState");
+        assert_eq!(busy.state, Some("paused"));
+        for blocked in [
+            moonraker::PrinterState::Printing,
+            moonraker::PrinterState::Unknown,
+        ] {
+            assert!(
+                super::check_allowed_state(blocked, &super::READY_FOR_WORK, Operation::MotionHome)
+                    .is_err()
+            );
+        }
+    }
+
     fn zip_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buffer = Vec::new();
         {
@@ -4747,9 +4923,14 @@ mod tests {
     }
 
     fn test_png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![0; (width * height * 3) as usize])
+            .unwrap();
+        drop(writer);
         bytes
     }
 
@@ -4809,6 +4990,26 @@ mod tests {
             TOKEN
         ));
         assert!(!camera_preview_request(b"", TOKEN));
+    }
+
+    #[test]
+    fn camera_viewer_request_waits_on_a_socket_that_inherited_non_blocking_mode() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        // macOS and Windows hand back accepted sockets in the listener's
+        // non-blocking mode; Linux does not, so reproduce it explicitly.
+        socket.set_nonblocking(true).unwrap();
+        let request = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            client
+                .write_all(format!("GET {TOKEN} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+                .unwrap();
+            client
+        });
+
+        assert!(camera_viewer_authorized(&mut socket, TOKEN));
+        drop(request.join().unwrap());
     }
 
     #[test]

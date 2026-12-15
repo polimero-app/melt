@@ -46,7 +46,7 @@ pub use camera_manager::{
 };
 pub use camera_negotiation::{CameraSelection, CameraSelectionSource, select_camera_transport};
 pub use capabilities::{CapabilityObservations, ObservationSource, Observed, ReportKind};
-pub use discovery::{DiscoveredPrinter, DiscoveryError, discover};
+pub use discovery::{DISCOVERY_WINDOW, DiscoveredPrinter, DiscoveryError, discover};
 pub use firmware::{
     FirmwareInventory, FirmwareModule, FirmwareVersion, merge_history_report,
     merge_public_catalogue_report,
@@ -55,7 +55,9 @@ pub use identity::{
     CanonicalModel, ModelConflict, ModelDetection, ModelEntry, ModelIdentity, ModelSource, detect,
     models,
 };
-pub use mapping::{FilamentAssignment, FilamentMapping, MappingStatus, reconcile_filaments};
+pub use mapping::{
+    AmsSlot, FilamentAssignment, FilamentMapping, MappingStatus, reconcile_filaments,
+};
 pub use model_defaults::ModelDefaults;
 pub use names::{JobNames, NameError, derive_job_names, validate_remote_filename};
 pub use package::{
@@ -82,6 +84,7 @@ const CAMERA_PORT: u16 = 6000;
 const CAMERA_AUTH_SIZE: usize = 80;
 const CAMERA_FRAME_HEADER_SIZE: usize = 16;
 const CAMERA_MAX_FRAME_SIZE: u32 = 1 << 20;
+const JPEG_START_OF_IMAGE: [u8; 2] = [0xFF, 0xD8];
 const MJPEG_BOUNDARY: &str = "frame";
 
 #[derive(Clone, Debug)]
@@ -342,20 +345,11 @@ impl RuntimeCapabilities {
         };
         let model_family = identity.family;
         let (camera, storage_transport, storage_volumes, extruder_count) = match model_family {
-            ModelFamily::A1 | ModelFamily::A2 => (
+            // Bambu Studio's profiles for P1P, P1S, A1, A1 mini and A2L keep
+            // `ipcam.liveview.local` at "local", the port-6000 transport, in
+            // every firmware block. A live advertisement or probe outranks it.
+            ModelFamily::A1 | ModelFamily::A2 | ModelFamily::P1 => (
                 CameraTransport::MjpegTls,
-                StorageTransport::Ftps,
-                vec![StorageVolume::SdCard],
-                Some(1),
-            ),
-            ModelFamily::P1 => (
-                if identity.canonical == CanonicalModel::P1S {
-                    // Community implementations disagree across P1S firmware;
-                    // negotiate from a live advertisement or safe probe.
-                    CameraTransport::Unknown
-                } else {
-                    CameraTransport::MjpegTls
-                },
                 StorageTransport::Ftps,
                 vec![StorageVolume::SdCard],
                 Some(1),
@@ -628,6 +622,14 @@ pub enum CameraError {
     Stream(#[source] io::Error),
     #[error("Bambu camera does not provide the requested encoded media")]
     UnsupportedMedia,
+    #[error(
+        "Bambu camera live view is switched off; enable LAN Only Liveview on the printer screen"
+    )]
+    LiveViewDisabled,
+    #[error(
+        "Bambu camera rejected the live-view request; check that LAN Only Liveview is enabled on the printer screen"
+    )]
+    LiveViewRejected,
 }
 
 /// A real Bambu LAN camera stream, converted from whichever protocol the
@@ -643,7 +645,8 @@ pub struct MjpegStream {
 }
 
 enum MjpegSource {
-    Classic(SslStream<TcpStream>),
+    /// The connection and the frame that proved it while it was opened.
+    Classic(SslStream<TcpStream>, Option<Vec<u8>>),
     H264(Box<H264Stream>),
 }
 
@@ -659,14 +662,17 @@ impl MjpegStream {
     /// Returns a socket handle that can interrupt a blocked stream read.
     pub fn shutdown_handle(&self) -> io::Result<TcpStream> {
         match &self.source {
-            MjpegSource::Classic(connection) => connection.get_ref().try_clone(),
+            MjpegSource::Classic(connection, _) => connection.get_ref().try_clone(),
             MjpegSource::H264(stream) => stream.shutdown_handle(),
         }
     }
 
     pub fn next_frame(&mut self) -> io::Result<Vec<u8>> {
         match &mut self.source {
-            MjpegSource::Classic(connection) => read_camera_frame(connection),
+            MjpegSource::Classic(connection, first_frame) => match first_frame.take() {
+                Some(frame) => Ok(frame),
+                None => read_camera_frame(connection),
+            },
             MjpegSource::H264(stream) => stream.next_jpeg_frame(),
         }
     }
@@ -691,9 +697,8 @@ impl Read for MjpegStream {
 /// the camera connection and its authentication. RTSPS (port 322, H.264) is
 /// tried first since that's what H/X-series printers exclusively serve; the
 /// classic MJPEG protocol (port 6000) is only tried as a fallback, and only
-/// when the RTSPS attempt failed for a reason other than a TLS fingerprint
-/// mismatch (a pin failure is a security signal, not evidence the printer
-/// doesn't support RTSPS, so it must not be silently swallowed by a retry).
+/// when the RTSPS attempt failed for a reason other than a TLS pin or
+/// certificate-identity failure (see `open_with_fallback`).
 pub fn open_mjpeg_stream(
     profile: &Profile,
     access_code: Option<&str>,
@@ -707,36 +712,77 @@ pub fn open_mjpeg_stream(
         .checked_add(timeout)
         .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
 
-    // Discovery gives us a strong ordering hint. Unknown models still probe
-    // RTSPS first, but both attempts share one caller-supplied deadline.
-    if profile.default_capabilities().camera != CameraTransport::MjpegTls {
-        match rtsp::open_decoded_h264_stream(
+    let classic = || {
+        open_classic_mjpeg_stream(
             profile,
-            access_code,
+            Some(access_code),
             fingerprint,
             camera_time_remaining(deadline)?,
-        ) {
-            Ok(stream) => {
-                return Ok(MjpegStream {
-                    source: MjpegSource::H264(Box::new(stream)),
-                    pending: Vec::new(),
-                });
-            }
-            Err(CameraError::Pin(error)) => return Err(CameraError::Pin(error)),
-            Err(_) => {}
-        }
+        )
+    };
+    // Discovery gives us a strong ordering hint. Unknown models still probe
+    // RTSPS first, but both attempts share one caller-supplied deadline.
+    if profile.default_capabilities().camera == CameraTransport::MjpegTls {
+        return classic();
     }
-
-    open_classic_mjpeg_stream(
-        profile,
-        Some(access_code),
-        fingerprint,
-        camera_time_remaining(deadline)?,
+    open_with_fallback(
+        || {
+            rtsp::open_decoded_h264_stream(
+                profile,
+                access_code,
+                fingerprint,
+                camera_time_remaining(deadline)?,
+            )
+            .map(MjpegStream::from_h264)
+        },
+        classic,
     )
+}
+
+/// Opens the preferred camera transport and, if that fails, the other one.
+/// The one-shot path and the shared camera owner both fall back through here.
+///
+/// A TLS pin or certificate-identity failure is a security signal, not
+/// evidence that the printer lacks a transport, so it ends the attempt.
+/// When both transports fail, `failure_rank` picks the failure to report.
+fn open_with_fallback<T>(
+    preferred: impl FnOnce() -> Result<T, CameraError>,
+    fallback: impl FnOnce() -> Result<T, CameraError>,
+) -> Result<T, CameraError> {
+    match preferred() {
+        Ok(stream) => Ok(stream),
+        Err(error @ (CameraError::Pin(_) | CameraError::Identity)) => Err(error),
+        Err(first) => fallback().map_err(|second| {
+            if failure_rank(&first) > failure_rank(&second) {
+                first
+            } else {
+                second
+            }
+        }),
+    }
+}
+
+/// Orders the failures of a two-transport attempt. A TLS pin or
+/// certificate-identity failure comes first: no other error may hide it,
+/// whichever attempt it came from. The rest are ordered by what they explain.
+/// A printer whose port 6000 is the file service rejects the classic
+/// handshake whatever the access code is, so that rejection must not hide
+/// credentials the RTSPS server refused. The rejection in turn says more than
+/// a port that did not answer.
+fn failure_rank(error: &CameraError) -> u8 {
+    match error {
+        CameraError::Pin(_) | CameraError::Identity => 3,
+        CameraError::Authentication(_) => 2,
+        CameraError::LiveViewRejected => 1,
+        _ => 0,
+    }
 }
 
 /// Opens only the classic framed-TLS MJPEG transport. Camera negotiation uses
 /// this after an explicit advertisement or as one arm of a safe probe.
+///
+/// The printer completes TLS and takes the auth packet even when it refuses
+/// live view, so success means one JPEG frame arrived within `timeout`.
 pub fn open_classic_mjpeg_stream(
     profile: &Profile,
     access_code: Option<&str>,
@@ -746,10 +792,23 @@ pub fn open_classic_mjpeg_stream(
     let access_code = access_code
         .filter(|value| !value.is_empty())
         .ok_or(CameraError::MissingAccessCode)?;
-    let mut connection = open_camera_connection(profile, fingerprint, timeout)?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
+    let mut connection = open_camera_connection(profile, fingerprint, deadline)?;
     send_camera_auth(&mut connection, access_code).map_err(CameraError::Authentication)?;
+    transport::set_socket_idle_timeout(connection.get_ref(), camera_time_remaining(deadline)?)
+        .map_err(|_| CameraError::Tls)?;
+    // ponytail: the remaining budget bounds each read, not the whole frame; a
+    // printer that trickles its first frame can overrun the caller's deadline.
+    let first_frame = read_first_camera_frame(&mut connection)?;
+    // The first frame used the remaining connect budget, which on the RTSPS
+    // fallback path can be a fraction of a second. A live stream needs the
+    // profile's steady-state idle budget instead.
+    transport::set_socket_idle_timeout(connection.get_ref(), profile.timeout())
+        .map_err(|_| CameraError::Tls)?;
     Ok(MjpegStream {
-        source: MjpegSource::Classic(connection),
+        source: MjpegSource::Classic(connection, Some(first_frame)),
         pending: Vec::new(),
     })
 }
@@ -805,11 +864,8 @@ pub fn snapshot(
 fn open_camera_connection(
     profile: &Profile,
     fingerprint: Option<&str>,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<SslStream<TcpStream>, CameraError> {
-    let deadline = Instant::now()
-        .checked_add(timeout)
-        .ok_or_else(|| CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)))?;
     let connector = transport::tls_connector().map_err(|_| CameraError::Tls)?;
     let (stream, _) = transport::open_tls(
         &connector,
@@ -827,11 +883,6 @@ fn open_camera_connection(
         TransportError::Timeout => CameraError::Connect(io::Error::from(io::ErrorKind::TimedOut)),
         _ => CameraError::Connect(io::Error::from(io::ErrorKind::ConnectionRefused)),
     })?;
-    // `timeout` here is the remaining connect budget, which on the RTSPS
-    // fallback path can be a fraction of a second. A live stream needs the
-    // profile's steady-state idle budget instead.
-    transport::set_socket_idle_timeout(stream.get_ref(), profile.timeout())
-        .map_err(|_| CameraError::Tls)?;
     Ok(stream)
 }
 
@@ -863,7 +914,22 @@ fn read_camera_frame(connection: &mut impl Read) -> io::Result<Vec<u8>> {
     }
     let mut frame = vec![0; size as usize];
     connection.read_exact(&mut frame)?;
+    if !frame.starts_with(&JPEG_START_OF_IMAGE) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "camera frame is not a JPEG image",
+        ));
+    }
     Ok(frame)
+}
+
+/// Reads the printer's answer to the auth packet. Anything other than a JPEG
+/// frame is the printer refusing live view, or a port that is not its camera.
+fn read_first_camera_frame(connection: &mut impl Read) -> Result<Vec<u8>, CameraError> {
+    read_camera_frame(connection).map_err(|error| match error.kind() {
+        io::ErrorKind::InvalidData => CameraError::LiveViewRejected,
+        _ => CameraError::Stream(error),
+    })
 }
 
 fn multipart_frame(frame: &[u8]) -> Vec<u8> {
@@ -972,6 +1038,25 @@ mod tests {
     }
 
     #[test]
+    fn manufacturer_profiles_naming_the_classic_transport_set_the_camera_default() {
+        let profiles: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/bambu/camera/classic-liveview-profiles/profiles.json"
+        ))
+        .unwrap();
+        let profiles = profiles["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 5);
+        for profile in profiles {
+            let model = profile["modelId"].as_str().unwrap();
+            assert_eq!(profile["liveviewLocal"]["00.00.00.00"], "local", "{model}");
+            assert_eq!(
+                RuntimeCapabilities::for_model(model).camera,
+                CameraTransport::MjpegTls,
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
     fn derives_conservative_transport_hints_from_the_model() {
         let p1p = RuntimeCapabilities::for_model("P1P");
         assert_eq!(p1p.camera, CameraTransport::MjpegTls);
@@ -1068,8 +1153,113 @@ mod tests {
     }
 
     #[test]
+    fn tls_trust_failures_end_the_attempt_and_are_never_hidden() {
+        let unreachable = || -> Result<(), CameraError> {
+            panic!("a TLS trust failure must not fall back to the other transport")
+        };
+        assert!(matches!(
+            open_with_fallback(|| Err(CameraError::Identity), unreachable),
+            Err(CameraError::Identity)
+        ));
+        assert!(matches!(
+            open_with_fallback(|| Err(CameraError::Pin(TlsPinError::Mismatch)), unreachable),
+            Err(CameraError::Pin(TlsPinError::Mismatch))
+        ));
+        // A port that does not answer is still followed by the other transport.
+        let refused = || {
+            Err(CameraError::Connect(
+                io::ErrorKind::ConnectionRefused.into(),
+            ))
+        };
+        assert!(matches!(open_with_fallback(refused, || Ok(())), Ok(())));
+
+        // A trust failure on the fallback attempt outranks whatever failed first.
+        let refused_code = || {
+            Err::<(), _>(CameraError::Authentication(
+                io::ErrorKind::PermissionDenied.into(),
+            ))
+        };
+        assert!(matches!(
+            open_with_fallback(refused_code, || Err(CameraError::Pin(
+                TlsPinError::Mismatch
+            ))),
+            Err(CameraError::Pin(TlsPinError::Mismatch))
+        ));
+        assert!(matches!(
+            open_with_fallback(
+                || Err::<(), _>(CameraError::LiveViewRejected),
+                || Err(CameraError::Identity)
+            ),
+            Err(CameraError::Identity)
+        ));
+    }
+
+    #[test]
+    fn a_refused_access_code_is_not_reported_as_a_live_view_rejection() {
+        let refused_code = || {
+            Err::<(), _>(CameraError::Authentication(
+                io::ErrorKind::PermissionDenied.into(),
+            ))
+        };
+        let closed_port = || {
+            Err::<(), _>(CameraError::Connect(
+                io::ErrorKind::ConnectionRefused.into(),
+            ))
+        };
+        let rejected = || Err::<(), _>(CameraError::LiveViewRejected);
+
+        // RTSPS refused the access code, then port 6000 rejected the handshake.
+        assert!(matches!(
+            open_with_fallback(refused_code, rejected),
+            Err(CameraError::Authentication(_))
+        ));
+        // RTSPS is not listening, as when live view is switched off.
+        assert!(matches!(
+            open_with_fallback(closed_port, rejected),
+            Err(CameraError::LiveViewRejected)
+        ));
+        // A classic-first printer keeps its rejection when RTSPS is closed.
+        assert!(matches!(
+            open_with_fallback(rejected, closed_port),
+            Err(CameraError::LiveViewRejected)
+        ));
+    }
+
+    #[test]
+    fn the_live_view_rejection_is_not_a_camera_frame() {
+        let exchange: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/bambu/camera/classic-liveview-reject/exchange.json"
+        ))
+        .unwrap();
+        let reply = &exchange["reply"];
+        let status = reply["status"].as_str().unwrap().trim_start_matches("0x");
+        let payload = reply["payloadHex"].as_str().unwrap();
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&(reply["payloadLength"].as_u64().unwrap() as u32).to_le_bytes());
+        wire.extend_from_slice(&u32::from_str_radix(status, 16).unwrap().to_le_bytes());
+        wire.extend_from_slice(&[0; CAMERA_FRAME_HEADER_SIZE - 8]);
+        wire.extend(
+            (0..payload.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&payload[at..at + 2], 16).unwrap()),
+        );
+
+        let err = read_camera_frame(&mut io::Cursor::new(&wire)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(matches!(
+            read_first_camera_frame(&mut io::Cursor::new(&wire)),
+            Err(CameraError::LiveViewRejected)
+        ));
+        // A peer that closes without answering is a stream failure instead.
+        assert!(matches!(
+            read_first_camera_frame(&mut io::empty()),
+            Err(CameraError::Stream(_))
+        ));
+    }
+
+    #[test]
     fn camera_frames_are_bounded_and_reemitted_as_mjpeg() {
-        let jpeg = b"jpeg";
+        let jpeg = b"\xFF\xD8jpeg";
         let mut wire = Vec::new();
         wire.extend_from_slice(&(jpeg.len() as u32).to_le_bytes());
         wire.extend_from_slice(&[0; CAMERA_FRAME_HEADER_SIZE - 4]);
@@ -1079,7 +1269,7 @@ mod tests {
         assert_eq!(frame, jpeg);
         assert_eq!(
             multipart_frame(&frame),
-            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\njpeg\r\n"
+            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 6\r\n\r\n\xFF\xD8jpeg\r\n"
         );
 
         let err =

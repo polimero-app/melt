@@ -1,0 +1,8 @@
+{
+  "print": {
+    "sequence_id": "1",
+    "command": "set_fan",
+    "fan_index": 1,
+    "speed": 50
+  }
+}

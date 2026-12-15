@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "extruder-count-state-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceCore/DevExtruderSystem.cpp",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal status reports; no printer produced them.",
+    "They hold only the extruder state, extruder ids, one filament path and external input ids: no serial, credential, endpoint or tag identifier.",
+    "The recording date is the source-review date, not a physical capture date."
+  ],
+  "assertion": "Bambu Studio takes the extruder count from bits 0-3 of device.extruder.state, caps it at two, reads one when more than two external inputs are reported, and keeps no more info entries than that count.",
+  "qualification": "Source-derived regression input for the shared parser, from ExtderSystemParser::ParseV2_0. Studio describes the external-input rule as a workaround for nozzle-rack firmware; neither sample shows what such firmware actually reports.",
+  "removalCondition": "Supplement with consented physical captures of dual-nozzle and nozzle-rack printers scoped to module firmware, retaining any conflicting observation.",
+  "files": ["nozzle-rack.json", "over-reported.json"]
+}

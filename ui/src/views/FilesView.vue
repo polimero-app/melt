@@ -8,7 +8,7 @@ import type { PrinterBadge } from '../monitoring'
 import { formatSize, formatDate } from '../formatting'
 import { inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintPackage } from '../printing'
 import { badgeDotClasses } from '../presentation'
-import { naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel } from '../library'
+import { canOpenInSlicer, canPrint, naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
 import SlideOver from '../components/SlideOver.vue'
 import Button from '../components/Button.vue'
@@ -67,6 +67,9 @@ const {
 }>()
 
 const libraryFiles = defineModel<FileEntry[]>('libraryFiles', { required: true })
+
+// The error badge is a connected printer whose last job failed; it takes a new one.
+const canTakePrint = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
 
 const modelTones: Record<ModelTone, { preview: string; shape: string }> = {
   cyan: {
@@ -207,18 +210,18 @@ const visibleFiles = computed(() => sortedBy(
 
 const deferLibraryCards = computed(() => shouldDeferLibraryCards(visibleFiles.value.length))
 const enabledSlicers = computed(() => slicers.filter((slicer) => slicer.enabled))
-const isModelFile = (file: FileEntry) => /\.(3mf|stl|obj|zip)$/i.test(file.name)
+const isModelFile = (file: FileEntry) => supportsPreview(file.name)
 const previewFile = ref<FileEntry>()
 
 function fileActionItems(file: FileEntry): ActionMenuItem[] {
   const items: ActionMenuItem[] = [
-    {
+    ...(canPrint(file.name) ? [{
       label: t('dashboard.print'),
       icon: PhPlay,
       disabled: !printers.length || printPreparing.value || printBusy.value,
       onSelect: () => requestPrint(file),
-    },
-    ...enabledSlicers.value.map((slicer) => ({
+    }] : []),
+    ...(canOpenInSlicer(file.name) ? enabledSlicers.value : []).map((slicer) => ({
       label: t('filesView.openWith', { name: slicer.name }),
       icon: PhDesktop,
       onSelect: () => void openWithSlicer(file, slicer.name),
@@ -458,12 +461,13 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
             v-if="isModelFile(file)"
             class="pointer-events-none absolute inset-0 grid place-items-center bg-gray-950/45 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
           ><PhMagnifyingGlassPlus class="size-8 text-white" aria-hidden="true" /></span>
-          <span class="absolute right-3 bottom-2.5 text-xs font-bold text-gray-700 uppercase dark:text-slate-200">.{{ fileTypeLabel(file).toLowerCase() }}</span>
+          <!-- A translucent strip keeps the label legible over any thumbnail colour. -->
+          <span class="pointer-events-none absolute inset-x-0 bottom-0 bg-gray-950/50 px-3 py-1 text-right text-xs font-bold text-white uppercase backdrop-blur-sm">.{{ fileTypeLabel(file).toLowerCase() }}</span>
         </component>
-        <div class="px-4 py-5 sm:p-6">
+        <div class="p-3">
           <div class="flex items-start gap-3">
             <h3 class="min-w-0 flex-1 text-sm font-medium text-gray-900 dark:text-white" :title="file.name" translate="no"><MiddleEllipsis :text="file.name" /></h3>
-            <ActionMenu v-if="fileActionItems(file).length" class="-mt-2 -mr-2" :label="t('filesView.moreActions')" :items="fileActionItems(file)" />
+            <ActionMenu v-if="fileActionItems(file).length" class="-my-2 -mr-2 [&>button]:size-9" :label="t('filesView.moreActions')" :items="fileActionItems(file)" />
           </div>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             <span class="block">{{ formatSize(file.sizeBytes, locale) }}</span>
@@ -493,10 +497,10 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
             <span class="size-1.5 shrink-0 rounded-full ring-3" :class="badgeDotClasses[badgeFor(printer.name)]"></span>
             <span class="truncate text-sm text-gray-900 dark:text-white">{{ printer.name }}</span>
           </span>
-          <span v-if="!isReachable(badgeFor(printer.name))" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
+          <span v-if="!canTakePrint(printer.name)" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
         </span>
         <Button
-          :disabled="printBusy || !isReachable(badgeFor(printer.name))"
+          :disabled="printBusy || !canTakePrint(printer.name)"
           @click="printToPrinter(printer.name)"
         >{{ t('dashboard.print') }}</Button>
       </li>

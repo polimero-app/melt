@@ -96,6 +96,13 @@ export function isActiveJobState(state: string | undefined): boolean {
   return state === 'printing' || state === 'paused'
 }
 
+// A failed job leaves a ready printer in `error`, so a new job, motion and
+// temperature targets stay on offer there. The backend applies the same rule,
+// and a printer with an actual fault refuses the command itself.
+export function acceptsNewWork(state: string | undefined): boolean {
+  return state === 'idle' || state === 'error'
+}
+
 export function materialSystemLabel(driver: string, id: number, externalLabel: string, unitCount = 1): string {
   if (id >= 254) return externalLabel
   if (driver === 'moonraker') return unitCount > 1 ? `CFS ${id + 1}` : 'CFS'

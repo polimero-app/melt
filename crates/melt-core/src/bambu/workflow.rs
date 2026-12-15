@@ -91,10 +91,31 @@ pub fn preflight_print_package(
     let filament_mapping = inventory.map(|inventory| {
         let mapping = reconcile_filaments(&selected_plate, inventory);
         if mapping.status != MappingStatus::Exact {
+            // Without an AMS the printer feeds from its spool holder (trays
+            // 254 and 255) whatever the slice names, so nothing can be chosen.
+            let has_ams = inventory
+                .units
+                .iter()
+                .flat_map(|unit| &unit.trays)
+                .any(|tray| tray.tray_index.is_some_and(|index| index < 254));
             issues.push(PackageIssue {
-                severity: PackageIssueSeverity::Error,
+                severity: if has_ams {
+                    PackageIssueSeverity::Error
+                } else {
+                    PackageIssueSeverity::Warning
+                },
                 code: "filament_mapping_unresolved",
                 message: "the sliced filaments could not be mapped uniquely to loaded trays".into(),
+            });
+        } else if mapping
+            .assignments
+            .iter()
+            .any(|assignment| assignment.color_mismatch)
+        {
+            issues.push(PackageIssue {
+                severity: PackageIssueSeverity::Warning,
+                code: "filament_color_mismatch",
+                message: "a filament is mapped to the only loaded tray of its material, whose color differs from the slice".into(),
             });
         }
         mapping
@@ -142,10 +163,16 @@ mod tests {
                 .unwrap();
             writer.write_all(b"G28").unwrap();
             writer
-                .start_file("Metadata/plate_2.json", SimpleFileOptions::default())
+                .start_file("Metadata/slice_info.config", SimpleFileOptions::default())
                 .unwrap();
             writer
-                .write_all(br##"{"plate_name":"Production","filament":[{"id":0,"tray_info_idx":"GFA00","color":"FFFFFFFF"}]}"##)
+                .write_all(
+                    br##"<config><plate>
+                        <metadata key="index" value="2"/>
+                        <metadata key="filament_maps" value="1 1 1"/>
+                        <filament id="2" tray_info_idx="GFA00" type="PLA" color="#FFFFFF"/>
+                    </plate></config>"##,
+                )
                 .unwrap();
             writer.finish().unwrap();
         }
@@ -176,8 +203,69 @@ mod tests {
         .unwrap();
         assert!(preflight.ready);
         assert_eq!(preflight.names.display_name, "Customer part");
-        assert_eq!(preflight.selected_plate.name.as_deref(), Some("Production"));
-        assert_eq!(preflight.filament_mapping.unwrap().ams_mapping, vec![3]);
+        assert_eq!(preflight.selected_plate.filaments[0].index, 1);
+        assert_eq!(
+            preflight.filament_mapping.unwrap().ams_mapping,
+            vec![-1, 3, -1]
+        );
+    }
+
+    #[test]
+    fn unmatched_filament_blocks_only_when_an_ams_could_feed_it() {
+        let source = package();
+        let mut inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                id: 254,
+                trays: vec![AmsTray {
+                    tray_index: Some(254),
+                    tray_info_id: Some("GFL99".into()),
+                    color: Some("000000FF".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let holder_only =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(holder_only.ready);
+        assert_eq!(holder_only.issues[0].code, "filament_mapping_unresolved");
+        assert_eq!(
+            holder_only.issues[0].severity,
+            PackageIssueSeverity::Warning
+        );
+
+        inventory.units[0].trays[0].tray_index = Some(0);
+        let with_ams =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(!with_ams.ready);
+        assert_eq!(with_ams.issues[0].severity, PackageIssueSeverity::Error);
+    }
+
+    #[test]
+    fn another_color_of_the_sliced_material_is_a_warning_not_a_refusal() {
+        let source = package();
+        let inventory = AmsData {
+            active_filament: None,
+            units: vec![AmsUnit {
+                trays: vec![AmsTray {
+                    tray_index: Some(0),
+                    tray_info_id: Some("GFA00".into()),
+                    color: Some("000000FF".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let preflight =
+            preflight_print_package(source.path(), None, Some(2), Some(&inventory)).unwrap();
+        assert!(preflight.ready);
+        assert_eq!(preflight.issues[0].code, "filament_color_mismatch");
+        assert_eq!(preflight.issues[0].severity, PackageIssueSeverity::Warning);
+        assert_eq!(
+            preflight.filament_mapping.unwrap().ams_mapping,
+            vec![-1, 0, -1]
+        );
     }
 
     #[test]

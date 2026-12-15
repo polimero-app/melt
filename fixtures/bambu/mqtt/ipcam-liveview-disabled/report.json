@@ -1,0 +1,9 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "ipcam": {
+      "rtsp_url": "disable"
+    }
+  }
+}

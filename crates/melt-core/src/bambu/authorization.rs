@@ -60,10 +60,24 @@ pub fn resolve_authorization(report: &Value) -> AuthorizationResolution {
             active: true,
         });
     }
-    if let Some(fun) = print.get("fun").and_then(Value::as_u64) {
+    if let Some(fun) = super::transport::hex_mask(print, "fun") {
         observations.push(AuthorizationObservation {
             field: "print.fun[29]".into(),
             mode: if fun & (1 << 29) == 0 {
+                AuthorizationMode::DeveloperMode
+            } else {
+                AuthorizationMode::SigningRequired
+            },
+            evidence_kind: AuthorizationEvidenceKind::ProvisionalBit,
+            active: false,
+        });
+    }
+    // Community-reported: bit 4 is set while Developer Mode is off, also on
+    // firmware that sends no `fun`.
+    if let Some(flag3) = print.get("flag3").and_then(Value::as_u64) {
+        observations.push(AuthorizationObservation {
+            field: "print.flag3[4]".into(),
+            mode: if flag3 & (1 << 4) == 0 {
                 AuthorizationMode::DeveloperMode
             } else {
                 AuthorizationMode::SigningRequired
@@ -122,13 +136,55 @@ mod tests {
 
     #[test]
     fn provisional_fun_bit_is_diagnostic_only() {
-        let resolution = resolve_authorization(&json!({"print":{"fun":536870912}}));
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/print-fun-hex/report.json"
+        ))
+        .unwrap();
+        let resolution = resolve_authorization(&report);
         assert_eq!(resolution.effective, AuthorizationMode::Unknown);
         assert_eq!(
             resolution.observations[0].mode,
             AuthorizationMode::SigningRequired
         );
         assert!(!resolution.observations[0].active);
+
+        let cleared = resolve_authorization(&json!({"print":{"fun":"40C000000F0F"}}));
+        assert_eq!(
+            cleared.observations[0].mode,
+            AuthorizationMode::DeveloperMode
+        );
+        // Some firmware sends an empty `fun`; that reports nothing.
+        let empty = resolve_authorization(&json!({"print":{"fun":""}}));
+        assert!(empty.observations.is_empty());
+    }
+
+    #[test]
+    fn provisional_flag3_bit_is_diagnostic_only() {
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/print-flag3-authorization/report.json"
+        ))
+        .unwrap();
+        let resolution = resolve_authorization(&report);
+        assert_eq!(resolution.effective, AuthorizationMode::Unknown);
+        assert_eq!(resolution.observations[0].field, "print.flag3[4]");
+        assert_eq!(
+            resolution.observations[0].mode,
+            AuthorizationMode::SigningRequired
+        );
+        assert!(!resolution.observations[0].active);
+
+        let cleared = resolve_authorization(&json!({"print":{"flag3":90767}}));
+        assert_eq!(
+            cleared.observations[0].mode,
+            AuthorizationMode::DeveloperMode
+        );
+
+        // It neither outvotes nor conflicts with an explicit field.
+        let explicit = resolve_authorization(
+            &json!({"print":{"flag3":90783,"security":{"signing_required":false}}}),
+        );
+        assert_eq!(explicit.effective, AuthorizationMode::DeveloperMode);
+        assert!(!explicit.conflict);
     }
 
     #[test]

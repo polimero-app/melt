@@ -1,6 +1,6 @@
 # Screenshot samples
 
-Last-updated: 2026-10-24
+Last-updated: 2026-12-14
 
 `state.json` contains synthetic, sanitized data for the current desktop UI's
 documentation captures. Printer/camera names, serial labels, paths, module
@@ -13,7 +13,8 @@ The `plugs` and `plugObservations` entries are sample smart plugs (hosts
 
 [`scripts/capture_screenshots.py`](../../scripts/capture_screenshots.py) renders
 the built production frontend with this isolated IPC bridge. It derives
-idle/printing scenarios, component update evidence and driver capabilities,
+idle, printing and failed-job scenarios, component update evidence and driver
+capabilities,
 and generates labeled camera scenes and model illustrations. No simulated
 response is wired into production code. Unsupported IPC actions fail rather
 than reaching real equipment.
@@ -30,3 +31,7 @@ keeps visible dates and telemetry freshness stable; the manifest separately
 records when captures were made.
 
 See [the gallery and reproduction instructions](../../docs/screenshots.md).
+
+The file-library scenario includes XYZ point-cloud, FreeCAD, Fusion, BGCode, GLB, Blender and SolidWorks cards alongside
+STL models. The capture asserts their preview controls are available. Model
+images remain synthetic illustrations; Rust tests verify the actual decoders.

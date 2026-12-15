@@ -1,6 +1,6 @@
 # CLI reference
 
-Last-updated: 2026-10-18
+Last-updated: 2026-12-14
 
 The packaged `melt` executable enters CLI mode whenever it receives arguments.
 With no arguments it starts the desktop app. `melt --help`, group help, and
@@ -15,6 +15,13 @@ generally accept `--timeout <duration>`, `--insecure`, and
 `--protocol-trace <path>`; consult command help for availability. Timeouts use
 units such as `10s` or `1500ms`, and normally inherit the profile's `10s`
 default. Traces are redacted JSON Lines; inspect them before sharing.
+
+For Moonraker, the timeout bounds each request. A file download is bounded
+per stall rather than as a whole, so a large file is not cut off while data
+keeps arriving; an upload's limit grows with the file size. Klipper answers
+homing and print pause, resume and cancel only when the G-code or macro has
+finished, so those requests wait up to five minutes, or the configured
+timeout when it is longer.
 
 For printer operations, `--insecure` changes TLS verification for that
 invocation. On `printer add` it persists an insecure profile; on
@@ -48,6 +55,11 @@ For predictable automation, supply `--yes` on commands that require it.
 Use `error.code` for the specific recovery action. The stable response and
 fixture rules are in [CLI contract fixtures](cli-contract-fixtures.md).
 
+When Moonraker refuses a request, `error.message` ends with the printer's own
+reason, for example `printer request failed: Must home axis first`. The
+reason is one line of at most 200 bytes with control characters removed; the
+code and exit status do not depend on it.
+
 ## Printer profiles, status and firmware
 
 | Command | Arguments and main options |
@@ -56,7 +68,7 @@ fixture rules are in [CLI contract fixtures](cli-contract-fixtures.md).
 | `printer list` | List configured profiles |
 | `printer remove` | `<name> [--yes]`; removes profile, printer links and stored printer secrets |
 | `printer drivers` | List the two registered printer drivers |
-| `printer discover` | `[--driver bambu-lan] [--timeout 5s]` |
+| `printer discover` | `[--driver bambu-lan] [--timeout 12s]`; the default listens long enough for printers that announce every ten seconds |
 | `printer capabilities` | `<name>`; refresh observed Bambu identity, module firmware, authorization and transports |
 | `printer tls refresh` | `<name> [--yes] [--insecure]`; replace the pin, or disable verification |
 | `status` | `<name> [--detailed]`; extended telemetry includes controls, fans, job metadata, HMS and AMS |
@@ -79,7 +91,8 @@ characters, and must start with a letter/digit; subsequent characters may
 also contain `.`, `_` or `-`. Names are separate namespaces.
 
 For Moonraker, the host may be an HTTP/HTTPS URL or a hostname/address; an HTTP
-host without an explicit port defaults to 7125. If an API key is needed,
+host without an explicit port defaults to 7125, while an explicit port is
+kept, including `:80` for a reverse proxy. If an API key is needed,
 provide it through `--access-code-file`. A trusted-LAN Moonraker profile can
 operate without a key.
 
@@ -122,7 +135,9 @@ Device paths use a root prefix: `sdcard:/part.gcode.3mf` for Bambu or
 which physical media a printer uses. Upload's optional destination defaults
 to the driver's root plus the local filename; a directory destination appends
 that filename. The built-in upload help currently shows the destination as
-required, while the implementation accepts its omission.
+required, while the implementation accepts its omission. Moonraker listings
+omit entries whose name starts with a dot, such as the `.thumbs` thumbnail
+cache; an explicit path still reaches them.
 
 Preflight does not upload or start a print. CLI `jobs start` uses a file already
 on the printer; it does not take a local file. The desktop adds a staged
@@ -136,6 +151,11 @@ melt files upload workshop ./part.gcode.3mf sdcard:/part.gcode.3mf
 melt jobs start workshop sdcard:/part.gcode.3mf --plate 1 --yes
 ```
 
+`jobs cancel` returns once the printer has left the job. A Bambu printer rests
+in its failed state after a stop, so the command succeeds there as well. It
+reports `idle`, or `error` when the printer still reports a print error for
+the stopped job.
+
 Uploads execute directly and reject existing destinations unless
 `--overwrite` is given. Downloads and snapshots similarly need `--overwrite`
 to replace an existing local destination; they have no `--yes` flag.
@@ -145,7 +165,7 @@ to replace an existing local destination; they have no `--yes` flag.
 | Command | Arguments and main options |
 | --- | --- |
 | `temperature set` | `<printer>` with one or more of `--nozzle`, `--bed`, `--chamber` in °C; zero turns off |
-| `motion home` | `<printer> [--axis x,y,z]`; defaults to all axes |
+| `motion home` | `<printer> [--axis x,y,z]`; defaults to all axes, and Bambu printers always home all axes |
 | `motion jog` | `<printer>` with `--x`, `--y`, `--z` in mm, each from -10 to 10; `--feedrate` defaults to 1500 mm/min |
 | `fans set` | `<printer> <fan> <percent>` |
 | `lights set` | `<printer> <light> <on|off>` |
@@ -161,10 +181,26 @@ removal and TLS refresh. Without it, an interactive terminal requires typing
 link/selection, uploads and immediate emergency stop do not use that prompt.
 
 Confirmation does not bypass state checks, bounds, capability checks or Bambu
-authorization. Derive controllable fan/light/heater identifiers from detailed
+authorization. Print start, homing, jogging and temperature targets are refused
+while the printer is printing or paused, or while its state is unknown. They
+stay available in the `error` state, because that is where a failed job leaves
+a printer that is otherwise ready; a printer with an actual fault refuses the
+command itself. Derive controllable fan/light/heater identifiers from detailed
 status; telemetry-only entries cannot be commanded. Moonraker light and AMS
 drying operations are unsupported. Bambu drying needs the live remote-drying
 capability; AMS IDs 0–3 allow 45–65 °C and 128–135 allow 45–85 °C.
+
+On Bambu printers `motion home` always runs the full homing sequence, a bare
+`G28`, the only homing G-code Bambu Studio sends to an idle printer. Bambuddy
+reports that homing Z on its own can drive the bed into a toolhead that was
+not parked first. A narrower `--axis` is accepted but not applied: the
+confirmation prompt, the human output and the JSON `warnings` array say that
+all axes are homed. Moonraker printers home exactly the requested axes.
+
+`motion jog` on a Bambu printer runs the move inside the guards Bambu Studio
+uses for manual moves: soft endstops are switched on for every axis, and the
+endstop state and reference mode found before the move are restored after it.
+A jog can therefore stop at an axis limit short of the requested distance.
 
 ## Cameras
 
@@ -185,6 +221,12 @@ It does not follow the feed selected for that printer's desktop card. Use
 `--camera` explicitly for an external feed. Link/unlink take camera then
 printer; select takes printer then camera. The camera must already be linked
 before selection.
+
+When a Bambu printer answers the camera request with its live-view rejection
+instead of an image, the command fails with `invalid_printer_state` (exit 2)
+and a message naming the LAN Only Liveview printer setting; no image file is
+written. An access code that the printer's RTSPS server refused is reported as
+a camera failure instead, without that hint.
 
 Stream commands serve `http://127.0.0.1:<port>/stream` while the process stays
 running, optionally bounded by `--duration`. The CLI HTTP server permits one

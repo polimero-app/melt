@@ -1,6 +1,6 @@
 # Bambu compatibility and qualification
 
-Last-updated: 2026-10-23
+Last-updated: 2026-12-14
 
 Undocumented behavior and physical-printer captures follow the
 [protocol evidence policy](bambu-protocol-evidence.md). Live observations and
@@ -15,7 +15,8 @@ falls back to insecure mode or silently rewrites a profile.
 Camera fan-out operates on complete encoded media units. RTSPS sources retain
 their original RTP packets for WebRTC and Annex-B access units for WebCodecs;
 they enable the software JPEG decoder only while a snapshot or MJPEG consumer
-is attached. Classic camera sources expose complete JPEG frames. This boundary
+is attached. Classic camera sources expose complete JPEG frames, each checked
+for its start-of-image marker. This boundary
 permits snapshots and multiple viewers to share one upstream without
 transcoding native H.264 viewers.
 
@@ -72,11 +73,15 @@ the supported path for control; otherwise the printer remains read-only in
 Melt. This boundary applies even when another client could sign the same
 command.
 
-The community-reported meaning of `print.fun` bit 29 is retained as an
-inactive, provisional observation. It is visible for qualification but cannot
-block a command until independent physical evidence scopes it to the affected
-model and module firmware. Conflicting explicit fields block mutations
-conservatively and are surfaced rather than guessed.
+The community-reported meanings of `print.fun` bit 29 and `print.flag3` bit 4
+are retained as inactive, provisional observations. `fun` is a hexadecimal
+string and is read as one; firmware that sends it empty or omits it yields no
+observation. `flag3` is an integer; ha-bambulab reports bit 4 set while
+Developer Mode is off, including on firmware that sends no `fun`. Both
+observations are visible for qualification but cannot block a command until
+independent physical evidence scopes them to the affected model and module
+firmware. Conflicting explicit fields block mutations conservatively and are
+surfaced rather than guessed.
 
 The CLI and desktop surface these as distinct actionable errors. Use
 `melt printer capabilities <name>` to refresh and inspect the live model,
@@ -93,11 +98,52 @@ configured printer and may not embed credentials. Stale or rejected
 advertisements fall through to a non-mutating probe. TLS pin and certificate
 identity failures are terminal and never cause a fallback.
 
-P1S deliberately has no unconditional camera default because current community
-implementations disagree between RTSPS and the classic TLS-MJPEG transport.
-Melt probes RTSPS and then classic MJPEG within the caller's safety
-boundary, caches the successful transport in the physical camera owner, and
-keeps both disputed registry entries provisional.
+An advertised `rtsp_url` of `disable` is a state, not a URL: the printer has
+LAN Only Liveview switched off. While that report is fresh, the shared camera
+owner opens no camera connection and probes neither transport. The desktop
+viewer reports the preview as unavailable, and its compatibility diagnostics
+show the advertisement and name the printer setting to enable. One-shot CLI
+camera commands do not read the status report; on such a printer they end in
+the live-view rejection described below. This follows Bambu Studio's status
+parser; the evidence (`mqtt/ipcam-liveview-disabled`) is source-derived and
+provisional, not a physical capture.
+
+Only a frame proves the classic transport. Upstream protocol notes report
+that a printer completes TLS and takes the auth packet even when it refuses
+live view, then answers with a short non-image reply. Opening or probing the
+classic transport therefore succeeds only after one JPEG frame arrives within
+the caller's deadline, and a later non-JPEG frame is a stream failure that
+reconnects instead of reaching viewers. A first answer that is not a JPEG
+frame is reported as a live-view rejection naming the LAN Only Liveview
+setting; it is never published as a frame, saved as a snapshot, or cached as
+the working transport. The reply shape (`camera/classic-liveview-reject`) is
+documentation-derived and provisional.
+
+When neither transport opens, a TLS pin or certificate-identity failure is
+always the one reported, whichever attempt it came from. Otherwise the failure
+that explains more is reported. A port-6000 file service is reported to reject
+the classic handshake whatever the access code is, so an access code that the
+RTSPS server refused is reported as a camera authentication failure, never as
+that rejection. The rejection in turn outlives a port that did not answer,
+such as RTSPS on a classic-only printer. Upstream notes and clients describe a
+printer with live view switched off as closing port 322, or read an RTSP 404,
+454 or 503 as that state; none describes it refusing credentials. This is
+unverified on a physical printer.
+
+P1P, P1S, A1, A1 mini and A2L default to the classic TLS-MJPEG transport.
+Bambu Studio's per-model profiles (`C11`, `C12`, `N1`, `N2S`, `N9`) set
+`print.ipcam.liveview.local` to `local` in their base block and no later
+firmware block changes it, which settles at source level the earlier
+disagreement between community implementations about P1S. This is an
+exact-model default resting on source-derived, provisional evidence
+(`camera/classic-liveview-profiles`); no firmware line is physically
+qualified. A fresh advertisement still outranks it, and when the default
+transport cannot be opened the camera owner probes RTSPS within the caller's
+deadline and caches whichever transport worked. One-shot CLI camera commands
+open only the default transport for these models, and `camera stream --format
+h264` refuses them without contacting the printer. The two P1S registry
+entries remain visible as diagnostic-only: the port-6000 report is expired
+because the default supersedes it, and the RTSPS report is contradicted.
 
 The WebRTC adapter contains an arrival-clock RTP repair path, but it is enabled
 only by an applicable qualified firmware quirk. It assigns one 90 kHz timestamp
@@ -121,18 +167,48 @@ and alert disposition. Error and warning events remain printer alerts; unknown
 notification-severity events remain diagnostic-only. The known MQTT command
 verification event and slot-scoped AMS auto-refill progress/completion events
 are diagnostic-only regardless of their encoded severity, so they cannot
-create false print-fault notifications. A printer whose primary state is
-explicitly `error` still receives a generic error when no actionable event
-explains it.
+create false print-fault notifications. So is any event the catalogue lists
+with blank text for the printer's model (see
+[offline descriptions](#offline-hms-and-print-error-descriptions)). The
+generic error for an `error` state that nothing explains is kept as a fallback.
+The Bambu parser no longer produces such a state: it reports `error` only
+together with the print error that explains it.
+
+A job that did not complete, whether it failed or the user stopped it, rests in
+`gcode_state: FAILED` until the next job starts. Melt reads that as `error`
+only while the printer still reports a print error for the job, in
+`print_error` or, once that is back to zero, in `fail_reason`. The error is
+then listed. A user-cancel code, `0x0300400C` ("The task was canceled.") or
+`0x0500400E` ("Printing was cancelled."), says how the job ended and is never
+listed, and an internal code stays hidden. A `FAILED` report with nothing else
+to report reads as `idle` with no error entry: the job is over and the printer
+needs no attention. That is where a P1 sample rests, with `print_error` 0 and
+no `fail_reason` field, and where upstream projects report P1 and A1 printers
+settle a few seconds after a stop. HMS alerts are listed independently of the
+job, as for any idle printer. A stop command is confirmed when the printer
+leaves the job for `IDLE`, `FINISH` or `FAILED`, with or without a code.
+
+The print error can arrive one report after `FAILED`. Such a failure reads
+`idle` for that report and `error` from the next, and the desktop's failure
+notification follows the error. A job that ends in `FAILED` without the
+printer ever reporting an error for it raises none. This rests on
+source-derived, provisional
+[evidence](bambu-protocol-evidence.md#checked-in-evidence).
 
 ## Print preparation stages
 
-Bambu stage codes 0–66, 74, and 77 are mapped to stable identifiers and
-localized in the desktop. The raw `stageCode` is retained in detailed status
-for future firmware values. A stage is displayed only while printing or
-paused, because some idle firmware continues to report stage 0. Unknown active
-codes render as the conservative `Preparing` label rather than an invented
-operation; idle sentinels -1 and 255 are omitted.
+Bambu stage codes 0–77 are mapped to stable identifiers and localized in the
+desktop, following Bambu Studio's stage table (source evidence
+`print-stage-names-source`). Code 50 is `adjusting_heatbed_temperature`
+(previously `cooling_heatbed`) and code 74 is
+`detecting_heatbed_surface_foreign_objects` (previously the generic
+`preparing`). Codes absent from that table stay unmapped, including 82, which
+ha-bambulab reports as heatbed stabilization on the H3C. The raw `stageCode`
+is retained in detailed status for future firmware values. A stage is
+displayed only while printing or paused, because some idle firmware continues
+to report stage 0. Unknown active codes render as the conservative `Preparing`
+label rather than an invented operation; idle sentinels -1 and 255 are
+omitted.
 
 ## Temperature, fan, and light inventory
 
@@ -150,6 +226,15 @@ Likewise, the H2 device-tree chamber controller (`device.ctc`) establishes a
 writable chamber-temperature path when the legacy edit-support flag is absent;
 an explicitly false support flag is still honored.
 
+Printers without a chamber temperature sensor still publish a fixed filler in
+`chamber_temper` (5 on an idle A1). Melt omits the chamber reading and its
+inventory entry where Bambu Studio would not display one:
+`support_chamber_temp_display` when stated, otherwise `support_chamber`.
+Reports do not carry these keys, so they come from the
+[exact-model defaults](#exact-model-capability-defaults) of the P1P, P1S, A1,
+A1 mini and A2L. A key the printer states itself wins, and every other model,
+including an unidentified one, keeps reporting what it sends.
+
 Names follow Bambu Studio terminology: Nozzle (or Left Nozzle and Right
 Nozzle), Bed, Chamber; Parts, Aux, Hotend, Exhaust, MC Board, and Heat; and one
 logical Lamp. `chamber_light` and `chamber_light2` are combined into Lamp and
@@ -157,10 +242,33 @@ are switched together. Other reported nodes, including Work Light, remain
 separate telemetry unless live data establishes a supported control path.
 
 Legacy fan commands retain their M106 routing. Printers reporting the device
-airduct schema use `set_fan` with the reported fan index and tenths-of-percent
-speed. Dual-nozzle printers use `set_nozzle_temp` with Bambu's right/left
-extruder indices. Before any thermal, fan, or light mutation, Melt refreshes
-status and rejects missing or telemetry-only inventory entries.
+airduct schema use `set_fan` with the reported fan index and a whole-percent
+speed (0–100), the unit Bambu Studio sends; Studio itself only sends multiples
+of ten. Airduct reports are read as Studio reads them: a part's speed is the
+low eight bits of `state` in whole percent, and `range` packs the minimum in
+its low 16 bits and the maximum in its high 16 bits. The remaining bits of
+`state` are not interpreted. Dual-nozzle printers use `set_nozzle_temp` with
+Bambu's right/left extruder indices. Before any thermal, fan, or light
+mutation, Melt refreshes status and rejects missing or telemetry-only
+inventory entries.
+
+A temperature target is checked against the inventory entry it addresses. That
+entry's range, reported by the printer or supplied by an exact-model default,
+is the limit whether it is tighter or wider than Melt's fixed caps. The caps
+(300 °C nozzle, 120 °C bed and chamber) apply only when the entry has no
+range. A target of zero switches the heater off and is always allowed for a
+controllable entry, even when the range starts above zero, as in Bambu Studio.
+Melt carries no per-model limit table beyond the seeded defaults below.
+
+The portable `temperatures.nozzle` reading follows the nozzle in use. When a
+report lists more than one extruder, it is the `device.extruder.info` entry
+selected by the extruder ID in `state` bits 4–7, the same selection as the
+[active filament path](#active-filament-path), because dual-nozzle firmware
+keeps publishing a flat `nozzle_temper` pair that does not track the active
+nozzle. Single-extruder and legacy reports keep the flat pair and read the
+device tree only when it is absent; the flat pair is also kept when the active
+extruder cannot be decided. Per-nozzle inventory entries are unaffected. This
+source-derived rule remains provisional hardware evidence.
 
 Legacy firmware may publish zero-valued Aux and Exhaust speed slots on models
 without that hardware. Matching Bambu Studio, Melt includes those items in
@@ -185,21 +293,38 @@ firmware details come from `get_version` and are not shown.
 The bundled ha-bambulab catalogue supplies English and Brazilian Portuguese HMS
 and print-error text without a network lookup. Model-specific variants take
 priority over generic descriptions regardless of source iteration order.
-Missing translations fall back to the English message; unknown codes and
-published empty placeholders retain Melt's explicit generic explanation and
-raw identifier. Existing named explanations, severity and alert/diagnostic
-classification remain unchanged, including command-verification and AMS-refill
+Missing translations fall back to the English message; codes absent from the
+catalogue retain Melt's explicit generic explanation and raw identifier.
+Existing named explanations, severity and alert/diagnostic classification
+remain unchanged, including command-verification and AMS-refill
 notifications. The desktop accepts the API's existing snake-case error
 identifiers as well as retained camel-case payloads.
+
+A code the catalogue lists with blank text for the printer's model (or, with no
+model-specific entry, generically) is vendor-internal: Bambu Studio hides it
+and leaves it out of its error count. Melt does the same whatever the encoded
+severity. Such an HMS event stays in detailed status with its raw identifier
+but is diagnostic-only. Such a print error is not listed and does not make a
+failed job read as `error`.
+
+The print error is `print.print_error`, the field Bambu Studio displays.
+Firmware that also publishes `mc_print_error_code` keeps it at `"0"`, so that
+field is consulted only when `print_error` is zero or absent and a zero in it
+never hides a reported `print_error`.
 
 Official model-specific wiki paths are preferred to the existing HMS search
 link when supplied by the pinned catalogue. These links open only when the
 operator follows them; status parsing remains offline.
 
-To update, review the pinned ha-bambulab revision in
-`scripts/update_bambu_errors.py`, run `python scripts/update_bambu_errors.py`,
-and review the generated model variants and accompanying
-`crates/melt-core/data/bambu-errors.LICENSE`.
+To update, set the pinned ha-bambulab revision in
+`scripts/update_bambu_errors.py` and in the source URL of
+`crates/melt-core/data/bambu-errors.LICENSE`, run
+`python scripts/update_bambu_errors.py`, and review the generated model
+variants and the notice.
+Every model tag in the catalogue must resolve through the model identity
+table; a unit test fails on a tag without a row, because that model would
+silently receive the generic text. The H3C and P3C variants select text only
+and qualify nothing about those printers.
 `python scripts/update_bambu_errors.py --check` verifies a byte-identical regeneration.
 The notice is also embedded in the generated catalogue shipped in the binary.
 Neither flattened Bambu Bar tables nor vendor application code are copied.
@@ -211,8 +336,13 @@ The verified P2S baseline (`resources/printers/N7.json`, Bambu Studio revision
 otherwise absent nozzle/bed bounds, auxiliary/exhaust fan support, AMS humidity,
 bed-leveling mode, flow calibration, timelapse and send-to-storage capabilities.
 The baseline is exact-model source evidence, not a claim that these are MQTT
-wire fields. Other models remain unseeded rather than inheriting family-wide
-assumptions. Additional firmware-versioned profiles need their own review.
+wire fields. The P1P, P1S, A1, A1 mini and A2L carry only the chamber keys of
+their profiles (`C11`, `C12`, `N1`, `N2S`, `N9`) at Bambu Studio revision
+`2273faba1db5df289d62bb06884547c632bb9768`: `support_chamber` is false for all
+but the P1S, whose profile sets `support_chamber_temp_display` to false
+instead. No firmware-versioned section of those profiles overrides the keys.
+Other models remain unseeded rather than inheriting family-wide assumptions.
+Additional firmware-versioned profiles need their own review.
 
 `modelDefaults` in runtime capabilities and exported diagnostics records the
 source, revision, profile version and values separately from timestamped live
@@ -232,8 +362,39 @@ percentage and otherwise label the ordinal scale explicitly. An ordinal index
 is never converted to an invented percentage or percentage range; the legacy
 optional `humidityRange` field is no longer populated.
 
+The AMS Lite has no humidity sensor. A unit whose `info` word names type 2
+(AMS Lite) or 5 (the A2L's mixed AMS Lite) in bits 0–3 publishes the driest
+ordinal level with a raw value of 0 as filler, so Melt reports neither
+quantity for it. A unit that does not report `info` keeps its values.
+
+Reports carry no unit type string. `kind` is derived from the same `info`
+bits using Bambu Studio's product names: `AMS` (1), `AMS Lite` (2 and 5),
+`AMS 2 Pro` (3) and `AMS HT` (4). Any other or unreported type is left
+unnamed; external holders keep `external`.
+
 The source-derived P2S fixture identifies OTA `01.01.00.00` and is provisional
 evidence, not a new physical-printer qualification.
+
+## Sliced package metadata
+
+Plates are found from the archive's `Metadata/plate_N.gcode` and
+`Metadata/plate_N.png` entries. Each plate's estimated time, weight and
+filament requirements come from `Metadata/slice_info.config`, where Bambu
+Studio writes them: one `<plate>` per sliced plate with `index`, `prediction`
+(seconds), `weight` (grams) and `filament_maps` metadata, and one `<filament>`
+per filament the plate uses (`src/libslic3r/Format/bbs_3mf.cpp`, Bambu Studio
+revision `2273faba1db5df289d62bb06884547c632bb9768`). `Metadata/plate_N.json`
+holds bounding boxes and is not read.
+
+A filament `id` starts at 1 and names a project filament, so a plate may list
+only filaments 1 and 3 of 3; a requirement's `index` is that number minus one.
+`filament_maps` has one entry per project filament and gives
+`projectFilamentCount`, capped at Bambu Studio's limit of 32. Malformed XML, or
+a filament whose `id` is missing, repeated or outside 1–32, rejects the package
+as invalid metadata. The plate name lives in another member
+(`Metadata/model_settings.config`) and is not read, and no nozzle assignment
+is taken from the package. This is source-derived evidence; OrcaSlicer output
+has not been compared.
 
 ## Physical AMS presence and print preflight
 
@@ -241,16 +402,84 @@ evidence, not a new physical-printer qualification.
 `tray_exist_bits`, independently of retained filament identity, colour,
 remaining quantity and firmware-variant `state`. Missing or malformed masks
 and unsupported layouts remain unknown, not empty. The evidenced layouts
-are ordinary units 0–3 with slots 0–3, HT units 128–152 with slot 0, and
-explicit type-5 mixed AMS Lite reports. HT occupancy starts at bit 16 rather
-than bit 128; mixed Lite slots start at bit 24. External holders have no
-internal occupancy bit.
+are ordinary units 0–3 with slots 0–3, HT units 128–152 with slot 0,
+explicit type-5 mixed AMS Lite reports, and the type-6 AMS 3H and type-7
+AMS 3P rack units. HT occupancy starts at bit 16 rather than bit 128; mixed
+Lite slots start at bit 24. AMS 3H slots 0–8 start at bit 28 and AMS 3P
+slots 0–6 at bit 37, whatever the unit id, and their canonical tray indices
+are the same numbers. External holders have no internal occupancy bit.
+
+The rack AMS ranges are source-derived from Bambu Studio revision
+`2273faba1db5df289d62bb06884547c632bb9768`. Only tray numbering, occupancy and
+the active path are decoded: per-zone readings, drying, the hotend rack and
+its external inputs 247–253 are not modelled. Slots outside those ranges, and
+a unit numbered 32 or above that reports no type, stay unknown rather than
+taking an AMS HT index.
 
 Explicitly absent trays cannot satisfy preflight filament requirements even
 when their cached identity and colour match. CLI/desktop material cards show
 them as empty without stale quantities; unknown presence retains the reported
 metadata without claiming an empty slot. No universal tray-state heuristic is
 used. These source-scoped rules remain provisional hardware evidence.
+
+A requirement that no tray satisfies uniquely blocks preflight only when the
+inventory holds an AMS tray. With nothing but spool holders (trays 254 and
+255) the printer feeds from them whatever the slice names, so
+`filament_mapping_unresolved` is a warning and the print starts without a
+mapping.
+
+A tray satisfies a requirement when it holds the sliced material: the filament
+preset the file names, or its type when the file names none. The sliced colour
+only picks among those trays, as it does in Bambu Studio. When no tray of the
+material has that colour and exactly one tray of it is left, that tray is
+mapped and preflight adds a `filament_color_mismatch` warning without
+blocking. Several trays of the material in other colours stay ambiguous and
+block; Melt does not pick the nearest colour. A tray that matches another
+filament exactly is never taken this way.
+
+## Print-start filament mapping
+
+`project_file` carries one `ams_mapping` entry per project filament, indexed
+by zero-based filament number: the global tray index for a filament the plate
+uses and `-1` for one it does not. A plate that uses filaments 1 and 3 of 3
+sends `[t1, -1, t3]`. The length is the project filament count from
+`slice_info.config`, or the highest filament the plate uses when the count is
+absent, and never exceeds 32; job options with longer mapping arrays are
+rejected.
+
+`ams_mapping2` has the same length and pairs each filament with the unit and
+slot that feed it, as `{"ams_id": …, "slot_id": …}`: unit 1 slot 2 is tray 6
+and `{1, 2}`, an AMS HT unit is its own tray index with slot 0 (`128` and
+`{128, 0}`), and an unused filament is `{255, 255}`. Job options may omit
+`ams_mapping2`; when present it must be as long as `ams_mapping`. Bambu Studio
+builds both arrays the same way
+(`SelectMachineDialog::get_ams_mapping_result` and `DevMapping.cpp`, revision
+`2273faba1db5df289d62bb06884547c632bb9768`).
+
+A filament fed from a spool holder (trays 254 and 255) stays `-1` in
+`ams_mapping` and is named only in `ams_mapping2`, as `{254, 0}` or
+`{255, 0}`. `use_ams` is true only when at least one filament maps to an AMS
+tray, so a print fed from spool holders alone sends `use_ams: false`. Job
+options that name an AMS tray with `use_ams` off, or carry 254 or 255 in
+`ams_mapping`, are rejected. A single-extruder model reports its holder as
+tray 254 but is addressed as 255, the id Bambu Studio gives a legacy
+`vt_tray`; Bambuddy (`backend/app/services/bambu_mqtt.py`, revision
+`2ddb5b51e2190813bea4bf9ce923fd1d1244c038`) reports that sending 254 there
+targets AMS tray 0. Studio's print-from-storage branch leaves 254 and 255 in
+`ams_mapping`; Melt follows its plater branch, which Bambuddy corroborates.
+
+`project_file` also pairs each calibration boolean with an integer:
+`bed_leveling` with `auto_bed_leveling` and `flow_cali` with
+`extrude_cali_flag`. Melt sends 1 with `true` and 0 with `false`, the pairs
+Bambu Studio sets for on and off (`SelectMachine.cpp`); ha-bambulab (revision
+`efb3ba96ee081232cd42bd814bc5f9eb7d6f4b45`) reports that a P2S decides from
+the integers and calibrates when they are missing. Studio's third mode,
+automatic (`false` with 2), is not offered.
+
+These rules are provisional source evidence, recorded in
+`fixtures/bambu/mqtt/project-file-ams-mapping` and
+`fixtures/bambu/mqtt/project-file-calibration-flags`, not physical-printer
+qualification.
 
 ## Remaining filament quantities
 
@@ -268,16 +497,24 @@ the desktop also supplies a localized screen-reader approximation label.
 and an explicitly unassigned path. An omitted field means unknown. Modern
 reports select `device.extruder.info` by the extruder ID in `state` bits 4–7,
 not by array position; its `snow` supplies the unit/slot pair. Ordinary,
-HT and explicit mixed-Lite paths reuse the inventory's canonical tray indices.
+HT, explicit mixed-Lite and rack (AMS 3H, AMS 3P) paths reuse the inventory's
+canonical tray indices.
 Unknown/duplicate active IDs and invalid assignments do not fall back to a
 different nozzle or a retained legacy value.
 
 Legacy reports fall back to `ams.tray_now`: 254 means external and 255 means
 unassigned. A legacy external selection does not identify one holder when
 multiple external holders exist; modern reports preserve unit 254 versus 255.
-Manufacturer code clears `snow == 0xffff` only when the reported extruder count
-is one, so ambiguous multi-extruder `0xffff` remains unknown rather than applying
+Manufacturer code clears a `snow` whose slot byte is `0xff` (`0xffff`, but
+also `0xfeff` or `0x00ff`) only when the reported extruder count is one, so
+the same value on a multi-extruder printer remains unknown rather than applying
 Bambu Bar's single-printer interpretation universally.
+
+That extruder count, also reported as the observed `extruderCount`, follows
+manufacturer code: `state` bits 0–3, capped at two, and one when more than two
+external inputs (`vir_slot`) mark a nozzle-rack printer. The number of `info`
+entries decides nothing. A report without `state` leaves the count unknown, so
+the model default or an earlier observation stands.
 
 The CLI names unknown and unassigned separately. The desktop supplies a
 selection ring, check mark and localized screen-reader label on the matching
@@ -287,29 +524,37 @@ The reported path does not by itself prove physical spool or filament presence.
 
 ## AMS drying
 
-Heater-equipped AMS units (AMS 2 Pro, AMS HT) report `dry_time` (minutes
-remaining), and only those units expose a `drying` block in detailed status.
+Only heater-equipped AMS units (AMS 2 Pro, AMS HT) expose a `drying` block in
+detailed status, built from `dry_time` (minutes remaining). The classic AMS
+and the AMS Lite publish a `dry_time` of 0 without a heater, so a unit whose
+`info` word names type 1, 2 or 5 in bits 0–3 never gets a block; a unit that
+does not name its type gets one whenever it reports `dry_time`.
 The phase comes from bits 4–7 of the unit's `info` word (Off, Checking,
 Drying, Cooling, Stopping, Error, HeatOutOfControl). A cycle is active while
 time remains or the phase is Checking, Drying, or Cooling, because `dry_time`
-reads 0 during the closing cooling phase. HeatOutOfControl is never treated as
-an active cycle. H2-class firmware also reports the active `dry_setting` and
-`dry_sf_reason` codes, which Melt surfaces as stable identifiers
-(`already_drying`, `insufficient_power`, …).
+reads 0 during the closing cooling phase. A countdown under an explicit Off
+phase is the exception: it is parked, not running. An AMS HT can accept a
+start while it feeds a print and never heat, leaving its timer at the full
+duration, so Melt still reports the remaining time but not an active cycle.
+HeatOutOfControl is never treated as an active cycle. H2-class firmware also
+reports the active `dry_setting` and `dry_sf_reason` codes, which Melt
+surfaces as stable identifiers (`already_drying`, `insufficient_power`, …).
 
 A unit is `controllable` only when the printer advertises
 `is_support_remote_dry` (`fun2` bit 5). P1-class firmware omits the bit and
 acknowledges `ams_filament_drying` without acting on it, so Melt shows its
 drying state but never sends it the command. Start (`mode` 1) and stop
 (`mode` 0) pass the mutation authorization gate and complete only once the
-targeted unit's reported phase confirms the transition. Start refuses
+targeted unit's reported phase confirms the transition. A start is confirmed
+only by a Checking or Drying phase; a countdown alone is not proof, so a start
+the unit parks times out instead of reporting success. Start refuses
 outright when the unit is already active, and otherwise refuses only on a
 blocking reason other than the stale `already_drying` code an idle unit can
-still report. Stop is a no-op only when the unit is fully `Off` with no time
-remaining; every other state, including the `Error` and `HeatOutOfControl`
-fault states, still sends the stop command. Start falls back to the first
-loaded tray's filament type, then PLA, because the firmware rejects an empty
-type.
+still report; a parked countdown does not block it. Stop is a no-op only when
+the unit is fully `Off` with no time remaining; every other state, including
+the `Error` and `HeatOutOfControl` fault states, still sends the stop command.
+Start falls back to the first loaded tray's filament type, then PLA, because
+the firmware rejects an empty type.
 Temperature bounds are 45–65 °C for units 0–3 and 45–85 °C for units 128–135;
 duration is 1–24 h. Humidity-target mode, tray rotation, and scheduled drying
 are not implemented.
@@ -333,9 +578,31 @@ modification marker; preview failure never affects download or printing.
 Large uploads, downloads, and printer-thumbnail reads share a bounded
 per-serial transfer gate across all in-process clients. Transfers to different
 printers remain concurrent, and MQTT control—including emergency stop—does not
-acquire the storage gate. FTPS upload completion closes the data socket without
-waiting for a TLS `close_notify`, which can stall on affected firmware, then
-requires the final 226/250 control reply before reporting success.
+acquire the storage gate. A complete FTPS upload sends its own TLS
+`close_notify`, which a strict FTP service requires before it confirms the
+file, and closes the data socket without waiting for the printer's, which can
+stall on affected firmware. A failed upload closes without one, so a truncated
+file cannot pass for complete. Melt then requires the final 226/250 control
+reply before reporting success. Printers pause mid-file while writing to
+storage and can confirm a large upload 30 s to minutes after its last byte, so
+a stalled chunk and that final reply are given a transfer budget instead of the
+command timeout: six command timeouts (one minute by default) or the time the
+file needs at 64 KiB/s, whichever is longer. A reply that does not arrive
+within the budget still fails the upload, which releases the gate.
+
+A printer whose FTP service has run out of sessions answers implicit-TLS port
+990 with a cleartext `421` instead of a handshake. After a failed FTPS
+handshake Melt opens one plain connection, sends nothing on it, and reports a
+`421` greeting as a busy file service rather than a TLS failure; the usual
+remedy is to wait or restart the printer. The error stays terminal: it does not
+fall back to another transport, and certificate identity or pin failures, which
+follow a completed handshake, are never reclassified. The evidence is the
+provisional `ftps/cleartext-421-refusal` fixture.
+
+FTPS `LIST` entries that carry a clock time instead of a year are dated to the
+latest year that places them no more than one day ahead of UTC now. A printer
+that reports local time, up to 14 hours ahead, is therefore not dated a year
+back, including across the new year.
 
 ## Compatibility diagnostics
 
@@ -383,6 +650,11 @@ model is therefore resolved from four channels in a fixed trust order:
 3. The leading three characters of the configured serial
 4. The model string stored in the profile
 
+Modules of attached hardware never name the printer: `ams`, `ams_f1`, `n3f`,
+`n3s`, `n10a`, `n11a`, `ahb`, `ahbc`, `eef`, `aps`, `ht` and the rack hotends
+`he<N>`. They are recognised by type, whether firmware appends the unit index
+(`n3f/0`) or sends the bare name with a separate `id`.
+
 The serial outranks the profile because it is bound to the pinned TLS
 certificate, which carries it as the subject common name: a wrong serial makes
 the connection fail rather than misreport. A typed `--model` is the only
@@ -415,6 +687,34 @@ observations are merged, so observation still wins over every default. It never
 rewrites the configured profile, in the same way discovery never rewrites an
 endpoint.
 
+Discovery reads two unauthenticated channels: replies to an SSDP search, and
+the announcements printers broadcast to UDP port 2021. An announcement is
+HTTP-style `NOTIFY` text carrying the headers of a search reply, so both go
+through one parser; a JSON announcement is still accepted. Text must name the
+`urn:bambulab-com:device:3dprinter:1` target, and an announcement must name a
+serial or a model, which drops the searches other clients broadcast to the
+same port. Printers send a bare address in `Location`; it is not followed, and
+the datagram's source address is used. Only a `Location` that is a full URL
+with a valid host, the form emulators send, names the host itself. The
+`NOTIFY` shape rests on provisional source evidence
+(`fixtures/bambu/discovery/notify-broadcast`), not on a physical capture.
+
+A printer is found only once it announces, so a scan has to outlast the
+announcement interval. `printer discover` and the desktop's on-demand scan
+listen for twelve seconds by default: an A1 mini was observed announcing on
+port 2021 every ten seconds and an H2C every five. Broadcasts are not
+retransmitted, so a single scan can still miss a printer on a lossy network.
+
+The `DevConnect`, `DevBind`, `Devseclink`, `DevInf` and `DevVersion` headers
+are recorded on a discovered printer and its presence entry as the connect
+mode, bind state, security link, interface and firmware the sender claims;
+`printer discover` does not print them. `DevConnect` (`lan` or `cloud`) is the
+printer's LAN-only toggle, which does not relax command signing, and
+`Devseclink` (`secure`) is the link mode Bambu Studio passes to binding. None
+of these values reaches authorization or capability decisions. Reading
+`DevVersion` as the firmware version follows other clients and one observed
+value; Bambu Studio keeps it only as an opaque `ssdp_version`.
+
 Desktop discovery also runs continuously on a bounded cadence. Presence is
 keyed by the normalized physical serial, retained for 60 seconds, and enriches
 configured profiles with last-seen model/firmware observations. A newly
@@ -430,14 +730,18 @@ profile.
 
 - Inspect sliced 3MF archives before upload, with limits on source size, entry
   count, expanded size, metadata size, duplicate names, and unsafe paths.
-- Discover printable plates and their G-code, previews, time, weight,
-  filament requirements, and nozzle assignments.
+- Discover printable plates with their G-code and previews, and read each
+  plate's time, weight and filament requirements from
+  `Metadata/slice_info.config`.
 - Keep source, project, plate, display, and remote storage names separate;
   sanitize and UTF-8 truncate only the remote name.
 - Reconcile sliced filament requirements deterministically against live AMS
   trays and apply mappings only when every requirement has one unambiguous
-  compatible tray.
-- Derive nozzle mappings from package metadata and omit incomplete mappings.
+  compatible tray. A different colour of the sliced material is a warning, not
+  a refusal, when it is the only tray of that material. Colours compare as
+  `RRGGBBAA`; a sliced `#RRGGBB` colour is opaque.
+- Send a nozzle mapping only when every requirement carries a nozzle
+  assignment; the package reader supplies none.
 - Cache observed printer capabilities and successful storage transports. Safe
   connection/protocol failures may fall back; authentication, TLS identity,
   and destination-collision failures never do.
@@ -454,8 +758,10 @@ profile.
   storage, upload, verify, send, acceptance, and observed-start stages.
 
 Bambu Studio's exact private routing rules are not treated as facts merely
-because a model name resembles a known family. Add or change a route only with
-sanitized protocol evidence plus physical-printer qualification.
+because a model name resembles a known family. A manufacturer profile tied to
+a commit may seed a provisional exact-model default, which live observations
+and safe probes outrank. Any other route addition or change needs sanitized
+protocol evidence plus physical-printer qualification.
 
 Qualified quirks may use inclusive numeric minimum/maximum bounds, but every
 bounded rule names the exact firmware module it constrains. Suffixes such as
@@ -502,10 +808,16 @@ make ci
 ## Physical-printer matrix
 
 Model identity parsing currently recognizes A1, A1 mini, A2L, P1P, P1S, P2S,
-X1, X1 Carbon, X1E, X2D, H2D, H2D Pro, H2S and H2C; this is an identity table,
-not a physical qualification claim. H2C has two protocol model-code rows for
-the same canonical model. All three checked-in runtime quirks (two disputed
-P1S camera routes and P2S RTP timestamps) remain provisional and inactive.
+P3C, X1, X1 Carbon, X1E, X2D, H2D, H2D Pro, H2S, H2C and H3C; this is an
+identity table, not a physical qualification claim. H2C has two protocol
+model-code rows for the same canonical model. H3C and P3C are identity-table
+entries only: their rows hold the display name, model code and serial prefix
+stated by Bambu Studio's `N10` and `N11` profiles at revision
+`2273faba1db5df289d62bb06884547c632bb9768`. They belong to no model family and
+have no camera, storage, extruder-count, capability or public firmware page
+default, so both stay on the unknown/probe path. None of the three checked-in
+runtime quirks is active: the two P1S camera reports are expired and
+contradicted, and P2S RTP timestamps remains provisional.
 
 Each supported firmware line needs at least one completed row. Record the
 exact marketed model, firmware, hardware/AMS configuration, transport actually

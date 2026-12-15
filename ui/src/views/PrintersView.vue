@@ -8,12 +8,14 @@ import { serialNumberDisplay } from '../presentation'
 import { printerDraftsMatch, type PrinterDraftFields } from '../forms'
 import {
   firmwareAssessmentClasses,
+  firmwareModuleName,
   hasAvailableUpdate,
   hasRequiredUpdate,
   updateEntryFor,
   type FirmwareEvidenceRole,
   type FirmwareSourceCheck,
   type FirmwareUpdateAssessment,
+  type FirmwareUpdateComponent,
   type FirmwareUpdateComponentKind,
   type FirmwareUpdateEntry,
 } from '../firmware-updates'
@@ -166,6 +168,12 @@ function serialIsRevealed(name: string) {
   return revealedSerials.value.has(name)
 }
 
+// A module that reports the printer's own serial adds nothing on top of the
+// printer card, so only distinct module serials are shown.
+function componentSerial(component: FirmwareUpdateComponent): string | undefined {
+  return component.serial && component.serial !== firmwarePrinter.value?.serial ? component.serial : undefined
+}
+
 function toggleSerial(name: string) {
   const next = new Set(revealedSerials.value)
   if (next.has(name)) next.delete(name)
@@ -198,6 +206,13 @@ const firmwareComponentLabel = (kind: FirmwareUpdateComponentKind) => t(
       ? 'firmware.accessoryFirmware'
       : 'firmware.printerSoftware',
 )
+
+// Friendly name for a module code, else the printer's own label (an
+// accessory's product_name such as "Air Pump"), else the raw code.
+const firmwareModuleTitle = (component: FirmwareUpdateComponent) => {
+  const name = firmwareModuleName(component.id)
+  return name ? t(`firmware.module.${name.key}`, { unit: name.unit ?? '' }) : component.label
+}
 
 const firmwareAssessmentLabel = (assessment: FirmwareUpdateAssessment) => {
   const key: MessageKey = assessment === 'required'
@@ -482,6 +497,16 @@ defineExpose({ openEdit })
             :disabled="firmwareRefreshing || !firmwarePrinterModel"
             @click="loadPublicFirmwareCatalogue(firmwarePrinter.name)"
           ><PhGlobe class="size-4" :class="firmwareRefreshSource === 'publicCatalogue' && 'animate-spin'" aria-hidden="true" /> {{ t('firmware.checkPublicCatalogue') }}</Button>
+          <IconButton
+            v-if="selectedFirmwareUpdate?.report.components.some((component) => componentSerial(component))"
+            :title="t(serialIsRevealed(firmwarePrinter.name) ? 'printersView.hideSerialNamed' : 'printersView.showSerialNamed', { name: firmwarePrinter.name })"
+            :aria-label="t(serialIsRevealed(firmwarePrinter.name) ? 'printersView.hideSerialNamed' : 'printersView.showSerialNamed', { name: firmwarePrinter.name })"
+            :aria-pressed="serialIsRevealed(firmwarePrinter.name)"
+            @click="toggleSerial(firmwarePrinter.name)"
+          >
+            <PhEyeSlash v-if="serialIsRevealed(firmwarePrinter.name)" class="size-4" aria-hidden="true" />
+            <PhEye v-else class="size-4" aria-hidden="true" />
+          </IconButton>
         </CardHeader>
         <div class="px-4 py-5 sm:p-6" :aria-busy="firmwareRefreshing">
           <div v-if="!selectedFirmwareUpdate" class="flex items-start gap-3 text-sm text-gray-500 dark:text-gray-400" role="status">
@@ -521,15 +546,23 @@ defineExpose({ openEdit })
               >
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
-                    <p class="truncate text-sm font-semibold text-gray-900 dark:text-white">{{ component.label }}</p>
+                    <p class="truncate text-sm font-semibold text-gray-900 dark:text-white">{{ firmwareModuleTitle(component) }}</p>
                     <span v-if="component.required" class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-400/10 dark:text-amber-300">{{ t('firmware.required') }}</span>
                   </div>
-                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ component.label === firmwareComponentLabel(component.kind) ? component.id : firmwareComponentLabel(component.kind) }}</p>
+                  <p v-if="firmwareModuleTitle(component) !== component.id" class="mt-1 font-mono text-xs text-gray-500 dark:text-gray-400">{{ component.id }}</p>
+                  <p v-else class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ firmwareComponentLabel(component.kind) }}</p>
                 </div>
                 <div class="min-w-0 rounded-md bg-gray-50 px-3 py-2 dark:bg-white/5">
                   <div class="flex items-baseline justify-between gap-3">
                     <span class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{{ t('firmware.installed') }}</span>
                     <span class="truncate font-mono text-sm text-gray-800 dark:text-gray-200" :title="component.currentVersion">{{ component.currentVersion || '—' }}</span>
+                  </div>
+                  <div v-if="componentSerial(component)" class="mt-1 flex items-baseline justify-between gap-3">
+                    <span class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{{ t('addition.serial') }}</span>
+                    <span class="truncate font-mono text-sm text-gray-800 dark:text-gray-200" aria-live="polite">
+                      <span class="sr-only">{{ serialIsRevealed(firmwarePrinter.name) ? componentSerial(component) : t('printersView.serialHidden') }}</span>
+                      <span aria-hidden="true">{{ serialNumberDisplay(componentSerial(component) ?? '', serialIsRevealed(firmwarePrinter.name)) }}</span>
+                    </span>
                   </div>
                   <div v-if="firmwareEvidenceFor(component).length" class="mt-2 flex flex-wrap gap-1.5">
                     <span

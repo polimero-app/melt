@@ -12,11 +12,15 @@ use url::Url;
 use super::validate_host;
 
 const BAMBU_BROADCAST_PORT: u16 = 2021;
-// ponytail: printers alternate their announcement destination between ports
-// 1990 and 2021 on a roughly 5 s period, so a 2021-only listener sees a given
-// device about every 10 s. That is inside the default scan window. Bind 1990
-// too only if a scan is observed to miss a printer, rather than doubling the
-// socket count against a ceiling nobody has hit.
+/// How long a one-shot scan listens unless the caller says otherwise. A
+/// printer is only found once it announces: an A1 mini was measured doing so
+/// on port 2021 every ten seconds and an H2C every five, so a shorter scan
+/// misses the slower one about half the time.
+// ponytail: one window for the slowest announcer seen, plus margin. A lost
+// broadcast still hides a printer for that scan, and a plain listener on port
+// 1990 heard neither model, so binding it would not shorten the wait. Listen
+// continuously if single scans turn out to be unreliable.
+pub const DISCOVERY_WINDOW: Duration = Duration::from_secs(12);
 const SSDP_MULTICAST: &str = "239.255.255.250:1900";
 const SSDP_TARGET: &str = "urn:bambulab-com:device:3dprinter:1";
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -156,7 +160,14 @@ struct Announcement {
 }
 
 fn parse_udp_announcement(payload: &[u8], source: IpAddr) -> Option<DiscoveredPrinter> {
-    let announcement: Announcement = serde_json::from_slice(payload).ok()?;
+    let Ok(announcement) = serde_json::from_slice::<Announcement>(payload) else {
+        // Printers broadcast HTTP-style `NOTIFY` text here, with the headers
+        // of a search reply. Other clients broadcast their `M-SEARCH` to the
+        // same port and name the same target, so text has to name a printer
+        // too, as JSON does below.
+        return parse_ssdp_response(payload, source)
+            .filter(|printer| !(printer.serial.is_empty() && printer.model.is_empty()));
+    };
     if announcement.sn.is_empty() && announcement.dev_product_name.is_empty() {
         return None;
     }
@@ -220,7 +231,7 @@ fn parse_ssdp_response(payload: &[u8], source: IpAddr) -> Option<DiscoveredPrint
         .unwrap_or_default()
         .trim()
         .to_owned();
-    Some(printer(
+    let mut printer = printer(
         host,
         serial,
         headers
@@ -233,7 +244,28 @@ fn parse_ssdp_response(payload: &[u8], source: IpAddr) -> Option<DiscoveredPrint
             .copied()
             .unwrap_or_default()
             .to_owned(),
-    ))
+    );
+    // What the sender claims about itself, as unauthenticated as the rest of
+    // the datagram: reported, never an input to capabilities or
+    // authorization. `DevConnect` is the printer's LAN-only toggle and
+    // `Devseclink` the link mode Bambu Studio passes to binding; neither is
+    // evidence about command signing.
+    let claim = |header: &str| {
+        headers
+            .get(header)
+            .filter(|value| !value.is_empty())
+            .map(|value| (*value).to_owned())
+    };
+    // ponytail: `DevVersion` is taken as the firmware version, which is how
+    // other clients read it and what the one observed value looks like. Bambu
+    // Studio only keeps it as an opaque `ssdp_version`; move it to
+    // `schema_version` if a capture shows it differing from the OTA version.
+    printer.firmware = claim("DEVVERSION.BAMBU.COM");
+    printer.connect_mode = claim("DEVCONNECT.BAMBU.COM");
+    printer.bind_state = claim("DEVBIND.BAMBU.COM");
+    printer.security_mode = claim("DEVSECLINK.BAMBU.COM");
+    printer.interface = claim("DEVINF.BAMBU.COM");
+    Some(printer)
 }
 
 fn printer(host: String, serial: String, model: String, name: String) -> DiscoveredPrinter {
@@ -297,6 +329,67 @@ mod tests {
         assert_eq!(printer.host, "192.0.2.10");
         assert_eq!(printer.serial, "SN001");
         assert!(parse_udp_announcement(b"{}", IpAddr::V4(Ipv4Addr::LOCALHOST)).is_none());
+    }
+
+    /// What a printer broadcasts to the announcement port is an HTTP-style
+    /// `NOTIFY`, not JSON.
+    #[test]
+    fn parses_text_notify_announcements_and_ignores_other_text() {
+        // The sample's bare `Location` names another address; a bare address
+        // is never followed, the datagram source is used.
+        let printer = parse_udp_announcement(
+            include_bytes!("../../../../fixtures/bambu/discovery/notify-broadcast/notify.txt"),
+            IpAddr::from_str("192.0.2.20").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(printer.host, "192.0.2.20");
+        assert_eq!(printer.serial, "SANITIZED_SERIAL");
+        assert_eq!(printer.model, "N7");
+        assert_eq!(printer.display_model, "Bambu Lab P2S");
+        assert_eq!(printer.name, "Sanitized P2S");
+
+        let source = IpAddr::from_str("192.0.2.30").unwrap();
+        // Another client's search broadcast names the target but no printer.
+        assert!(
+            parse_udp_announcement(
+                b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1990\r\nMAN: \"ssdp:discover\"\r\nMX: 3\r\nST: urn:bambulab-com:device:3dprinter:1\r\n\r\n",
+                source,
+            )
+            .is_none()
+        );
+        assert!(
+            parse_udp_announcement(
+                b"NOTIFY * HTTP/1.1\r\nNT: upnp:rootdevice\r\nUSN: SN001\r\nDevModel.bambu.com: C12\r\n\r\n",
+                source,
+            )
+            .is_none()
+        );
+        assert!(parse_udp_announcement(b"NOTIFY * HTTP/1.1\r\n\xff\xfe", source).is_none());
+    }
+
+    /// The mode headers are what the sender claims about itself: reported,
+    /// never trusted.
+    #[test]
+    fn reports_mode_and_firmware_headers_from_text_announcements() {
+        let printer = parse_udp_announcement(
+            include_bytes!("../../../../fixtures/bambu/discovery/notify-broadcast/notify.txt"),
+            IpAddr::from_str("192.0.2.10").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(printer.firmware.as_deref(), Some("01.02.00.00"));
+        assert_eq!(printer.connect_mode.as_deref(), Some("cloud"));
+        assert_eq!(printer.bind_state.as_deref(), Some("occupied"));
+        assert_eq!(printer.security_mode.as_deref(), Some("secure"));
+        assert_eq!(printer.interface.as_deref(), Some("wlan0"));
+
+        // An absent or empty header is unknown, not an empty claim.
+        let bare = parse_ssdp_response(
+            b"HTTP/1.1 200 OK\r\nST: urn:bambulab-com:device:3dprinter:1\r\nUSN: SN001\r\nDevConnect.bambu.com:\r\n\r\n",
+            IpAddr::from_str("192.0.2.10").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bare.connect_mode, None);
+        assert_eq!(bare.bind_state, None);
     }
 
     #[test]

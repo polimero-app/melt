@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use super::{
     CameraError, CameraSelection, CameraSelectionSource, CameraTransport, H264AccessUnit,
     H264Stream, MjpegStream, Profile, QuirkEffect, RuntimeCapabilities, applicable_quirks,
-    open_classic_mjpeg_stream, open_h264_stream, select_camera_transport,
+    open_classic_mjpeg_stream, open_h264_stream, open_with_fallback, select_camera_transport,
 };
 use crate::cameras::{self, ResolvedCamera, StreamQuality};
 
@@ -592,38 +592,35 @@ fn open_source(
     timeout: Duration,
     selection: CameraSelection,
 ) -> Result<(Source, CameraSelection), CameraError> {
+    if selection.live_view_disabled() {
+        return Err(CameraError::LiveViewDisabled);
+    }
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| CameraError::Connect(std::io::ErrorKind::TimedOut.into()))?;
     let open = |transport| open_transport(profile, access_code, fingerprint, deadline, transport);
-    let security_error =
-        |error: &CameraError| matches!(error, CameraError::Pin(_) | CameraError::Identity);
     let (first_transport, second_transport) = match selection.preferred {
         CameraTransport::MjpegTls => (CameraTransport::MjpegTls, CameraTransport::RtspsH264),
         CameraTransport::RtspsH264 | CameraTransport::Unknown => {
             (CameraTransport::RtspsH264, CameraTransport::MjpegTls)
         }
     };
-    let first = open(first_transport);
-    match first {
-        Ok(source) => Ok((source, selection)),
-        Err(error) if security_error(&error) => Err(error),
-        Err(_) => open(second_transport).map(|source| {
-            let preferred = match &source {
-                Source::Mjpeg(_) => CameraTransport::MjpegTls,
-                Source::H264(_) => CameraTransport::RtspsH264,
-            };
-            (
-                source,
-                CameraSelection {
-                    preferred,
-                    source: CameraSelectionSource::SafeProbe,
-                    rejected_advertisement: selection.rejected_advertisement,
-                    quirk_ids: selection.quirk_ids,
-                },
-            )
-        }),
+    let (source, fell_back) = open_with_fallback(
+        || open(first_transport).map(|source| (source, false)),
+        || open(second_transport).map(|source| (source, true)),
+    )?;
+    if !fell_back {
+        return Ok((source, selection));
     }
+    Ok((
+        source,
+        CameraSelection {
+            preferred: second_transport,
+            source: CameraSelectionSource::SafeProbe,
+            rejected_advertisement: selection.rejected_advertisement,
+            quirk_ids: selection.quirk_ids,
+        },
+    ))
 }
 
 fn open_transport(
@@ -869,6 +866,27 @@ mod tests {
         drop(jpeg);
         assert!(!owner.has_subscribers_for(CameraFrameKind::Jpeg));
         drop(h264);
+    }
+
+    /// A probe could end in a connection error or a stream, never this error.
+    #[test]
+    fn a_disabled_live_view_advertisement_fails_without_probing() {
+        let profile = Profile::new("127.0.0.1", "SN001", true).unwrap();
+        let mut capabilities = RuntimeCapabilities::for_model("H2D");
+        capabilities.observations.merge_status(
+            &serde_json::json!({"print": {"ipcam": {"rtsp_url": "disable"}}}),
+            true,
+        );
+
+        let result = CameraManager::default().subscribe(
+            &profile,
+            Some("access-code"),
+            None,
+            Duration::from_secs(2),
+            CameraFrameKind::Jpeg,
+            Some(&capabilities),
+        );
+        assert!(matches!(result, Err(CameraError::LiveViewDisabled)));
     }
 
     fn external(id: &str, port: u16) -> ResolvedCamera {

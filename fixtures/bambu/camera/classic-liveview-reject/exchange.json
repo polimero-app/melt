@@ -1,0 +1,10 @@
+{
+  "request": "80-byte classic live-view auth block (type 0x3000), sent after the TLS handshake",
+  "reply": {
+    "headerBytes": 16,
+    "payloadLength": 8,
+    "status": "0x0003013f",
+    "payloadHex": "ffffffff00000000",
+    "peerClosesAfterReply": true
+  }
+}

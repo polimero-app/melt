@@ -1,10 +1,27 @@
 use std::{
     collections::HashMap,
-    io::{Cursor, Read, Seek},
+    io::{Read, Seek},
 };
 
 use euc::{DepthStrategy, Pipeline, buffer::Buffer2d, rasterizer};
 use vek::{Mat4, Vec3, Vec4};
+
+mod archive;
+mod gcode;
+#[cfg(feature = "gpu-previews")]
+mod gpu;
+mod images;
+mod legacy;
+mod mesh;
+mod model3mf;
+mod native;
+mod points;
+pub mod profiling;
+mod projects;
+pub mod rendering;
+mod scene;
+pub use archive::extract_3mf_thumbnail;
+pub use gcode::extract_gcode_thumbnail;
 
 type Point = [f32; 3];
 type Triangle = [Point; 3];
@@ -25,48 +42,224 @@ const MAX_PREVIEW_PIXELS: u64 = 16_000_000;
 
 #[derive(Debug)]
 pub enum PreviewError {
+    Unsupported,
     InvalidModel,
     TooLarge,
     Png,
+    /// The local file could not be opened or inspected.
+    Unavailable,
 }
 
-/// Returns the first supported model stored in a ZIP, preserving archive
-/// order. Entries are read in-place rather than extracted to disk, and the
-/// decompressed size is bounded before allocation to avoid ZIP bombs.
-pub fn first_model_in_zip(reader: impl Read + Seek) -> Result<(String, Vec<u8>), PreviewError> {
-    let mut archive = zip::ZipArchive::new(reader).map_err(|_| PreviewError::InvalidModel)?;
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index(index)
-            .map_err(|_| PreviewError::InvalidModel)?;
-        if entry.is_dir() {
-            continue;
-        }
-        // zip 9 surfaces undecodable names as errors; such an entry can't be
-        // a model we recognize, so skip it rather than reject the archive.
-        let Ok(name) = entry.name() else { continue };
-        let extension = name
-            .rsplit('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if !matches!(extension.as_str(), "3mf" | "stl" | "obj") {
-            continue;
-        }
-        if entry.size() > MAX_MODEL_BYTES as u64 {
-            return Err(PreviewError::TooLarge);
-        }
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry
-            .take(MAX_MODEL_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| PreviewError::InvalidModel)?;
-        if bytes.len() > MAX_MODEL_BYTES {
-            return Err(PreviewError::TooLarge);
-        }
-        return Ok((extension, bytes));
+/// Reads at most `limit` bytes, failing with TooLarge rather than truncating,
+/// so a file that grew after a metadata check is still caught.
+pub(super) fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, PreviewError> {
+    let mut out = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| PreviewError::InvalidModel)?;
+    if out.len() > limit {
+        return Err(PreviewError::TooLarge);
     }
-    Err(PreviewError::InvalidModel)
+    Ok(out)
+}
+
+pub fn supports(extension: &str) -> bool {
+    static EXTENSIONS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../ui/src/preview-formats.json"))
+            .expect("checked-in preview format inventory")
+    });
+    EXTENSIONS.iter().any(|supported| supported == extension)
+}
+
+/// Applications whose stored preview is read straight from the file.
+const NATIVE: &[&str] = &[
+    "blend", "blend1", "3dm", "skp", "sldprt", "sldasm", "slddrw", "ipt", "iam", "ipn", "idw",
+];
+/// Scans streamed from disk instead of held whole in memory.
+const POINT_CLOUDS: &[&str] = &["xyz", "pts", "asc", "pcd", "las", "e57"];
+
+enum Geometry {
+    Mesh(Vec<Triangle>),
+    Points(Vec<Point>),
+}
+
+/// Read seekable embedded previews before applying the whole-model limit.
+pub fn local_preview(
+    path: &std::path::Path,
+    size: (usize, usize),
+) -> Result<Vec<u8>, PreviewError> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let extension = extension.as_str();
+    if !supports(extension) {
+        return Err(PreviewError::Unsupported);
+    }
+    if NATIVE.contains(&extension) {
+        return native::load_file(path, extension);
+    }
+    if POINT_CLOUDS.contains(&extension) {
+        return render_geometry(
+            || points::load_file(path, extension).map(Geometry::Points),
+            size,
+        );
+    }
+    let mut file = std::fs::File::open(path).map_err(|_| PreviewError::Unavailable)?;
+    if let Some(preview) = from_reader(extension, &file, size) {
+        return preview;
+    }
+    if file
+        .metadata()
+        .map_err(|_| PreviewError::Unavailable)?
+        .len()
+        > MAX_MODEL_BYTES as u64
+    {
+        return Err(PreviewError::TooLarge);
+    }
+    file.rewind().map_err(|_| PreviewError::Unavailable)?;
+    let bytes = read_bounded(file, MAX_MODEL_BYTES)?;
+    from_loaded(extension, &bytes, Some(path), size)
+}
+
+pub fn from_bytes(
+    extension: &str,
+    bytes: &[u8],
+    size: (usize, usize),
+) -> Result<Vec<u8>, PreviewError> {
+    if let Some(preview) = from_reader(extension, std::io::Cursor::new(bytes), size) {
+        return preview;
+    }
+    if bytes.len() > MAX_MODEL_BYTES {
+        return Err(PreviewError::TooLarge);
+    }
+    from_loaded(extension, bytes, None, size)
+}
+
+/// Previews found by seeking, before the whole-model limit applies. `None`
+/// means the format (or a 3mf without a usable thumbnail) needs its bytes.
+fn from_reader(
+    extension: &str,
+    reader: impl Read + Seek,
+    size: (usize, usize),
+) -> Option<Result<Vec<u8>, PreviewError>> {
+    Some(match extension {
+        "3mf" => return extract_3mf_thumbnail(reader).map(Ok),
+        "gcode" | "gco" | "bgcode" => {
+            extract_gcode_thumbnail(reader).ok_or(PreviewError::Unsupported)
+        }
+        "ufp" | "fcstd" | "f3d" | "f3z" => projects::zip_thumbnail(reader, extension),
+        "zip" => zip_preview(reader, size),
+        _ => return None,
+    })
+}
+
+/// Formats previewed from a whole, size-checked file. `path` lets glTF
+/// resolve external buffers beside a local file.
+fn from_loaded(
+    extension: &str,
+    bytes: &[u8],
+    path: Option<&std::path::Path>,
+    size: (usize, usize),
+) -> Result<Vec<u8>, PreviewError> {
+    match extension {
+        _ if NATIVE.contains(&extension) => native::load_bytes(extension, bytes),
+        "lbrn" | "lbrn2" => projects::lightburn(bytes),
+        _ => render_geometry(|| geometry(extension, bytes, path), size),
+    }
+}
+
+/// The one model-format table. Every render goes through `render_geometry`,
+/// so a new format is timed without remembering to add a span.
+fn geometry(
+    extension: &str,
+    bytes: &[u8],
+    path: Option<&std::path::Path>,
+) -> Result<Geometry, PreviewError> {
+    if POINT_CLOUDS.contains(&extension) {
+        return points::load_bytes(extension, bytes).map(Geometry::Points);
+    }
+    Ok(Geometry::Mesh(match extension {
+        "3mf" => model3mf::load(bytes)?,
+        "obj" => parse_obj(bytes),
+        "stl" => parse_stl(bytes),
+        "ply" => {
+            let (vertices, triangles) = mesh::ply(bytes)?;
+            if triangles.is_empty() {
+                return Ok(Geometry::Points(vertices));
+            }
+            triangles
+        }
+        "amf" => mesh::amf(bytes)?,
+        "off" => mesh::off(bytes)?,
+        "glb" | "gltf" => scene::gltf(bytes, path)?,
+        "dae" => scene::dae(bytes)?,
+        "wrl" | "vrml" => legacy::vrml(bytes)?,
+        "x3d" => legacy::x3d(bytes)?,
+        "3ds" => legacy::studio3ds(bytes)?,
+        _ => return Err(PreviewError::Unsupported),
+    }))
+}
+
+fn render_geometry(
+    load: impl FnOnce() -> Result<Geometry, PreviewError>,
+    size: (usize, usize),
+) -> Result<Vec<u8>, PreviewError> {
+    let geometry = {
+        let _span = profiling::span("load.geometry");
+        load()?
+    };
+    match geometry {
+        Geometry::Mesh(triangles) => render_triangles(triangles, size),
+        Geometry::Points(points) => points::render(&points, size),
+    }
+}
+
+/// Candidates tried before a ZIP is given up on.
+// ponytail: fixed cap bounds work on archives full of broken models; rank
+// meshes ahead of scans/gcode if archive order proves a poor guess.
+const MAX_ZIP_CANDIDATES: usize = 8;
+
+/// Previews the first supported entry that actually renders, in archive
+/// order, so stray notes or a sidecar-dependent glTF don't hide the model
+/// after them. Entries are read in place with bounded decompression.
+fn zip_preview(reader: impl Read + Seek, size: (usize, usize)) -> Result<Vec<u8>, PreviewError> {
+    let mut archive = archive::open(reader)?;
+    let mut first_error = None;
+    let mut tried = 0;
+    for index in 0..archive.len() {
+        let extension = {
+            let entry = archive
+                .by_index(index)
+                .map_err(|_| PreviewError::InvalidModel)?;
+            if entry.is_dir() {
+                continue;
+            }
+            // zip 9 surfaces undecodable names as errors; such an entry can't
+            // be a model we recognize, so skip it rather than reject the archive.
+            let Ok(name) = entry.name() else { continue };
+            name.rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        };
+        if extension == "zip" || !supports(&extension) {
+            continue;
+        }
+        let result = archive::read_index(&mut archive, index, MAX_MODEL_BYTES)
+            .and_then(|bytes| from_bytes(&extension, &bytes, size));
+        match result {
+            Ok(png) => return Ok(png),
+            Err(error) => first_error = first_error.or(Some(error)),
+        }
+        tried += 1;
+        if tried == MAX_ZIP_CANDIDATES {
+            break;
+        }
+    }
+    Err(first_error.unwrap_or(PreviewError::InvalidModel))
 }
 
 pub fn validate_png(bytes: &[u8]) -> bool {
@@ -86,82 +279,16 @@ pub fn validate_png(bytes: &[u8]) -> bool {
         && u64::from(width) * u64::from(height) <= MAX_PREVIEW_PIXELS
 }
 
-pub fn rasterize(
-    extension: &str,
-    bytes: &[u8],
+fn render_triangles(
+    mut triangles: Vec<Triangle>,
     size: (usize, usize),
 ) -> Result<Vec<u8>, PreviewError> {
-    let triangles = match extension {
-        "obj" => parse_obj(bytes),
-        "stl" => parse_stl(bytes),
-        _ => Vec::new(),
-    };
-    if triangles.is_empty() {
+    triangles.retain(|triangle| face_normal(triangle).is_some());
+    if triangles.is_empty() || triangles.len() > mesh::MAX_TRIANGLES {
         return Err(PreviewError::InvalidModel);
     }
-    encode_png(&render(&triangles, size), size)
-}
-
-pub fn rasterize_3mf(bytes: &[u8], size: (usize, usize)) -> Result<Vec<u8>, PreviewError> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| PreviewError::InvalidModel)?;
-    let model = archive
-        .by_name("3D/3dmodel.model")
-        .map_err(|_| PreviewError::InvalidModel)?;
-    if model.size() > MAX_MODEL_XML_BYTES {
-        return Err(PreviewError::TooLarge);
-    }
-    // The declared size comes from the archive and can lie, so bound the
-    // actual read too.
-    let mut source = String::new();
-    model
-        .take(MAX_MODEL_XML_BYTES + 1)
-        .read_to_string(&mut source)
-        .map_err(|_| PreviewError::InvalidModel)?;
-    if source.len() as u64 > MAX_MODEL_XML_BYTES {
-        return Err(PreviewError::TooLarge);
-    }
-    let mut triangles = Vec::new();
-    for mesh in source.split("<mesh").skip(1) {
-        let section = mesh.split("</mesh>").next().unwrap_or(mesh);
-        let vertices: Vec<Point> = section
-            .split("<vertex")
-            .skip(1)
-            .filter_map(|tag| {
-                Some([
-                    xml_attribute(tag, "x")?.parse().ok()?,
-                    xml_attribute(tag, "y")?.parse().ok()?,
-                    xml_attribute(tag, "z")?.parse().ok()?,
-                ])
-            })
-            .collect();
-        for tag in section.split("<triangle").skip(1) {
-            let indexes = [
-                xml_attribute(tag, "v1"),
-                xml_attribute(tag, "v2"),
-                xml_attribute(tag, "v3"),
-            ];
-            let [Some(a), Some(b), Some(c)] = indexes.map(|index| index?.parse::<usize>().ok())
-            else {
-                continue;
-            };
-            if let (Some(&a), Some(&b), Some(&c)) =
-                (vertices.get(a), vertices.get(b), vertices.get(c))
-            {
-                triangles.push([a, b, c]);
-            }
-        }
-    }
-    if triangles.is_empty() {
-        return Err(PreviewError::InvalidModel);
-    }
-    encode_png(&render(&triangles, size), size)
-}
-
-fn xml_attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let marker = format!("{name}=\"");
-    let start = tag.find(&marker)? + marker.len();
-    Some(&tag[start..tag[start..].find('"')? + start])
+    let prepared = prepare_mesh(&triangles, size)?;
+    encode_png(&rendering::mesh(prepared, size), size)
 }
 
 fn parse_obj(bytes: &[u8]) -> Vec<Triangle> {
@@ -171,16 +298,9 @@ fn parse_obj(bytes: &[u8]) -> Vec<Triangle> {
     for line in source.lines() {
         let mut parts = line.split_whitespace();
         match parts.next() {
-            Some("v") => {
-                let point = [
-                    parts.next().and_then(|value| value.parse().ok()),
-                    parts.next().and_then(|value| value.parse().ok()),
-                    parts.next().and_then(|value| value.parse().ok()),
-                ];
-                if let [Some(x), Some(y), Some(z)] = point {
-                    vertices.push([x, y, z]);
-                }
-            }
+            // A rejected vertex still takes its index, so later faces keep
+            // pointing at the right neighbours and simply skip the bad one.
+            Some("v") => vertices.push(text_point(&mut parts)),
             Some("f") => {
                 let indices: Vec<_> = parts
                     .filter_map(|part| part.split('/').next())
@@ -195,7 +315,7 @@ fn parse_obj(bytes: &[u8]) -> Vec<Triangle> {
                     })
                     .collect();
                 for index in 1..indices.len().saturating_sub(1) {
-                    if let (Some(&a), Some(&b), Some(&c)) = (
+                    if let (Some(&Some(a)), Some(&Some(b)), Some(&Some(c))) = (
                         vertices.get(indices[0]),
                         vertices.get(indices[index]),
                         vertices.get(indices[index + 1]),
@@ -245,27 +365,39 @@ fn parse_stl(bytes: &[u8]) -> Vec<Triangle> {
             .next()
             .is_some_and(|value| value.eq_ignore_ascii_case("vertex"))
         {
-            let point = [
-                parts.next().and_then(|value| value.parse().ok()),
-                parts.next().and_then(|value| value.parse().ok()),
-                parts.next().and_then(|value| value.parse().ok()),
-            ];
-            if let [Some(x), Some(y), Some(z)] = point {
-                points.push([x, y, z]);
-            }
+            points.push(text_point(&mut parts));
         }
     }
     points
         .as_chunks::<3>()
         .0
         .iter()
-        .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+        .filter_map(|&[a, b, c]| Some([a?, b?, c?]))
         .collect()
 }
 
+/// Parses three coordinates, rejecting `inf`/`nan` (which `f32::from_str`
+/// accepts) the same way the binary STL reader does.
+fn text_point<'a>(parts: &mut impl Iterator<Item = &'a str>) -> Option<Point> {
+    let mut point = [0.0; 3];
+    for coordinate in &mut point {
+        *coordinate = parts.next()?.parse().ok().filter(|v: &f32| v.is_finite())?;
+    }
+    Some(point)
+}
+
+#[repr(C)]
+#[cfg_attr(feature = "gpu-previews", derive(bytemuck::Pod, bytemuck::Zeroable))]
+#[derive(Clone, Copy)]
 struct MeshVertex {
-    position: Vec3<f32>,
-    normal: Vec3<f32>,
+    position: [f32; 3],
+    normal: [f32; 3],
+}
+
+struct PreparedMesh {
+    vertices: Vec<MeshVertex>,
+    mvp: Mat4<f32>,
+    light_dir: Vec3<f32>,
 }
 
 struct MeshPipeline {
@@ -280,8 +412,8 @@ impl Pipeline for MeshPipeline {
 
     #[inline(always)]
     fn vert(&self, vertex: &Self::Vertex) -> ([f32; 4], Self::VsOut) {
-        let clip = self.mvp * Vec4::from_point(vertex.position);
-        (clip.into_array(), vertex.normal)
+        let clip = self.mvp * Vec4::from_point(Vec3::from(vertex.position));
+        (clip.into_array(), Vec3::from(vertex.normal))
     }
 
     #[inline(always)]
@@ -378,13 +510,16 @@ fn smooth_normal(
         .unwrap_or(face_normal)
 }
 
-/// Renders triangles with `euc`, a real (tested) software triangle
-/// rasterizer, instead of a hand-rolled scanline fill — the previous
-/// hand-rolled bounding-box computation had a correctness bug that silently
-/// turned every render into a near full-canvas fill and pegged a CPU core
-/// on real meshes.
-fn render(triangles: &[Triangle], (width, height): (usize, usize)) -> Vec<u8> {
-    let normals = normal_clusters(triangles);
+/// Build the same normals, camera and vertex stream for both rasterizers.
+fn prepare_mesh(
+    triangles: &[Triangle],
+    (width, height): (usize, usize),
+) -> Result<PreparedMesh, PreviewError> {
+    let normals = {
+        let _span = profiling::span("prepare.normals");
+        normal_clusters(triangles)
+    };
+    let _span = profiling::span("prepare.vertices");
     let mut vertices = Vec::with_capacity(triangles.len() * 3);
     let mut min = Vec3::broadcast(f32::INFINITY);
     let mut max = Vec3::broadcast(f32::NEG_INFINITY);
@@ -397,14 +532,20 @@ fn render(triangles: &[Triangle], (width, height): (usize, usize)) -> Vec<u8> {
             min = Vec3::partial_min(min, point);
             max = Vec3::partial_max(max, point);
             vertices.push(MeshVertex {
-                position: point,
-                normal: smooth_normal(&normals, point, face_normal),
+                position: point.into_array(),
+                normal: smooth_normal(&normals, point, face_normal).into_array(),
             });
         }
     }
 
     let center = (min + max) * 0.5;
     let extent = (max - min).reduce_partial_max().max(0.001);
+    if vertices.is_empty()
+        || !extent.is_finite()
+        || !center.into_array().iter().all(|v| v.is_finite())
+    {
+        return Err(PreviewError::InvalidModel);
+    }
     let model =
         Mat4::<f32>::scaling_3d(Vec3::broadcast(2.0 / extent)) * Mat4::translation_3d(-center);
     let view = Mat4::<f32>::look_at_rh(
@@ -419,15 +560,24 @@ fn render(triangles: &[Triangle], (width, height): (usize, usize)) -> Vec<u8> {
         1.0,
         10.0,
     );
-    let pipeline = MeshPipeline {
+    Ok(PreparedMesh {
+        vertices,
         mvp: proj * view * model,
         light_dir: Vec3::new(-0.4, 0.8, 0.45).normalized(),
+    })
+}
+
+fn draw_mesh_cpu(prepared: &PreparedMesh, (width, height): (usize, usize)) -> Vec<u8> {
+    let _span = profiling::span("draw.cpu.mesh");
+    let pipeline = MeshPipeline {
+        mvp: prepared.mvp,
+        light_dir: prepared.light_dir,
     };
 
     let mut color = Buffer2d::new([width, height], [10u8, 40, 58]);
     let mut depth = Buffer2d::new([width, height], 1.0f32);
     pipeline.draw::<rasterizer::Triangles<_, rasterizer::BackfaceCullingDisabled>, _>(
-        &vertices,
+        &prepared.vertices,
         &mut color,
         Some(&mut depth),
     );
@@ -436,6 +586,7 @@ fn render(triangles: &[Triangle], (width, height): (usize, usize)) -> Vec<u8> {
 }
 
 fn encode_png(rgb: &[u8], (width, height): (usize, usize)) -> Result<Vec<u8>, PreviewError> {
+    let _span = profiling::span("encode.png");
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, width as u32, height as u32);
     encoder.set_color(png::ColorType::Rgb);
@@ -451,7 +602,10 @@ fn encode_png(rgb: &[u8], (width, height): (usize, usize)) -> Result<Vec<u8>, Pr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Write, time::Instant};
+    use std::{
+        io::{Cursor, Write},
+        time::Instant,
+    };
 
     fn binary_stl_with_triangles(count: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; 84];
@@ -468,16 +622,104 @@ mod tests {
     }
 
     #[test]
+    fn malformed_inputs_never_panic_across_the_shared_format_inventory() {
+        let formats: Vec<String> =
+            serde_json::from_str(include_str!("../../../ui/src/preview-formats.json")).unwrap();
+        let mut random = 0x5eedu32;
+        for length in [0, 1, 7, 12, 24, 48, 128, 1024] {
+            let mut bytes = vec![0; length];
+            for byte in &mut bytes {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                *byte = random as u8;
+            }
+            for extension in &formats {
+                assert!(
+                    from_bytes(extension, &bytes, (64, 36)).is_err(),
+                    "{extension}: {length}"
+                );
+            }
+        }
+        for extension in [
+            "ctb", "photon", "goo", "prz", "sl1", "sl1s", "pws", "step", "stp", "iges", "brep",
+        ] {
+            assert!(!supports(extension));
+        }
+    }
+
+    fn gcode_thumbnail_block(tag: &str, png: &[u8]) -> String {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let encoded = STANDARD.encode(png);
+        let mut block = format!("; {tag} begin 1x1 {}\n", encoded.len());
+        for chunk in encoded.as_bytes().chunks(78) {
+            block += &format!("; {}\n", std::str::from_utf8(chunk).unwrap());
+        }
+        block + &format!("; {tag} end\n;\n")
+    }
+
+    #[test]
+    fn extracts_gcode_thumbnails() {
+        let small = encode_png(&[0; 2 * 2 * 3], (2, 2)).unwrap();
+        let large = encode_png(&[0; 8 * 8 * 3], (8, 8)).unwrap();
+        let header = |body: &str| format!("; generated by PrusaSlicer\n\n{body}G28\nG1 X0\n");
+        for (name, gcode, expected) in [
+            (
+                "largest PNG wins",
+                header(
+                    &(gcode_thumbnail_block("thumbnail", &small)
+                        + &gcode_thumbnail_block("thumbnail", &large)),
+                ),
+                Some(large.clone()),
+            ),
+            (
+                "non-PNG formats are skipped",
+                header(
+                    &(gcode_thumbnail_block("thumbnail_JPG", &large)
+                        + &gcode_thumbnail_block("thumbnail", &small)),
+                ),
+                Some(small.clone()),
+            ),
+            ("no thumbnail", header(""), None),
+            (
+                "invalid PNG data",
+                header(&gcode_thumbnail_block("thumbnail", b"not a png")),
+                None,
+            ),
+            (
+                "blocks after commands are scanned within the bounded window",
+                format!("G28\n{}", gcode_thumbnail_block("thumbnail", &small)),
+                Some(small.clone()),
+            ),
+        ] {
+            assert_eq!(
+                extract_gcode_thumbnail(Cursor::new(gcode.as_bytes())),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn rasterizes_a_small_binary_stl() {
-        let png = rasterize("stl", &binary_stl_with_triangles(1), GRID_SIZE).unwrap();
+        let png = from_bytes("stl", &binary_stl_with_triangles(1), GRID_SIZE).unwrap();
         assert!(!png.is_empty());
     }
 
     #[test]
     fn rasterizes_an_obj() {
         let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-        let png = rasterize("obj", obj.as_bytes(), GRID_SIZE).unwrap();
+        let png = from_bytes("obj", obj.as_bytes(), GRID_SIZE).unwrap();
         assert!(!png.is_empty());
+    }
+
+    #[test]
+    fn skips_non_finite_text_coordinates_like_binary_stl() {
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv inf 0 0\nv nan 0 0\nf 1 2 3\nf 1 2 4\nf 1 2 5\n";
+        assert_eq!(parse_obj(obj.as_bytes()).len(), 1);
+        let stl = "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex inf 0 0\nvertex 0 nan 0\nendloop\nendfacet\nendsolid t\n";
+        assert_eq!(parse_stl(stl.as_bytes()).len(), 1);
+        assert!(from_bytes("obj", obj.as_bytes(), (64, 36)).is_ok());
     }
 
     /// The preview dialog shows the render several times the size of the grid
@@ -485,7 +727,7 @@ mod tests {
     /// silently ignored by a leftover constant.
     #[test]
     fn rasterizes_at_the_requested_size() {
-        let png = rasterize("stl", &binary_stl_with_triangles(1), LARGE_SIZE).unwrap();
+        let png = from_bytes("stl", &binary_stl_with_triangles(1), LARGE_SIZE).unwrap();
         assert!(validate_png(&png));
         assert_eq!(
             u32::from_be_bytes(png[16..20].try_into().unwrap()),
@@ -548,7 +790,7 @@ mod tests {
             zip.write_all(model_xml.as_bytes()).unwrap();
             zip.finish().unwrap();
         }
-        let png = rasterize_3mf(&buffer, GRID_SIZE).unwrap();
+        let png = from_bytes("3mf", &buffer, GRID_SIZE).unwrap();
         assert!(!png.is_empty());
     }
 
@@ -569,31 +811,78 @@ mod tests {
         }
         assert!(buffer.len() < MAX_MODEL_BYTES);
         assert!(matches!(
-            rasterize_3mf(&buffer, GRID_SIZE),
+            from_bytes("3mf", &buffer, GRID_SIZE),
             Err(PreviewError::TooLarge)
         ));
     }
 
-    #[test]
-    fn selects_only_the_first_supported_model_in_a_zip() {
-        let first = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-        let second = binary_stl_with_triangles(1);
+    fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buffer = Vec::new();
-        {
-            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
-            let options = zip::write::SimpleFileOptions::default();
-            zip.start_file("notes/readme.txt", options).unwrap();
-            zip.write_all(b"not a model").unwrap();
-            zip.start_file("models/first.OBJ", options).unwrap();
-            zip.write_all(first).unwrap();
-            zip.start_file("models/second.stl", options).unwrap();
-            zip.write_all(&second).unwrap();
-            zip.finish().unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
         }
+        zip.finish().unwrap();
+        buffer
+    }
 
-        let (extension, bytes) = first_model_in_zip(Cursor::new(buffer)).unwrap();
-        assert_eq!(extension, "obj");
-        assert_eq!(bytes, first);
+    #[test]
+    fn previews_the_first_renderable_model_in_a_zip() {
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let stl = binary_stl_with_triangles(1);
+        let expected_obj = from_bytes("obj", obj, GRID_SIZE).unwrap();
+        let expected_stl = from_bytes("stl", &stl, GRID_SIZE).unwrap();
+        for (name, entries, expected) in [
+            (
+                "archive order among renderable models",
+                zip_of(&[
+                    ("notes/readme.txt", b"not a model"),
+                    ("models/first.OBJ", obj),
+                    ("models/second.stl", &stl),
+                ]),
+                &expected_obj,
+            ),
+            (
+                "unrenderable supported entries fall through",
+                zip_of(&[
+                    ("notes.asc", b"meeting notes, not a scan"),
+                    ("plate.gcode", b"G28\nG1 X0\n"),
+                    ("scene.gltf", b"{}"),
+                    ("part.stl", &stl),
+                ]),
+                &expected_stl,
+            ),
+        ] {
+            assert_eq!(
+                &zip_preview(Cursor::new(entries), GRID_SIZE).unwrap(),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    /// A library file deleted or locked after listing is the library's
+    /// problem, not the model's.
+    #[test]
+    fn reports_missing_local_files_as_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "gone.stl",
+            "gone.3mf",
+            "gone.xyz",
+            "gone.blend",
+            "gone.gcode",
+        ] {
+            assert!(
+                matches!(
+                    local_preview(&dir.path().join(name), GRID_SIZE),
+                    Err(PreviewError::Unavailable)
+                ),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -608,7 +897,7 @@ mod tests {
         }
 
         assert!(matches!(
-            first_model_in_zip(Cursor::new(buffer)),
+            zip_preview(Cursor::new(buffer), GRID_SIZE),
             Err(PreviewError::InvalidModel)
         ));
     }
@@ -622,7 +911,7 @@ mod tests {
     fn renders_a_high_poly_mesh_without_dropping_faces() {
         let bytes = binary_stl_with_triangles(500_000);
         let start = Instant::now();
-        let png = rasterize("stl", &bytes, GRID_SIZE).unwrap();
+        let png = from_bytes("stl", &bytes, GRID_SIZE).unwrap();
         assert!(!png.is_empty());
         assert!(
             start.elapsed().as_secs() < 8,

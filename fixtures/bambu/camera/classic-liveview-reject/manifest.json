@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "camera-classic-liveview-reject",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "camera",
+  "direction": "bidirectional",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "documentation",
+  "sourceUrl": "https://github.com/ClusterM/open-bamboo-networking/blob/09e98c8f1d34104a036ba4678e911d9d5e83a865/research/06.04-port-6000.md",
+  "sourceRevision": "09e98c8f1d34104a036ba4678e911d9d5e83a865",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written from the upstream protocol notes; no printer capture was used.",
+    "Contains no serials, credentials, endpoints or network identifiers.",
+    "Header words the notes do not state are omitted rather than invented.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "A printer that refuses classic live view answers the port-6000 auth block with a 16-byte header announcing an 8-byte payload and status 0x0003013f, the payload ff ff ff ff 00 00 00 00, and then closes; the payload is not a JPEG frame.",
+  "qualification": "Documentation-derived regression input for classic frame validation. The upstream notes describe the reply on a port-6000 file session and name no module firmware; Kiln 8377813510de85315cb0b1011bec9beb2e8ae8f8 separately reports an 8-byte non-image answer from a P2S. Not a physical capture.",
+  "removalCondition": "Supplement with consented physical captures of the reply, scoped to model and module firmware, retaining any conflicting observations.",
+  "files": ["exchange.json"]
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "version-module-targets-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SOURCE_DERIVED_SAMPLE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceManager.cpp#L2998-L3004",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the key names the upstream parser reads; no printer payload was copied.",
+    "Module names and version numbers are synthetic and no serial is present.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "An info.get_version module lists its own update target in sw_new_ver, or in new_ver when the module also carries visible; a new_ver without visible is not read.",
+  "qualification": "Source-derived regression input for the firmware-update parser. The H3C sample in bambu-bar revision a8139f867eb685027cd9e03129d7b0fb52331b20 carries new_ver beside visible on its printer, AMS and hotend modules; that is a third-party report, not a capture Melt collected. No model or firmware line is qualified.",
+  "removalCondition": "Supplement with a consented physical capture of a module-level target, scoped to model and module firmware, retaining any conflicting observation.",
+  "files": ["version.json"]
+}

@@ -1,0 +1,20 @@
+{
+  "on": {
+    "print": {
+      "command": "project_file",
+      "bed_leveling": true,
+      "auto_bed_leveling": 1,
+      "flow_cali": true,
+      "extrude_cali_flag": 1
+    }
+  },
+  "off": {
+    "print": {
+      "command": "project_file",
+      "bed_leveling": false,
+      "auto_bed_leveling": 0,
+      "flow_cali": false,
+      "extrude_cali_flag": 0
+    }
+  }
+}

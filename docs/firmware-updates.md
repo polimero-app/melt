@@ -1,6 +1,6 @@
 # Firmware update evidence
 
-Last-updated: 2026-10-12
+Last-updated: 2026-12-14
 
 Melt's firmware check is read-only. It compares installed versions with
 printer-local and optional public evidence, but it does not download a package,
@@ -11,9 +11,15 @@ start an upgrade, or log in to Bambu Cloud.
 Each component carries the exact bounded version observations used to derive
 the compatibility fields shown by older clients:
 
-- `Installed` — Bambu `info.get_version` inventory.
-- `PrinterAdvertised` — Bambu `print.upgrade_state`; for Bambu this is the only
-  source that can populate legacy `availableVersion` or `required` fields.
+- `Installed` — Bambu `info.get_version` inventory. When the inventory has no
+  version for a module, the `cur_ver` of its `new_ver_list` entry stands in and
+  is recorded with the `bambuLanAdvertisement` source.
+- `PrinterAdvertised` — Bambu `print.upgrade_state`: the `new_ver` of each
+  `new_ver_list` entry (`name`, `cur_ver`, `new_ver`) and the legacy named
+  `*_new_version_number` fields; and a target an `info.get_version` module
+  lists for itself (`sw_new_ver`, or `new_ver` when the module also carries
+  `visible`). For Bambu these are the only sources that can populate legacy
+  `availableVersion` or `required` fields.
 - `DeviceCatalogue` — the read-only Bambu `upgrade.get_history` response.
 - `PublicStable` — the latest stable-looking version from an allowlisted
   official Bambu model page, when explicitly enabled.
@@ -35,6 +41,24 @@ and versions and 128-byte labels. Unknown modules stay visible when useful
 version evidence exists. Issues describe malformed, conflicting or unavailable
 sources without copying raw credentials or network payloads.
 
+A Bambu component's `label` is the module's `product_name` (for example
+`AMS 2 Pro (1)`, `Air Pump`), then `project_name`, then its code. Most boards
+send neither, so the desktop names known codes itself — `ap`/`ap2`/`rv1126`
+main board, `mc` motion controller, `mc-sub` motion sub-controller, `th`
+toolhead, `ext` extension board, `ahb` AMS hub, `wtm` hotend, `wtm*/N` rack
+hotend `N − 15`, and `ams`, `ams_f1`, `n3f`, `n3s` units numbered from 1 — and
+shows the raw code beneath. Unconfirmed codes (`tm`, `smc`, `ixmj`, `xm`) keep
+their code as the name. A module is listed under the name the printer sent:
+firmware that omits the `/index` suffix and reports a separate `id` (`n10a`,
+`he0`) keeps its bare code, and the `id` is not folded into it.
+
+Bambu components carry an optional `serial` taken from the module's own `sn`
+in `get_version` (for example an AMS unit or the motion controller). Blank or
+invalid values are omitted rather than truncated. The desktop masks module
+serials behind the same reveal toggle as the printer serial and hides one that
+equals the printer's own. `melt firmware check --output json` includes them; the
+shareable compatibility report never does.
+
 ## CLI
 
 The default is LAN-only and preserves the existing behavior:
@@ -52,9 +76,12 @@ The response limit is 2 MiB, and requests are restricted to `bambulab.com`,
 `crates/melt-core/src/bambu/public_catalogue.rs`; unknown models are not routed
 to a similar printer's page.
 
-Public checks try the official firmware download page first. If it cannot be
-fetched or has no usable version, A1 Mini and H2C checks also try their official
-Bambu Wiki release histories:
+Public checks read every allowlisted page for the model and report the highest
+stable version among them, since Bambu updates its sources independently (the
+A1 Mini wiki listed 01.09.00.00 while the download page still offered
+01.08.01.00). A page that cannot be fetched or has no usable version does not
+mask one that answered. A1 Mini and H2C checks read the official firmware
+download page and their official Bambu Wiki release histories:
 
 - [A1 Mini firmware release history](https://wiki.bambulab.com/en/a1-mini/manual/a1-mini-firmware-release-history)
 - [H2C firmware release history](https://wiki.bambulab.com/en/h2c/manual/h2c-firmware-release-history)
@@ -117,8 +144,11 @@ device eligibility, or a staged update on the printer.
 No physical Bambu no-update capture is checked in. Missing/empty printer
 advertisements therefore remain `unknown`; matching optional public/history
 versions do not prove that the printer is current. Moonraker can report
-`current` from its explicit upstream version/hash status. The assessment and
-the legacy availability can differ: a public-only newer release can have
+`current` from its explicit upstream status: an update is available when the
+Klipper checkout is behind its remote (`commits_behind`), so a checkout that
+is ahead of or diverged from the remote is not reported as outdated. Servers
+that omit that field fall back to the hash/version comparison. The assessment
+and the legacy availability can differ: a public-only newer release can have
 `assessment: publicReleaseNewer` while `availability` remains `unknown`.
 An optional-source failure becomes a bounded issue without erasing installed
 inventory or positive evidence from other sources.

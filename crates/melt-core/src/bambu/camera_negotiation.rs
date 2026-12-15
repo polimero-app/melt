@@ -28,6 +28,15 @@ pub struct CameraSelection {
     pub quirk_ids: Vec<String>,
 }
 
+impl CameraSelection {
+    /// A fresh advertisement that names no LAN transport: the printer has
+    /// live view switched off, so there is nothing to probe.
+    pub fn live_view_disabled(&self) -> bool {
+        self.source == CameraSelectionSource::Advertised
+            && self.preferred == CameraTransport::Unknown
+    }
+}
+
 pub fn select_camera_transport(host: &str, capabilities: &RuntimeCapabilities) -> CameraSelection {
     if let Some(ipcam) = capabilities.observations.values.get("ipcam")
         && observation_is_fresh(ipcam.observed_at_unix_ms)
@@ -86,6 +95,15 @@ fn advertised_selection(host: &str, ipcam: &Value) -> Option<CameraSelection> {
         .and_then(Value::as_str)
         .or_else(|| ipcam.get("rtspUrl").and_then(Value::as_str));
     if let Some(raw) = rtsp {
+        // Not a URL: the printer reports "LAN Only Liveview" switched off.
+        if raw == "disable" {
+            return Some(CameraSelection {
+                rejected_advertisement: Some(
+                    "printer advertises LAN Only Liveview switched off".into(),
+                ),
+                ..selected(CameraTransport::Unknown)
+            });
+        }
         let Ok(url) = Url::parse(raw) else {
             return Some(rejected("invalid advertised RTSPS URL"));
         };
@@ -176,6 +194,32 @@ mod tests {
         let selection = select_camera_transport("printer.local", &capabilities);
         assert_eq!(selection.preferred, CameraTransport::Unknown);
         assert!(selection.rejected_advertisement.is_some());
+        assert!(!selection.live_view_disabled());
+    }
+
+    #[test]
+    fn a_disabled_live_view_advertisement_is_a_state_not_an_invalid_url() {
+        let report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/ipcam-liveview-disabled/report.json"
+        ))
+        .unwrap();
+        let mut capabilities = RuntimeCapabilities::for_model("H2D");
+        capabilities.observations.merge_status(&report, true);
+
+        let selection = select_camera_transport("printer.local", &capabilities);
+        assert!(selection.live_view_disabled());
+        assert_eq!(selection.source, CameraSelectionSource::Advertised);
+
+        // Only a fresh report is trusted; an old one falls back to the default.
+        capabilities
+            .observations
+            .values
+            .get_mut("ipcam")
+            .unwrap()
+            .observed_at_unix_ms = 1;
+        let stale = select_camera_transport("printer.local", &capabilities);
+        assert!(!stale.live_view_disabled());
+        assert_eq!(stale.preferred, CameraTransport::RtspsH264);
     }
 
     #[test]
@@ -195,12 +239,14 @@ mod tests {
         assert_eq!(selection.source, CameraSelectionSource::ModelDefault);
     }
 
+    /// The default comes from the manufacturer profile; the two superseded
+    /// community reports stay inactive in the registry.
     #[test]
-    fn provisional_p1s_conflicts_cannot_select_a_transport() {
+    fn p1s_defaults_to_the_classic_transport_without_an_active_quirk() {
         let capabilities = RuntimeCapabilities::for_model("P1S");
         let selection = select_camera_transport("printer.local", &capabilities);
-        assert_eq!(selection.source, CameraSelectionSource::Unknown);
-        assert_eq!(selection.preferred, CameraTransport::Unknown);
+        assert_eq!(selection.source, CameraSelectionSource::ModelDefault);
+        assert_eq!(selection.preferred, CameraTransport::MjpegTls);
         assert!(selection.quirk_ids.is_empty());
     }
 }

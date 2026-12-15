@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-12-15T12:24:20+00:00",
+  "capturedAt": "2026-12-15T12:31:45+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "28f3b9f1a36ecfb42b6c88070f13fb40108845db",
-  "frontendSourceSha256": "bee60fdefba264728121d4ad155d2a0331b1df627687e68e8c94202fa43607a1",
-  "fixtureSha256": "700b2986dd8b794b4083ad6aad7b7985dea55cc2026801b4cad904ccf03319d3",
+  "sourceCommit": "0ad98d7b9a61fa9d9e6dd028a5a15db7d34d2b17",
+  "frontendSourceSha256": "1e77b5c58e902075728e5d41ebe8f689661f7cb77a5288c6291c0a134240efb0",
+  "fixtureSha256": "faeacaec4ec176b97a741aeaca5ecc181c1c4cd174f05d926e852004479f6d1c",
   "viewport": {
     "width": 1600,
     "height": 1100,
@@ -42,7 +42,7 @@
         3200,
         2200
       ],
-      "sha256": "49dbaf33119adf3fa691b2d9cf01adad4572c9e3d3e2d53cc10083ba1fceff51",
+      "sha256": "aa8e8250a2828a6c88d78bf5d28f36a0fa7f6c50c041c10e96a05d79e418aa02",
       "playback": []
     },
     {
@@ -50,9 +50,9 @@
       "view": "firmware",
       "size": [
         3200,
-        2200
+        2826
       ],
-      "sha256": "bb678ec5d35609c16f688938a4cd098fc53b812ceb6ec0bc5bb23b186dd84a85",
+      "sha256": "0f4e5152942cd6e409f4f81efc11acb6aa9aa84389a3cb02f464d61e0a559e31",
       "playback": []
     },
     {
@@ -75,6 +75,18 @@
         4272
       ],
       "sha256": "8373daee3ec5c35f6c902d573ef003d8524869d06ead5504ad9e3cc97fd6313f",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
+      "file": "printer-control-preparing.png",
+      "view": "preparing",
+      "size": [
+        3200,
+        4272
+      ],
+      "sha256": "4bacbff614978c27a921314306525416e2aa15e696490f0864ee614e6573496c",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -122,7 +134,7 @@
         3200,
         2200
       ],
-      "sha256": "4a5231cd050fdb12d1e9ecc9a91d51e354313aa2e4f2fe23f531d1c4716b847d",
+      "sha256": "660c5c14be86e10d2fc291782fb488d87e6978dc14bea3059b949bc7a5e7f07d",
       "playback": []
     },
     {
@@ -165,6 +177,28 @@
         2200
       ],
       "sha256": "e5a808e60c37b644b24e2c6940121626d1e4c0f3e508ecebe4650832a35d8823",
+      "playback": []
+    },
+    {
+      "file": "printer-control-failed-job.png",
+      "view": "failed-job",
+      "size": [
+        3200,
+        4394
+      ],
+      "sha256": "8d57b1be78eec8f8ff239313185206eba8f94d70b4bd83f3aaf5dd8aaf433c91",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
+      "file": "print-target-failed-job.png",
+      "view": "print-target",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "0cfa3cbdba5733a14c813a221137dac327d98eb48c6b8e844e778cf129e650b8",
       "playback": []
     }
   ]

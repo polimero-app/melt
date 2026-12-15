@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "print-stage-names-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "UNSPECIFIED",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceManager.cpp#L134-L297",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Written by hand from the upstream stage-string table; holds only stage codes and their English names.",
+    "No printer report, serial, credential or network identifier is included.",
+    "The recording date is the source-review date, not an asserted physical capture date."
+  ],
+  "assertion": "Bambu Studio names print.stg_cur 50 as adjusting the heatbed temperature and 67 to 76 as the listed preparation steps; its table ends at 77.",
+  "qualification": "Source-derived names for the shared stage table. The source does not scope them to a model or firmware, and none of these stages was observed on a physical printer.",
+  "removalCondition": "Supplement with consented physical captures that report these stg_cur values, retaining any conflicting observations.",
+  "files": ["stages.json"]
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeFilamentMatches, awaitsFirstSample, badgeDotClasses, badgeFillClasses, badgeSurfaceClasses, cameraViewState, filamentColor, filamentColorName, filamentFillPercent, isActiveJobState, lightModeMessageKey, materialSystemLabel, plateLabel, printerStateMessageKey, serialNumberDisplay, shouldRunCamera } from './presentation'
+import { acceptsNewWork, activeFilamentMatches, awaitsFirstSample, badgeDotClasses, badgeFillClasses, badgeSurfaceClasses, cameraViewState, filamentColor, filamentColorName, filamentFillPercent, isActiveJobState, lightModeMessageKey, materialSystemLabel, plateLabel, printerStateMessageKey, serialNumberDisplay, shouldRunCamera } from './presentation'
 import type { PrinterBadge } from './monitoring'
 import { translate } from './i18n'
 
@@ -85,6 +85,17 @@ describe('isActiveJobState', () => {
     expect(isActiveJobState('idle')).toBe(false)
     expect(isActiveJobState('error')).toBe(false)
     expect(isActiveJobState(undefined)).toBe(false)
+  })
+})
+
+describe('acceptsNewWork', () => {
+  it('offers new work after a failed job but not during one or without a known state', () => {
+    expect(acceptsNewWork('idle')).toBe(true)
+    expect(acceptsNewWork('error')).toBe(true)
+    expect(acceptsNewWork('printing')).toBe(false)
+    expect(acceptsNewWork('paused')).toBe(false)
+    expect(acceptsNewWork('unknown')).toBe(false)
+    expect(acceptsNewWork(undefined)).toBe(false)
   })
 })
 

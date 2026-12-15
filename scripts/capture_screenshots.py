@@ -54,7 +54,13 @@ def model_image(name, large=False):
 
     draw.ellipse((190 * scale, 220 * scale, 460 * scale, 290 * scale), fill="#0e1d2b")
     color = "#35b4ce"
-    if "cube" in name:
+    if name.lower().endswith((".xyz", ".pts", ".asc", ".pcd", ".las", ".e57")):
+        for z in range(0, 71, 7):
+            for x in range(-35, 36, 7):
+                for y in (-35, 35):
+                    px, py = point(x, y, z)
+                    draw.ellipse((px - 2 * scale, py - 2 * scale, px + 2 * scale, py + 2 * scale), fill=color)
+    elif "cube" in name:
         box(-35, -35, 0, 70, 70, 70, color)
     elif "tray" in name:
         box(-65, -42, 0, 130, 84, 5, color)
@@ -160,16 +166,22 @@ def screenshot_state(base, printing):
             continue
         source = "bambuMqtt" if p["driver"] == "bambu-lan" else "moonrakerUpdateManager"
         components = []
-        for module, label, current, target in (
-            ("ota", "Printer firmware", "01.02.00.00", "01.03.00.00"),
-            ("mc", "Motion controller", "00.02.10.06", None),
-            ("ams/0", "AMS 2 Pro", "00.01.06.20", None),
-            ("ams/128", "AMS HT", "00.01.06.20", None),
+        # Module codes and printer labels as an H2C reports them (labels come
+        # from product_name, else the code); serials are fake, `ota` has none.
+        for module, label, current, target, serial in (
+            ("ota", "Bambu Lab H2C", "01.02.00.00", "01.03.00.00", None),
+            ("ap2", "ap2", "00.00.32.14", None, None),
+            ("mc", "mc", "00.02.10.06", None, "SAMPLEMC0000001"),
+            ("th", "th", "00.01.04.11", None, "SAMPLETH0000001"),
+            ("n3f/0", "AMS 2 Pro (1)", "00.01.06.20", None, "SAMPLEAMS000001"),
+            ("n3s/128", "AMS HT (1)", "00.01.06.20", None, "SAMPLEAMS000002"),
+            ("wtm/16", "WTM", "00.00.05.02", None, "SAMPLEWTM000001"),
+            ("tm", "tm", "00.00.02.07", None, None),
         ):
             evidence = [{"source": "bambuLanInventory", "role": "installed", "version": current, "required": False}]
             if target:
                 evidence.append({"source": "bambuPublicCatalogue", "role": "publicStable", "version": target, "required": False})
-            components.append({"id": module, "label": label, "kind": "printerFirmware" if module == "ota" else "accessoryFirmware", "currentVersion": current, "availability": "unknown", "required": False, "evidence": evidence})
+            components.append({"id": module, "label": label, "kind": "printerFirmware" if module == "ota" else "accessoryFirmware", "currentVersion": current, "availability": "unknown", "required": False, "evidence": evidence, **({"serial": serial} if serial else {})})
         data["firmware"].append({
             "profile": p["name"], "driver": p["driver"], "checkedAt": data["capturedAt"], "stale": False,
             "sources": [{"source": s, "checkedAt": data["capturedAt"], "outcome": "empty" if s in ("bambuLanHistory", "bambuLanAdvertisement") else "success", "stale": False} for s in ("bambuLanInventory", "bambuLanAdvertisement", "bambuLanHistory", "bambuPublicCatalogue")],
@@ -288,6 +300,25 @@ def capture(args):
     if not (dist / "index.html").is_file():
         raise SystemExit("Build the current frontend with make ui-build first.")
     state = json.loads(FIXTURES.read_text())
+    benchmark_media = {}
+    benchmark_evidence = None
+    if args.preview_bench:
+        directory = args.preview_bench.resolve()
+        report_path = directory / "report.json"
+        report = json.loads(report_path.read_text())
+        benchmark_evidence = {"reportSha256": hashlib.sha256(report_path.read_bytes()).hexdigest(), "requestedRenderer": report["renderer"], "gpu": report["gpu"], "images": []}
+        for name, case in state["previewBenchCases"].items():
+            for label, size in (("grid", [640, 360]), ("large", [1920, 1080])):
+                result = next(result for result in report["results"] if result["case"] == case and result["size"] == size)
+                path = directory / f"{case}-{label}.png"
+                with Image.open(path) as image:
+                    if image.format != "PNG" or list(image.size) != size:
+                        raise SystemExit(f"Invalid benchmark preview: {path}")
+                    image.load()
+                data = path.read_bytes()
+                benchmark_media[name, label == "large"] = data
+                # The benchmark saves the first sample's image, not a warm sample.
+                benchmark_evidence["images"].append({"name": name, "case": case, "size": size, "actualRenderer": result["samples"][0]["renderer"], "sha256": hashlib.sha256(data).hexdigest()})
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     media = {}
@@ -308,7 +339,10 @@ def capture(args):
             if path.path == "/__preview":
                 from urllib.parse import parse_qs
                 query = parse_qs(path.query)
-                image = model_image(query["name"][0], query.get("large") == ["true"])
+                name, large = query["name"][0], query.get("large") == ["true"]
+                image = benchmark_media.get((Path(name).name, large))
+                if image is None:
+                    image = model_image(name, large)
                 body = json.dumps({"kind": "png", "data": base64.b64encode(image).decode()}).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             elif path.path in ("/__h264", "/__mjpeg", "/__camera.jpg"):
@@ -342,6 +376,7 @@ def capture(args):
         ("firmware-software.png", "printers", False, "firmware"),
         ("printer-control-idle.png", "control", False, "idle"),
         ("printer-control-printing.png", "control", True, "printing"),
+        ("printer-control-preparing.png", "control", False, "preparing"),
         ("printer-control-compact.png", "control", False, "compact"),
         ("cameras.png", "cameras", False, "cameras"),
         ("camera-settings.png", "cameras", False, "camera-settings"),
@@ -350,6 +385,8 @@ def capture(args):
         ("smart-plugs.png", "plugs", False, "plugs"),
         ("smart-plug-settings.png", "plugs", False, "plug-settings"),
         ("smart-plug-power-off.png", "plugs", False, "plug-off"),
+        ("printer-control-failed-job.png", "control", False, "failed-job"),
+        ("print-target-failed-job.png", "files", False, "print-target"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -379,8 +416,17 @@ def capture(args):
                     del other["controls"]["fans"]
                     device = other["extensions"]["bambu-lan"]
                     del device["activeExtruder"], device["hotendRack"]
+                if kind == "preparing":
+                    # Job start: the plate is still empty and the printer reports a preparation stage.
+                    preparing = scenario["monitoring"][0]["status"] = copy.deepcopy(scenario["monitoring"][1]["status"])
+                    preparing.update(stage="detecting_heatbed_surface_foreign_objects", stageCode=74, progress={"percent": 0, "preparationPercent": 40, "currentLayer": 0, "totalLayers": 178}, timeEstimates={"elapsedSeconds": 0, "remainingSeconds": 9000, "totalSeconds": 9000})
                 if kind == "offline":
                     scenario["monitoring"][0] = {"name": "workshop", "driver": "bambu-lan", "connectionState": "offline", "stale": True}
+                if kind in ("failed-job", "print-target"):
+                    # The last job failed: the printer rests in `error` and is ready for the next one.
+                    scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
+                if kind == "print-target":
+                    scenario["library"]["entries"].append({"name": "cable-organizer.gcode", "root": "local", "path": "/samples/Models/cable-organizer.gcode", "devicePath": "/samples/Models/cable-organizer.gcode", "type": "file", "mediaType": "model", "sizeBytes": 4182913, "modifiedAt": "2026-10-12T10:45:00Z"})
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
                 context.add_init_script(script)
                 page = context.new_page()
@@ -404,12 +450,23 @@ def capture(args):
                     expect(page.get_by_role("heading", name="workshop", exact=True)).to_be_visible()
                     page.get_by_text("Public stable release is newer", exact=True).wait_for()
                     page.locator("summary").click()
-                if kind in ("idle", "printing", "cameras", "camera-settings"):
+                if kind in ("idle", "printing", "preparing", "cameras", "camera-settings", "failed-job"):
                     page.get_by_text(re.compile(r"LIVE · (H\.264|MJPEG)$")).wait_for(timeout=20000)
+                if kind == "failed-job":
+                    expect(page.get_by_role("alert")).to_have_text(re.compile("The AMS failed to change filament"))
+                    # Only the rack requires idle. Axis motion and temperature targets stay available.
+                    expect(page.get_by_text("Available when idle", exact=True)).to_have_count(1)
+                    for name in ("Row B", "Read all hotends", "Extrude 10 mm"):
+                        expect(page.get_by_role("button", name=name, exact=True)).to_be_disabled()
+                    expect(page.get_by_role("button", name=re.compile("^Left "))).to_be_disabled()
+                    for name in ("Home all axes", "Decrease Bed target temperature", "Print cable-organizer.gcode.3mf"):
+                        expect(page.get_by_role("button", name=name, exact=True)).to_be_enabled()
                 if kind == "camera-settings":
                     page.get_by_role("button", name="Camera actions", exact=True).first.click()
                     page.get_by_role("menuitem", name="Edit camera", exact=True).click()
                     page.locator("#camera-form").wait_for()
+                if kind == "preparing":
+                    expect(page.get_by_text("Detecting foreign objects on heatbed")).to_be_visible()
                 if kind == "compact":
                     expect(page.get_by_role("button", name=re.compile("^workshop"))).to_be_visible()
                     expect(page.get_by_role("button", name="Select printer")).to_have_count(0)
@@ -450,18 +507,32 @@ def capture(args):
                     dialog = page.get_by_role("alertdialog")
                     expect(dialog).to_contain_text("Printers: workshop (drying), studio (printing). Cameras: workbench.")
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('plug_set_power')")
-                if kind in ("library", "preview"):
+                if kind in ("library", "preview", "print-target"):
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                     page.wait_for_function("Array.from(document.querySelectorAll('[aria-busy]')).every(e => e.getAttribute('aria-busy') !== 'true')")
+                if kind == "library":
+                    for name in ("desk-tray.FCStd", "mounting-bracket.f3d", "planter.bgcode", "spool-holder.glb", "calibration-cube.xyz", "housing.blend", "mounting-plate.sldprt"):
+                        page.get_by_role("button", name=f"Preview {name}", exact=True).wait_for()
                 if kind == "preview":
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).click()
                     page.locator('[role="dialog"] img').wait_for()
                     page.wait_for_function("document.querySelector('[role=dialog] img')?.complete && document.querySelector('[role=dialog] img')?.naturalWidth > 0")
+                if kind == "print-target":
+                    page.locator("article").filter(has=page.locator('h3[title="cable-organizer.gcode"]')).get_by_role("button", name="More file actions", exact=True).click()
+                    page.get_by_role("menuitem", name="Print", exact=True).click()
+                    targets = page.get_by_role("dialog").get_by_role("button", name="Print", exact=True)
+                    expect(targets).to_have_count(len(state["printers"]))
+                    # The printer whose job failed is a valid target, not an offline one.
+                    expect(page.get_by_role("dialog").get_by_text("Offline", exact=True)).to_have_count(0)
+                    for index in range(len(state["printers"])):
+                        expect(targets.nth(index)).to_be_enabled()
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
-                if page.get_by_role("alert").count():
+                # The failed job's own fault banner is the one alert that belongs in a capture.
+                if kind != "failed-job" and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
-                if kind in ("camera-settings", "plug-settings", "plug-off", "preview"):
+                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target"):
                     # Modals fade/slide in; capture only once settled.
                     page.wait_for_function("""() => Array.from(document.querySelectorAll('[id^="headlessui-dialog-panel-"]')).some(e => {
                         const r = e.getBoundingClientRect();
@@ -511,6 +582,9 @@ def capture(args):
             source.update(str(file.relative_to(ROOT)).encode()); source.update(file.read_bytes())
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     manifest = {"capturedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"), "scenarioTime": state["capturedAt"], "sourceCommit": commit, "frontendSourceSha256": source.hexdigest(), "fixtureSha256": hashlib.sha256(FIXTURES.read_bytes()).hexdigest(), "viewport": {"width": WIDTH, "height": HEIGHT, "deviceScaleFactor": SCALE}, "locale": "en-US", "timezone": "UTC", "theme": "dark", "renderer": "Playwright Chromium", "data": "Sanitized synthetic IPC and camera/model media; no live hardware or user configuration", "captures": captures}
+    if benchmark_evidence:
+        manifest["previewBenchmark"] = benchmark_evidence
+        manifest["data"] = "Sanitized IPC/camera fixtures; generated reference geometry previews from the recorded benchmark; other previews illustrated"
     (output / "capture-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Saved {len(captures)} screenshots and capture-manifest.json to {output}")
 
@@ -518,4 +592,5 @@ def capture(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "screenshots")
+    parser.add_argument("--preview-bench", type=Path, help="Use actual preview_bench PNGs for reference geometry mapped in the fixture; record adapter, actual renderer and image hashes")
     capture(parser.parse_args())

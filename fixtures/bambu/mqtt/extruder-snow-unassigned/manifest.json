@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "extruder-snow-unassigned-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/src/slic3r/GUI/DeviceCore/DevExtruderSystem.cpp",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written minimal status report; no printer produced it.",
+    "It holds one extruder state and filament path only: no serial, credential, endpoint or tag identifier.",
+    "The recording date is the source-review date, not a physical capture date."
+  ],
+  "assertion": "With one extruder reported, Bambu Studio treats an extruder snow whose slot byte is 0xff as no assigned filament, whatever its unit byte.",
+  "qualification": "Source-derived regression input for the shared parser, from ExtderSystemParser::ParseV2_0. Studio applies the rule only when the extruder count is one and gives the value no meaning on a multi-extruder printer.",
+  "removalCondition": "Supplement with consented physical captures of idle single- and multi-extruder printers scoped to module firmware, retaining any conflicting observation.",
+  "files": ["report.json"]
+}

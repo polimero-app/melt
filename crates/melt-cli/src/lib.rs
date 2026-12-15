@@ -207,7 +207,7 @@ const LEAF_COMMANDS: &[LeafCommand] = &[
         path: &["motion", "home"],
         short: "Home printer axes",
         args: "<printer> [flags]",
-        flags: "      --axis string             comma-separated axes to home: x,y,z (default: all)\n  -h, --help                    help for home\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
+        flags: "      --axis string             comma-separated axes to home: x,y,z (default: all; Bambu printers always home all)\n  -h, --help                    help for home\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
     },
     LeafCommand {
         path: &["motion", "jog"],
@@ -231,7 +231,7 @@ const LEAF_COMMANDS: &[LeafCommand] = &[
         path: &["printer", "discover"],
         short: "Scan the local network for printers (mDNS, SSDP, UDP broadcast)",
         args: "[flags]",
-        flags: "      --driver string           restrict discovery to a specific driver\n  -h, --help                    help for discover\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          scan duration (default 5s) (default \"5s\")",
+        flags: "      --driver string           restrict discovery to a specific driver\n  -h, --help                    help for discover\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          scan duration (default 12s) (default \"12s\")",
     },
     LeafCommand {
         path: &["printer", "drivers"],
@@ -1989,6 +1989,15 @@ fn require_confirmation(
     Ok(())
 }
 
+/// States that accept a new job, motion or a temperature target. A job that
+/// failed leaves both drivers in `Error` with the device ready, and `Status`
+/// cannot tell that from a device fault, so a faulted printer's own refusal of
+/// the command is the backstop.
+const READY_FOR_WORK: [melt_core::moonraker::PrinterState; 2] = [
+    melt_core::moonraker::PrinterState::Idle,
+    melt_core::moonraker::PrinterState::Error,
+];
+
 fn require_state(
     command: &str,
     printer: &ResolvedPrinter,
@@ -2624,7 +2633,14 @@ fn serve_camera_stream(
     }
 }
 
+/// Reads and validates the client's request from a freshly accepted socket.
+///
+/// The listener polls in non-blocking mode, which accepted sockets inherit on
+/// macOS and Windows but not on Linux. Reading the request and streaming the
+/// feed both rely on blocking I/O, so the socket is switched back before first
+/// use.
 fn camera_stream_request(socket: &mut TcpStream) -> bool {
+    let _ = socket.set_nonblocking(false);
     let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
     let request = read_camera_stream_header(socket);
     let _ = socket.set_read_timeout(None);
@@ -3102,13 +3118,14 @@ fn discover_printers(
             err,
         );
     }
-    let timeout = match drivers::parse_timeout(connection.timeout.as_deref().unwrap_or("5s")) {
-        Ok(timeout) => timeout,
-        Err(_) => {
+    let timeout = match connection.timeout.as_deref().map(drivers::parse_timeout) {
+        None => melt_core::bambu::DISCOVERY_WINDOW,
+        Some(Ok(timeout)) => timeout,
+        Some(Err(_)) => {
             return write_error(
                 "printer discover",
                 format,
-                AppError::usage("invalid --timeout: expected a positive duration such as 5s"),
+                AppError::usage("invalid --timeout: expected a positive duration such as 12s"),
                 out,
                 err,
             );
@@ -4397,7 +4414,7 @@ fn job_action(
         },
     };
     let allowed = match action {
-        "start" => &[melt_core::moonraker::PrinterState::Idle][..],
+        "start" => &READY_FOR_WORK[..],
         "pause" => &[melt_core::moonraker::PrinterState::Printing][..],
         "resume" => &[melt_core::moonraker::PrinterState::Paused][..],
         "cancel" => &[
@@ -4577,11 +4594,7 @@ fn temperature_set(
         Ok(printer) => printer,
         Err(error) => return write_error("temperature set", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "temperature set",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("temperature set", &printer, &READY_FOR_WORK) {
         return write_error("temperature set", format, error, out, err);
     }
     if let Err(code) = require_confirmation(
@@ -4688,17 +4701,20 @@ fn motion_home(
         Ok(printer) => printer,
         Err(error) => return write_error("motion home", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "motion home",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("motion home", &printer, &READY_FOR_WORK) {
         return write_error("motion home", format, error, out, err);
     }
+    let all_axes_note = bambu_home_note(printer.driver_kind, &axes);
     if let Err(code) = require_confirmation(
         "motion home",
         options.enabled("yes"),
-        &format!("Home axes on {}? Type 'yes' to continue: ", printer.name),
+        &format!(
+            "{}Home axes on {}? Type 'yes' to continue: ",
+            all_axes_note
+                .map(|note| format!("{note} "))
+                .unwrap_or_default(),
+            printer.name
+        ),
         format,
         out,
         err,
@@ -4719,14 +4735,27 @@ fn motion_home(
                 driver: printer.driver_kind.name(),
                 action: "home",
                 state: result.state,
-                warnings: Vec::new(),
+                warnings: all_axes_note.map(str::to_owned).into_iter().collect(),
                 capabilities: printer.driver_kind.capabilities(),
             },
-            |out| writeln!(out, "Homing command accepted."),
+            |out| match all_axes_note {
+                Some(note) => writeln!(out, "Homing command accepted. {note}"),
+                None => writeln!(out, "Homing command accepted."),
+            },
             out,
         ),
         Err(error) => write_error("motion home", format, driver_error(error), out, err),
     }
+}
+
+/// The Bambu driver has one homing sequence and runs it for any request, so
+/// a narrower `--axis` must not read as if only those axes moved.
+fn bambu_home_note(
+    driver: drivers::Driver,
+    axes: &[melt_core::moonraker::Axis],
+) -> Option<&'static str> {
+    (driver == drivers::Driver::BambuLan && axes.len() < 3)
+        .then_some("Bambu printers always home all axes; --axis is not applied.")
 }
 
 fn home_axes(value: Option<&str>) -> Result<Vec<melt_core::moonraker::Axis>, AppError> {
@@ -4787,11 +4816,7 @@ fn motion_jog(
         Ok(printer) => printer,
         Err(error) => return write_error("motion jog", format, error, out, err),
     };
-    if let Err(error) = require_state(
-        "motion jog",
-        &printer,
-        &[melt_core::moonraker::PrinterState::Idle],
-    ) {
+    if let Err(error) = require_state("motion jog", &printer, &READY_FOR_WORK) {
         return write_error("motion jog", format, error, out, err);
     }
     if let Err(code) = require_confirmation(
@@ -5107,15 +5132,20 @@ fn driver_error(error: DriverError) -> AppError {
             code: "connection_failed",
             message: "printer connection failed".into(),
         },
-        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(status))
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(status, reason))
             if matches!(status.as_u16(), 502..=504) =>
         {
             AppError {
                 exit_code: 4,
                 code: "connection_failed",
-                message: "printer connection failed".into(),
+                message: with_reason("printer connection failed", reason),
             }
         }
+        DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(_, reason)) => AppError {
+            exit_code: 1,
+            code: "printer_unavailable",
+            message: with_reason("printer request failed", reason),
+        },
         DriverError::Moonraker(melt_core::moonraker::Error::Unsupported(_)) => AppError {
             exit_code: 5,
             code: "capability_unsupported",
@@ -5172,6 +5202,11 @@ fn driver_error(error: DriverError) -> AppError {
             code: "timeout",
             message: "printer operation timed out".into(),
         },
+        DriverError::Bambu(busy @ melt_core::bambu::TransportError::FileServiceBusy) => AppError {
+            exit_code: 4,
+            code: "connection_failed",
+            message: busy.to_string(),
+        },
         DriverError::Bambu(
             melt_core::bambu::TransportError::Connection
             | melt_core::bambu::TransportError::Tls
@@ -5220,11 +5255,28 @@ fn driver_error(error: DriverError) -> AppError {
             code: "printer_unavailable",
             message: "printer request failed".into(),
         },
+        DriverError::Camera(
+            camera @ (melt_core::bambu::CameraError::LiveViewDisabled
+            | melt_core::bambu::CameraError::LiveViewRejected),
+        ) => AppError {
+            exit_code: 2,
+            code: "invalid_printer_state",
+            message: camera.to_string(),
+        },
         DriverError::Camera(_) => AppError {
             exit_code: 1,
             code: "printer_unavailable",
             message: "printer camera request failed".into(),
         },
+    }
+}
+
+/// Appends the reason a printer gave for refusing a request. The driver has
+/// already reduced it to one bounded line without control characters.
+fn with_reason(message: &str, reason: Option<String>) -> String {
+    match reason {
+        Some(reason) => format!("{message}: {reason}"),
+        None => message.into(),
     }
 }
 
@@ -5643,6 +5695,7 @@ mod tests {
     fn sample_status() -> moonraker::Status {
         moonraker::Status {
             state: moonraker::PrinterState::Printing,
+            job_completed: false,
             temperatures: Some(moonraker::Temperatures {
                 nozzle: Some(moonraker::Temperature {
                     current_celsius: 212.5,
@@ -6163,6 +6216,7 @@ mod tests {
                 available_version: Some("2.0".into()),
                 availability: FirmwareUpdateAvailability::Available,
                 required: true,
+                serial: None,
                 evidence: Vec::new(),
             }],
             vec![FirmwareUpdateIssue {
@@ -6228,6 +6282,7 @@ mod tests {
                     available_version: None,
                     availability,
                     required: false,
+                    serial: None,
                     evidence: Vec::new(),
                 }],
                 Vec::new(),
@@ -6471,6 +6526,87 @@ mod tests {
     }
 
     #[test]
+    fn moonraker_refusals_keep_their_code_and_report_the_printer_reason() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"code":400,"message":"Must home axis first"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let profile =
+            melt_core::moonraker::Profile::new(&host, false, Duration::from_secs(5)).unwrap();
+        let refused = melt_core::moonraker::Client::new(profile)
+            .unwrap()
+            .emergency_stop(None)
+            .unwrap_err();
+        server.join().unwrap();
+
+        let error = driver_error(DriverError::Moonraker(refused));
+
+        assert_eq!((error.exit_code, error.code), (1, "printer_unavailable"));
+        assert_eq!(
+            error.message,
+            "printer request failed: Must home axis first"
+        );
+    }
+
+    #[test]
+    fn a_failed_job_does_not_block_new_work_but_an_active_one_does() {
+        use std::io::{BufRead, BufReader};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for body in [
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"error","message":"Move out of range"}}}}"#,
+                r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"paused"}}}}"#,
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let timeout = Duration::from_secs(2);
+        let profile =
+            moonraker::Profile::new(&format!("http://{address}"), false, timeout).unwrap();
+        let printer = ResolvedPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(profile),
+            driver_kind: drivers::Driver::Moonraker,
+            access_code: None,
+            tls_fingerprint: None,
+            timeout,
+        };
+
+        assert!(require_state("jobs start", &printer, &READY_FOR_WORK).is_ok());
+        let busy = require_state("jobs start", &printer, &READY_FOR_WORK).unwrap_err();
+
+        server.join().unwrap();
+        assert_eq!(busy.code, "invalid_printer_state");
+        assert_eq!(busy.exit_code, 2);
+    }
+
+    #[test]
     fn unsigned_bambu_commands_use_the_capability_exit_contract() {
         let error = driver_error(DriverError::Bambu(
             melt_core::bambu::TransportError::UnsignedCommand,
@@ -6484,6 +6620,37 @@ mod tests {
                 .contains("Melt does not support signed mutations")
         );
         assert!(!error.message.contains("signed client"));
+    }
+
+    #[test]
+    fn a_partial_home_request_is_flagged_only_where_the_driver_homes_everything() {
+        use melt_core::moonraker::Axis;
+
+        assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::Z]).is_some());
+        assert!(bambu_home_note(drivers::Driver::BambuLan, &[Axis::X, Axis::Y, Axis::Z]).is_none());
+        assert!(bambu_home_note(drivers::Driver::Moonraker, &[Axis::Z]).is_none());
+    }
+
+    #[test]
+    fn a_refused_live_view_names_the_printer_setting_to_enable() {
+        let error = driver_error(DriverError::Camera(
+            melt_core::bambu::CameraError::LiveViewRejected,
+        ));
+
+        assert_eq!(error.exit_code, 2);
+        assert_eq!(error.code, "invalid_printer_state");
+        assert!(error.message.contains("LAN Only Liveview"));
+    }
+
+    #[test]
+    fn a_busy_bambu_file_service_keeps_the_connection_exit_contract() {
+        let error = driver_error(DriverError::Bambu(
+            melt_core::bambu::TransportError::FileServiceBusy,
+        ));
+
+        assert_eq!(error.exit_code, 4);
+        assert_eq!(error.code, "connection_failed");
+        assert!(error.message.contains("busy or out of connections"));
     }
 
     #[test]
@@ -6881,6 +7048,26 @@ mod tests {
         assert!(!claim_stream_client(&active));
         active.store(false, Ordering::Release);
         assert!(claim_stream_client(&active));
+    }
+
+    #[test]
+    fn stream_request_waits_on_a_socket_that_inherited_non_blocking_mode() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        // macOS and Windows hand back accepted sockets in the listener's
+        // non-blocking mode; Linux does not, so reproduce it explicitly.
+        socket.set_nonblocking(true).unwrap();
+        let request = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            client
+                .write_all(b"GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .unwrap();
+            client
+        });
+
+        assert!(camera_stream_request(&mut socket));
+        drop(request.join().unwrap());
     }
 
     #[test]

@@ -1,0 +1,24 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "RUNNING",
+    "device": {
+      "airduct": {
+        "modeCur": 1,
+        "modeList": [
+          { "modeId": 0, "ctrl": [16, 32, 48], "off": [96] },
+          { "modeId": 1, "ctrl": [16], "off": [32, 48] },
+          { "modeId": 2, "ctrl": [48], "off": [] }
+        ],
+        "parts": [
+          { "id": 16, "func": 0, "state": 10, "range": 6553600 },
+          { "id": 32, "func": 1, "state": 0, "range": 6553600 },
+          { "id": 48, "func": 2, "state": 0, "range": 6553600 },
+          { "id": 96, "func": 3, "state": 100, "range": 6553600 }
+        ],
+        "subMode": 0
+      }
+    }
+  }
+}

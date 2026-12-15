@@ -1,0 +1,14 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "FAILED",
+    "fail_reason": "50348044",
+    "print_error": 0,
+    "mc_print_error_code": "0",
+    "mc_percent": 0,
+    "print_type": "",
+    "stg_cur": -1,
+    "hms": []
+  }
+}

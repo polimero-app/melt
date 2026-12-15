@@ -1,5 +1,6 @@
 {
   "capturedAt": "2026-10-12T12:00:00Z",
+  "previewBenchCases": {"cable-organizer.stl": "small-mesh", "calibration-cube.xyz": "point-cloud", "spool-holder.glb": "dense-mesh"},
   "printers": [
     {"name": "workshop", "driver": "bambu-lan", "host": "192.0.2.10", "serial": "SANITIZED_WORKSHOP", "model": "H2C", "detectedModel": "Bambu Lab H2C", "timeout": "10s", "insecure": false},
     {"name": "studio", "driver": "bambu-lan", "host": "192.0.2.11", "serial": "SANITIZED_STUDIO", "model": "P1S", "detectedModel": "Bambu Lab P1S", "timeout": "10s", "insecure": false},
@@ -97,11 +98,13 @@
     "entries": [
       {"name": "Calibration", "root": "local", "path": "/samples/Models/Calibration", "devicePath": "/samples/Models/Calibration", "type": "directory", "mediaType": "other"},
       {"name": "cable-organizer.stl", "root": "local", "path": "/samples/Models/cable-organizer.stl", "devicePath": "/samples/Models/cable-organizer.stl", "type": "file", "mediaType": "model", "sizeBytes": 1782914, "modifiedAt": "2026-10-12T10:30:00Z"},
-      {"name": "calibration-cube.stl", "root": "local", "path": "/samples/Models/calibration-cube.stl", "devicePath": "/samples/Models/calibration-cube.stl", "type": "file", "mediaType": "model", "sizeBytes": 184932, "modifiedAt": "2026-10-10T09:45:00Z"},
-      {"name": "desk-tray.stl", "root": "local", "path": "/samples/Models/desk-tray.stl", "devicePath": "/samples/Models/desk-tray.stl", "type": "file", "mediaType": "model", "sizeBytes": 3576492, "modifiedAt": "2026-10-11T15:20:00Z"},
-      {"name": "mounting-bracket.stl", "root": "local", "path": "/samples/Models/mounting-bracket.stl", "devicePath": "/samples/Models/mounting-bracket.stl", "type": "file", "mediaType": "model", "sizeBytes": 872049, "modifiedAt": "2026-10-11T11:12:00Z"},
-      {"name": "planter.stl", "root": "local", "path": "/samples/Models/planter.stl", "devicePath": "/samples/Models/planter.stl", "type": "file", "mediaType": "model", "sizeBytes": 2173879, "modifiedAt": "2026-10-09T13:40:00Z"},
-      {"name": "spool-holder.stl", "root": "local", "path": "/samples/Models/spool-holder.stl", "devicePath": "/samples/Models/spool-holder.stl", "type": "file", "mediaType": "model", "sizeBytes": 937281, "modifiedAt": "2026-10-11T14:12:00Z"}
+      {"name": "calibration-cube.xyz", "root": "local", "path": "/samples/Models/calibration-cube.xyz", "devicePath": "/samples/Models/calibration-cube.xyz", "type": "file", "mediaType": "model", "sizeBytes": 184932, "modifiedAt": "2026-10-10T09:45:00Z"},
+      {"name": "desk-tray.FCStd", "root": "local", "path": "/samples/Models/desk-tray.FCStd", "devicePath": "/samples/Models/desk-tray.FCStd", "type": "file", "mediaType": "model", "sizeBytes": 3576492, "modifiedAt": "2026-10-11T15:20:00Z"},
+      {"name": "mounting-bracket.f3d", "root": "local", "path": "/samples/Models/mounting-bracket.f3d", "devicePath": "/samples/Models/mounting-bracket.f3d", "type": "file", "mediaType": "model", "sizeBytes": 872049, "modifiedAt": "2026-10-11T11:12:00Z"},
+      {"name": "planter.bgcode", "root": "local", "path": "/samples/Models/planter.bgcode", "devicePath": "/samples/Models/planter.bgcode", "type": "file", "mediaType": "model", "sizeBytes": 2173879, "modifiedAt": "2026-10-09T13:40:00Z"},
+      {"name": "spool-holder.glb", "root": "local", "path": "/samples/Models/spool-holder.glb", "devicePath": "/samples/Models/spool-holder.glb", "type": "file", "mediaType": "model", "sizeBytes": 937281, "modifiedAt": "2026-10-11T14:12:00Z"},
+      {"name": "housing.blend", "root": "local", "path": "/samples/Models/housing.blend", "devicePath": "/samples/Models/housing.blend", "type": "file", "mediaType": "model", "sizeBytes": 2873910, "modifiedAt": "2026-10-10T11:00:00Z"},
+      {"name": "mounting-plate.sldprt", "root": "local", "path": "/samples/Models/mounting-plate.sldprt", "devicePath": "/samples/Models/mounting-plate.sldprt", "type": "file", "mediaType": "model", "sizeBytes": 1882932, "modifiedAt": "2026-10-11T11:00:00Z"}
     ]
   }
 }

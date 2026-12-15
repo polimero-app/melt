@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "h3c-profile-identity-source",
+  "capturedAt": "2026-12-14T00:00:00Z",
+  "transport": "discovery",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "Bambu Lab H3C",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/resources/printers/N10.json",
+  "sourceRevision": "2273faba1db5df289d62bb06884547c632bb9768",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-written subset of the vendor profile: display name, model code, printer type and serial prefix only.",
+    "No printer produced this sample; it holds no serial, credential, endpoint or network identifier.",
+    "The recording date is the source-review date, not a physical capture date."
+  ],
+  "assertion": "Bambu Studio's N10 profile names the printer Bambu Lab H3C, with model code N10 and serial prefix 32X.",
+  "qualification": "Source-derived identity-table input only. It does not show what H3C firmware reports on any channel, and establishes no family, transport, capability or material-system behaviour.",
+  "removalCondition": "Supplement with a consented physical capture of an H3C discovery announcement and version inventory, retaining any conflicting observation.",
+  "files": ["profile.json"]
+}

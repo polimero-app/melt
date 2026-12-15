@@ -1,11 +1,12 @@
 # Screenshots
 
-Last-updated: 2026-10-24
+Last-updated: 2026-12-14
 
-Thirteen captures of the current production Vue interface, including the
+Seventeen captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
-camera settings, large file preview and **Smart plugs** (list, settings, power-off
-confirmation and the offline printer view with plug controls).
+camera settings, large file preview, **Smart plugs** (list, settings, power-off
+confirmation and the offline printer view with plug controls) and a printer
+whose last job failed (control view and print dialog).
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -39,7 +40,7 @@ presets, appearance, and version/license information.
 Browsing a directory of model files with size and modified date, ready to
 organize, slice, or print.
 
-![Current File library view with sample STL thumbnails, folder navigation, sorting and search](../screenshots/file-library.png)
+![Current File library view with sample STL, XYZ point-cloud, FreeCAD, Fusion, BGCode, GLB, Blender and SolidWorks thumbnails, folder navigation, sorting and search](../screenshots/file-library.png)
 
 ## File preview
 
@@ -51,7 +52,8 @@ actions together. This capture uses an illustrated sample model preview.
 ## Firmware & software
 
 Per-printer comparison of installed module versions against printer-advertised,
-device-catalogue, and public-stable evidence.
+device-catalogue, and public-stable evidence. Module serial numbers are
+masked until revealed with the eye toggle.
 
 The assessment distinguishes a newer public stable release from an update
 confirmed by the printer; a public release is not an actual release offer.
@@ -84,6 +86,14 @@ remain visible above locked temperatures and motion controls.
 
 ![Printer control view for a printer actively printing](../screenshots/printer-control-printing.png)
 
+## Printer control — preparing
+
+A job that has just started: the progress bar shows preparation instead of
+layers, and the stage reported by the printer replaces the generic state.
+The sample reports Bambu stage 74, heatbed surface foreign-object detection.
+
+![Printer control view for a printer preparing a print, with the current preparation stage](../screenshots/printer-control-preparing.png)
+
 ## Printer control — compact window
 
 The control view at a 1280 px window: printer tabs stay in the header, and a
@@ -115,6 +125,21 @@ The sample contains no camera password or real credentials.
 An unreachable printer keeps its smart plug controls so power can be restored.
 
 ![Offline printer view with the attached smart plug controls](../screenshots/printer-control-offline.png)
+
+## Printer control — after a failed job
+
+A failed job leaves the printer in its error state, with the fault shown above
+the camera. Temperature targets, presets, motion and the print action in the
+printer files table stay available so the next job can be prepared. Extruder
+selection, filament movement and rack controls remain locked in this state.
+
+![Printer control view for a printer whose last job failed, with its controls available](../screenshots/printer-control-failed-job.png)
+
+## Print target — after a failed job
+
+The library's print dialog lists that printer as a normal target.
+
+![Print dialog listing three printers, including the one whose last job failed](../screenshots/print-target-failed-job.png)
 
 ## Smart plugs
 
@@ -173,6 +198,17 @@ python3 scripts/capture_screenshots.py --output /tmp/melt-screenshots
 
 The script fails if any `View` in `ui/src/app-types.ts` has no scenario, or
 if the UI calls an IPC command the fixture bridge does not implement.
+
+For renderer qualification, `--preview-bench /path/to/benchmark-output` replaces
+three library previews with actual PNGs from the Rust `preview_bench` example.
+The fixture's `previewBenchCases` maps the STL card to the reference cube, the
+XYZ card to the reference point cloud, and the GLB card to the reference sphere.
+These substitutions compare renderer appearance under the same sanitized file
+labels; they do not test decoding those fixture filenames. Other previews and
+camera media remain illustrated. The capture manifest records the benchmark
+report hash, adapter, actual renderer of each saved first-sample image, and PNG
+hashes. Use `--renderer gpu --require-hardware` when generating GPU evidence;
+automatic mode may save a CPU image during background warmup.
 
 Visually inspect every view, check the recorded playback, and retain the
 manifest alongside the images. Rebuild and recapture whenever UI source or

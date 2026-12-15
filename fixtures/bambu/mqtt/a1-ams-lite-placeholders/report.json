@@ -1,0 +1,19 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "FINISH",
+    "ams": {
+      "ams": [
+        {
+          "id": "0",
+          "info": "1002",
+          "humidity": "5",
+          "humidity_raw": "0",
+          "temp": "0.0",
+          "dry_time": 0
+        }
+      ]
+    }
+  }
+}

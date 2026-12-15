@@ -1,0 +1,13 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "RUNNING",
+    "fun2": "20",
+    "ams": {
+      "ams": [
+        { "id": "128", "info": "2004", "dry_time": 720 }
+      ]
+    }
+  }
+}

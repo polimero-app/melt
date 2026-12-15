@@ -1,0 +1,28 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "device": {
+      "extruder": {
+        "state": 1,
+        "info": [
+          { "id": 0, "snow": 8451 }
+        ]
+      }
+    },
+    "ams": {
+      "tray_exist_bits": "12000000000",
+      "ams": [
+        {
+          "id": "33",
+          "info": "7",
+          "tray": [
+            { "id": "0", "tray_type": "PLA" },
+            { "id": "3", "tray_type": "PETG" },
+            { "id": "6" }
+          ]
+        }
+      ]
+    }
+  }
+}

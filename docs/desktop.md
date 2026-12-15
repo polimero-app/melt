@@ -1,6 +1,6 @@
 # Desktop guide
 
-Last-updated: 2026-10-24
+Last-updated: 2026-12-14
 
 Start the packaged `melt` executable without arguments. For a source checkout,
 use `make run` after `make ui-install`; it starts the frontend server before
@@ -29,7 +29,13 @@ thumbnail. Informational HMS events remain diagnostic; actionable errors and
 warnings appear as printer alerts.
 
 The app distinguishes connecting, synchronizing, live, recovering and offline
-connections from the printer's own idle/printing/paused/error state. Retained
+connections from the printer's own idle/printing/paused/error state. A Bambu
+job that was cancelled, or that failed and has nothing left to report, leaves
+the printer idle. The error state is kept for a job whose print error the
+printer still reports; see
+[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation). A
+Klipper host that is still starting reads as unknown rather than idle, so no
+control is offered until Klipper reports ready. Retained
 telemetry keeps its observation timestamp while reconnecting; it is not a
 fresh online sample. Local status polls target five-second cycles, with one
 worker per configured printer, a three-second background status budget and independent retry
@@ -38,7 +44,11 @@ presence for 60 seconds. Closing the app stops these background workers.
 
 Control availability follows observed inventory, printer state and driver
 support. A visible temperature or fan may be telemetry-only. Busy-state notices
-explain locked motion/temperature controls. Firmware authorization and safety
+explain locked motion/temperature controls. A failed job does not lock them: in
+the error state a new print, homing, jogging and temperature targets stay
+available, and a printer that is actually faulted refuses them itself. The
+library's print dialog offers such a printer as a target instead of labelling
+it offline. Firmware authorization and safety
 checks run again in Rust; a disabled control cannot be enabled by changing the
 frontend. AMS drying controls appear only for a heater-equipped unit whose
 printer advertises remote drying. See [Bambu compatibility](bambu-compatibility.md).
@@ -180,15 +190,26 @@ Name, Size and Modified table headers show sort icons; clicking the active
 header reverses the order. The library's direction button reverses its selected
 sort key. New keys default to A-Z names, largest sizes or newest modifications.
 
-Model previews support STL, OBJ, 3MF and supported ZIP contents. Clicking a
+Model previews support STL, OBJ, 3MF, AMF, OFF, PLY, GLB/glTF, Collada,
+VRML/X3D, 3DS and supported ZIP contents. XYZ/PTS/ASC, PCD, LAS, E57 and
+faceless PLY show sampled point-cloud previews. G-code/GCO and
+BGCode show stored PNG/JPEG/QOI thumbnails. UFP, FreeCAD, Fusion and LightBurn
+projects show their stored previews when present. Blender, Rhino, SketchUp,
+SolidWorks and Inventor files also use stored previews; missing images remain
+unavailable. Clicking a
 model thumbnail opens a larger static preview with metadata and available
 print, slicer and delete actions. A loading indicator covers the larger render;
 preview failure does not make the source file unprintable or undownloadable.
 Embedded previews are preferred, and bounded software rendering handles models
-without them. Preview queues and memory/disk caches avoid repeated work.
+without them. 3MF geometry includes component/build transforms and Bambu/Orca
+references to model parts inside the package; stored PNG/JPEG thumbnails follow
+package relationships. See [model previews](model-previews.md) for limits. Preview queues and memory/disk caches avoid repeated work.
 
 Configure enabled slicers under Configuration and open a model with the
 selected executable. Melt launches local slicer processes; it is not a slicer.
+File actions follow the file type: Print appears only for G-code and 3MF files,
+and "Open with" only for formats slicers import (3MF, STL, OBJ, STEP/STP, AMF,
+PLY, G-code). Other files, such as images, offer only Delete.
 An unsliced model must be sliced before print dispatch. For a sliced 3MF,
 the print flow inspects the package, chooses the printer and plate, checks
 materials/nozzles and destination, uploads with verification and waits for
@@ -209,6 +230,13 @@ plus About/version/license information and diagnostics. Slicer and preset
 editing opens a side panel. English and Brazilian Portuguese are supported.
 Restoring default temperature presets requires confirmation because it replaces
 all presets, including custom ones, and cannot be undone.
+
+The completion notification is sent when a job runs to its end (Bambu
+`FINISH`, Klipper `complete`), and the failure notification when a printer
+enters the error state. A cancelled job sends neither. A Bambu job that failed
+notifies while the printer reports a print error for it; when that error
+arrives a report after the failed state, the notification follows with it. See
+[Bambu compatibility](bambu-compatibility.md#mqtt-command-correlation).
 See [configuration storage](configuration.md) for which choices persist where.
 
 The **Printers** page summarizes total, online and printing counts on one line.
