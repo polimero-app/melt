@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-12-15T11:48:58+00:00",
+  "capturedAt": "2026-12-15T12:31:45+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "fca5fa6743cc62fa439fbf8b9d1d5978b9804781",
-  "frontendSourceSha256": "50a9c74481324b90f86b4a20d40fc7c02deb0e1c925b49f791e96a2caa95f85c",
-  "fixtureSha256": "898ac73b5eb016c8392df496ae4b9b6a1c0abe70977683a11eb836ab070441bb",
+  "sourceCommit": "0ad98d7b9a61fa9d9e6dd028a5a15db7d34d2b17",
+  "frontendSourceSha256": "1e77b5c58e902075728e5d41ebe8f689661f7cb77a5288c6291c0a134240efb0",
+  "fixtureSha256": "faeacaec4ec176b97a741aeaca5ecc181c1c4cd174f05d926e852004479f6d1c",
   "viewport": {
     "width": 1600,
     "height": 1100,
@@ -60,9 +60,9 @@
       "view": "idle",
       "size": [
         3200,
-        3500
+        4218
       ],
-      "sha256": "32b168412daafcf8ea67af082c848d651214a0c012cff985f0a0cf3711f2ea01",
+      "sha256": "51b308dcac68492473d6da68de466116981bf0d95aecfa4d88bb576df9a0995d",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -72,9 +72,9 @@
       "view": "printing",
       "size": [
         3200,
-        3500
+        4272
       ],
-      "sha256": "0b1a20f0ac6251b2c59b194c3898e5dbfe5dca9190f888c6b979875fc2c3b876",
+      "sha256": "8373daee3ec5c35f6c902d573ef003d8524869d06ead5504ad9e3cc97fd6313f",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -84,9 +84,9 @@
       "view": "preparing",
       "size": [
         3200,
-        3500
+        4272
       ],
-      "sha256": "e94de0055cac4d734e47774c26b83e2efc6a22ec8de916ee72e019d218f4c23e",
+      "sha256": "4bacbff614978c27a921314306525416e2aa15e696490f0864ee614e6573496c",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -96,9 +96,9 @@
       "view": "compact",
       "size": [
         2560,
-        3302
+        3220
       ],
-      "sha256": "de754280540fdb9b655526a2393d6215d6c3ce0d909815287d89c87e56068678",
+      "sha256": "362f6367a6e29e2e4f5aa77ad091a957c4a0d34463b009f558eeb451969d2882",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -184,9 +184,9 @@
       "view": "failed-job",
       "size": [
         3200,
-        3676
+        4394
       ],
-      "sha256": "96e1da14df2ffe5d0e511e359c26d25c6bb44adbb50474eae5359bb99b663de0",
+      "sha256": "8d57b1be78eec8f8ff239313185206eba8f94d70b4bd83f3aaf5dd8aaf433c91",
       "playback": [
         "LIVE \u00b7 H.264"
       ]

@@ -68,12 +68,18 @@ files, and AMS/material systems for an idle printer.
 The camera card includes the built-in/external feed picker and the H.264
 playback badge. The sample also shows active AMS HT drying telemetry.
 
+The idle H2C shows the active right nozzle, its temperature and the 170 °C
+minimum for filament movement. Air duct mode and the air filter sit below
+Lights. The mounted hotends appear beside six numbered rack slots, with
+separate indications for empty slots and an unidentified hotend.
+
 ![Printer control view for an idle printer](../screenshots/printer-control-idle.png)
 
 ## Printer control — printing
 
 The same control view mid-print, with job progress, layer count, time
-remaining, and live AMS slot assignments.
+remaining, and live AMS slot assignments. The selected nozzle, air duct mode
+and rack position stay visible while their controls are locked.
 
 The job is the sample Cable organizer, plate 1 of 2. Busy-state explanations
 remain visible above locked temperatures and motion controls.
@@ -92,7 +98,9 @@ The sample reports Bambu stage 74, heatbed surface foreign-object detection.
 
 The control view at a 1280 px window: printer tabs stay in the header, and a
 printer that reports only a read-only chamber reading (such as the A1 mini)
-omits the chamber row. The sample also shows an empty AMS slot as a dashed
+omits the chamber row. Like the A1 mini, it has a single extruder, no air
+duct and no hotend rack. The nozzle is at 205 °C, so the two 10 mm filament
+actions are available. The sample also shows an empty AMS slot as a dashed
 outline.
 
 ![Printer control view in a 1280 px wide window](../screenshots/printer-control-compact.png)
@@ -122,7 +130,8 @@ An unreachable printer keeps its smart plug controls so power can be restored.
 
 A failed job leaves the printer in its error state, with the fault shown above
 the camera. Temperature targets, presets, motion and the print action in the
-printer files table stay available so the next job can be prepared.
+printer files table stay available so the next job can be prepared. Extruder
+selection, filament movement and rack controls remain locked in this state.
 
 ![Printer control view for a printer whose last job failed, with its controls available](../screenshots/printer-control-failed-job.png)
 
@@ -174,7 +183,11 @@ opens a printer connection, reads user configuration or accesses a keychain.
 WebRTC is unavailable in this capture environment; the actual WebCodecs path
 is attempted and MJPEG remains its fallback. Before capturing, it checks
 navigation across all six views, retained file search, shared theme/locale
-changes and camera teardown when leaving the Cameras view.
+changes and camera teardown when leaving the Cameras view. After capturing
+the controls, the fixture bridge records simulated commands for the air
+duct, extruder and rack. The helper checks that cancelling a rack move sends
+no command, that air duct controls appear without fan readings, and that an
+unknown active nozzle prevents filament movement.
 
 To review files before replacing the repository images:
 
