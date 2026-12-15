@@ -340,6 +340,10 @@ export type MessageKey =
   | "control.retract"
   | "control.extruded"
   | "control.extrudeNeedsHeat"
+  | "control.extruderLocked"
+  | "control.extruderUnknown"
+  | "control.nozzleUnavailable"
+  | "control.rackPosition"
   | "control.hotends"
   | "control.rackRowA"
   | "control.rackRowB"
@@ -351,8 +355,6 @@ export type MessageKey =
   | "control.rackMoveDescription"
   | "control.rackMoveConfirm"
   | "control.rackSent"
-  | "control.hotendRightShort"
-  | "control.hotendLeftShort"
   | "control.hotendEmpty"
   | "control.hotendUnknown"
   | "control.hotendError"
@@ -1085,7 +1087,7 @@ const messages: Record<Locale, Messages> = {
     "control.airductCooling": "Cooling",
     "control.airductHeating": "Heating",
     "control.airductFullCooling": "Full cooling",
-    "control.airductFilter": "Filter",
+    "control.airductFilter": "Air filter",
     "control.airductPrinting": "Mode changes are unavailable while printing",
     "control.airductSet": "Air duct updated",
     "control.extruder": "Extruder",
@@ -1095,20 +1097,22 @@ const messages: Record<Locale, Messages> = {
     "control.extrude": "Extrude",
     "control.retract": "Retract",
     "control.extruded": "Filament moved {distance}",
-    "control.extrudeNeedsHeat": "Heat the nozzle to 170 °C to extrude or retract",
-    "control.hotends": "Hotends",
+    "control.extrudeNeedsHeat": "Heat the nozzle to at least 170 °C to move filament.",
+    "control.extruderLocked": "Filament controls are available when idle or paused.",
+    "control.extruderUnknown": "Select a nozzle to move filament.",
+    "control.nozzleUnavailable": "Waiting for the nozzle temperature.",
+    "control.rackPosition": "Rack position",
+    "control.hotends": "Hotend rack",
     "control.rackRowA": "Row A",
     "control.rackRowB": "Row B",
     "control.rackHome": "Home",
     "control.rackBusy": "Rack is moving",
     "control.rackReadAll": "Read all hotends",
     "control.rackReading": "Reading hotends…",
-    "control.rackMoveTitle": "Move the hotend rack?",
-    "control.rackMoveDescription": "The toolhead and hotend rack may move. Keep your hands away from the chamber.",
+    "control.rackMoveTitle": "Move the hotend rack to {position}?",
+    "control.rackMoveDescription": "The toolhead and rack on {name} may move. Keep your hands away from the chamber.",
     "control.rackMoveConfirm": "Move",
     "control.rackSent": "Hotend rack command sent",
-    "control.hotendRightShort": "R",
-    "control.hotendLeftShort": "L",
     "control.hotendEmpty": "Empty",
     "control.hotendUnknown": "Unidentified",
     "control.hotendError": "Hotend error",
@@ -1838,7 +1842,7 @@ const messages: Record<Locale, Messages> = {
     "control.airductCooling": "Resfriamento",
     "control.airductHeating": "Aquecimento",
     "control.airductFullCooling": "Resfriamento total",
-    "control.airductFilter": "Filtro",
+    "control.airductFilter": "Filtro de ar",
     "control.airductPrinting": "Não é possível mudar o modo durante a impressão",
     "control.airductSet": "Duto de ar atualizado",
     "control.extruder": "Extrusora",
@@ -1848,20 +1852,22 @@ const messages: Record<Locale, Messages> = {
     "control.extrude": "Extrudar",
     "control.retract": "Retrair",
     "control.extruded": "Filamento movido {distance}",
-    "control.extrudeNeedsHeat": "Aqueça o bico a 170 °C para extrudar ou retrair",
-    "control.hotends": "Hotends",
+    "control.extrudeNeedsHeat": "Aqueça o bico a pelo menos 170 °C para mover o filamento.",
+    "control.extruderLocked": "Controles disponíveis com a impressora ociosa ou em pausa.",
+    "control.extruderUnknown": "Selecione um bico para mover o filamento.",
+    "control.nozzleUnavailable": "Aguardando a temperatura do bico.",
+    "control.rackPosition": "Posição do rack",
+    "control.hotends": "Rack de hotends",
     "control.rackRowA": "Fileira A",
     "control.rackRowB": "Fileira B",
     "control.rackHome": "Início",
     "control.rackBusy": "Rack em movimento",
     "control.rackReadAll": "Ler todos os hotends",
     "control.rackReading": "Lendo hotends…",
-    "control.rackMoveTitle": "Mover o rack de hotends?",
-    "control.rackMoveDescription": "O cabeçote e o rack de hotends podem se mover. Mantenha as mãos longe da câmara.",
+    "control.rackMoveTitle": "Mover o rack de hotends para {position}?",
+    "control.rackMoveDescription": "O cabeçote e o rack de {name} podem se mover. Mantenha as mãos longe da câmara.",
     "control.rackMoveConfirm": "Mover",
     "control.rackSent": "Comando do rack de hotends enviado",
-    "control.hotendRightShort": "D",
-    "control.hotendLeftShort": "E",
     "control.hotendEmpty": "Vazio",
     "control.hotendUnknown": "Não identificado",
     "control.hotendError": "Erro no hotend",

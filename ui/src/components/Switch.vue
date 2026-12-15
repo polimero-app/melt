@@ -1,10 +1,11 @@
 <script setup lang="ts">
-defineProps<{ id?: string; label: string }>()
+defineProps<{ id?: string; label: string; disabled?: boolean }>()
 const model = defineModel<boolean>({ required: true })
 </script>
 
 <template>
   <div
+    :class="{ 'opacity-50': disabled }"
     class="group relative inline-flex size-11 shrink-0 items-center justify-center rounded-full outline-offset-2 outline-cyan-600 has-focus-visible:outline-2 dark:outline-cyan-500"
   >
     <span
@@ -16,6 +17,7 @@ const model = defineModel<boolean>({ required: true })
     <input
       :id="id"
       :name="id"
+      :disabled="disabled"
       v-model="model"
       type="checkbox"
       class="absolute inset-0 size-full appearance-none focus:outline-hidden"

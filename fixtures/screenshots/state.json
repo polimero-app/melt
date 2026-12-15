@@ -33,6 +33,7 @@
     ],
     "publicFirmwareCatalogue": false
   },
+  "compactNozzle": {"kind": "nozzle", "currentCelsius": 205, "targetCelsius": 205, "maximumCelsius": 300, "controllable": true},
   "idleStatus": {
     "state": "idle",
     "errors": [],

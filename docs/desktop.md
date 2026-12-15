@@ -43,13 +43,23 @@ checks run again in Rust; a disabled control cannot be enabled by changing the
 frontend. AMS drying controls appear only for a heater-equipped unit whose
 printer advertises remote drying. See [Bambu compatibility](bambu-compatibility.md).
 
-Bambu printers add an **Extruder** section to Motion: Left/Right selection on
-dual-nozzle models, plus 10 mm Retract and Extrude when idle or paused and the
-active nozzle is at least 170 °C. Printers reporting an air duct show its
-Cooling/Heating mode (locked while printing) and the Filter switch. Printers
-with an induction hotend rack (H2C) get a **Hotends** card: move Row A, Home
-or Row B after confirming the movement warning, read all hotends, and review
-each nozzle and rack slot's diameter, flow, material and usage time.
+On Bambu printers, **Extruder** shows the nozzle temperature and the distance
+each action moves filament. On dual-nozzle models, select Left or Right and
+wait for the printer to confirm the active side. Retract and Extrude move
+10 mm when the printer is idle or paused and the active nozzle is at least
+170 °C. The card explains when movement is unavailable.
+
+**Air duct mode** appears whenever the printer reports a duct, even without
+fan readings. Mode changes are locked during printing. The air filter switch
+appears in Cooling mode on printers that support it.
+
+On printers with a **Hotend rack** such as the H2C, the mounted hotends appear
+in the extruder selectors. The six numbered rack slots show stored hotends.
+A dashed border marks an empty slot. An unidentified hotend still occupies its
+slot. Use **Read all hotends** to refresh the inventory. To move the rack,
+choose Row A, Home or Row B and confirm the printer and destination. Rack
+controls are locked during a read, while the rack moves or while the printer
+is busy.
 
 Print cancellation, destructive actions and print dispatch use confirmation
 flows. The dedicated emergency-stop button also asks for confirmation in the

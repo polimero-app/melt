@@ -184,6 +184,7 @@ BRIDGE = r"""
   const base = __BASE__;
   const commands = window.__SCREENSHOT_COMMANDS__ = [];
   const rejected = window.__SCREENSHOT_REJECTED__ = [];
+  const deviceActions = window.__SCREENSHOT_DEVICE_ACTIONS__ = [];
   const callbacks = new Map(); let next = 1;
   const stamp = new Date(fixture.capturedAt).getTime();
   const RealDate = Date;
@@ -217,6 +218,9 @@ BRIDGE = r"""
         case 'printer_status': return fixture.monitoring.find(p => p.name === name);
         case 'cached_firmware_updates': return fixture.firmware;
         case 'printer_firmware_updates': return fixture.firmware.find(p => p.profile === name);
+        case 'printer_device_action':
+          deviceActions.push(args.request);
+          return {accepted: true};
         case 'printer_files': return {entries: fixture.printerFiles};
         case 'inspect_printer_print': return {
           sourceFileName: args.request.devicePath.split('/').pop(), sliced: true, issues: [],
@@ -362,9 +366,19 @@ def capture(args):
                 if kind == "compact":
                     # A1 mini-style printer: the chamber is a read-only reading with no target.
                     scenario["monitoring"][0]["status"]["controls"]["temperatures"]["chamber"] = {"kind": "chamber", "currentCelsius": 5, "controllable": False}
-                    # Single extruder, no air duct and no hotend rack, like the A1 mini.
+                    # A warm single nozzle with no air duct or rack.
+                    scenario["printers"][0].update(model="A1 mini", detectedModel="Bambu Lab A1 mini")
+                    temperatures = scenario["monitoring"][0]["status"]["controls"]["temperatures"]
+                    del temperatures["nozzleLeft"], temperatures["nozzleRight"]
+                    temperatures["nozzle"] = state["compactNozzle"]
                     for key in ("extruderCount", "activeExtruder", "airduct", "hotendRack"):
                         scenario["monitoring"][0]["status"]["extensions"]["bambu-lan"].pop(key)
+                    # A second profile exercises the duct independently of fan readings.
+                    other = scenario["monitoring"][1]["status"]
+                    other["state"] = "paused"
+                    del other["controls"]["fans"]
+                    device = other["extensions"]["bambu-lan"]
+                    del device["activeExtruder"], device["hotendRack"]
                 if kind == "offline":
                     scenario["monitoring"][0] = {"name": "workshop", "driver": "bambu-lan", "connectionState": "offline", "stale": True}
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
@@ -400,15 +414,22 @@ def capture(args):
                     expect(page.get_by_role("button", name=re.compile("^workshop"))).to_be_visible()
                     expect(page.get_by_role("button", name="Select printer")).to_have_count(0)
                     expect(page.get_by_text("Chamber", exact=True)).to_have_count(0)
-                if kind == "idle":
+                if kind in ("idle", "printing"):
                     expect(page.get_by_role("button", name="Row A", exact=True)).to_have_attribute("aria-pressed", "true")
-                    expect(page.get_by_role("button", name="Right", exact=True)).to_have_attribute("aria-pressed", "true")
-                    expect(page.get_by_role("button", name="Extrude", exact=True)).to_be_disabled()
-                    expect(page.get_by_role("switch", name="Filter", exact=True).or_(page.get_by_role("checkbox", name="Filter", exact=True))).to_be_checked()
+                    expect(page.get_by_role("button", name=re.compile("^Right "))).to_have_attribute("aria-pressed", "true")
+                    expect(page.get_by_role("button", name="Extrude 10 mm", exact=True)).to_be_disabled()
+                    expect(page.get_by_role("checkbox", name="Air filter", exact=True)).to_be_checked()
+                    expect(page.get_by_role("button", name="Cooling", exact=True)).to_have_attribute("aria-pressed", "true")
+                    expect(page.get_by_role("heading", name="Hotend rack", exact=True)).to_be_visible()
+                    expect(page.get_by_text("Unidentified", exact=True)).to_be_visible()
+                if kind == "printing":
+                    for label in ("Row B", "Read all hotends", "Heating"):
+                        expect(page.get_by_role("button", name=label, exact=True)).to_be_disabled()
                 if kind == "compact":
-                    expect(page.get_by_text("Hotends", exact=True)).to_have_count(0)
-                    expect(page.get_by_role("button", name="Left", exact=True)).to_have_count(0)
-                    expect(page.get_by_role("button", name="Extrude", exact=True)).to_be_visible()
+                    expect(page.get_by_role("heading", name="Hotend rack", exact=True)).to_have_count(0)
+                    expect(page.get_by_role("heading", name="Air duct mode", exact=True)).to_have_count(0)
+                    expect(page.get_by_role("button", name=re.compile("^Left "))).to_have_count(0)
+                    expect(page.get_by_role("button", name="Extrude 10 mm", exact=True)).to_be_enabled()
                 if kind in ("idle", "cameras"):
                     expect(page.get_by_role("button", name="Turn off bench-power", exact=True)).to_be_visible()
                 if kind == "offline":
@@ -438,7 +459,6 @@ def capture(args):
                     page.wait_for_function("document.querySelector('[role=dialog] img')?.complete && document.querySelector('[role=dialog] img')?.naturalWidth > 0")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
-                problems.extend(f"Unsupported IPC in {filename}: {cmd}" for cmd in page.evaluate("window.__SCREENSHOT_REJECTED__"))
                 if page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
                 if kind in ("camera-settings", "plug-settings", "plug-off", "preview"):
@@ -453,6 +473,32 @@ def capture(args):
                 playback = page.get_by_text(re.compile(r"LIVE · (H\.264|MJPEG)$")).all_text_contents()
                 captures.append({"file": filename, "view": kind, "size": size, "sha256": hashlib.sha256((output / filename).read_bytes()).hexdigest(), "playback": playback})
                 print(f"Captured {filename}: {size[0]}×{size[1]}" + (f" ({', '.join(playback)})" if playback else ""), flush=True)
+                assert not page.evaluate("window.__SCREENSHOT_DEVICE_ACTIONS__")
+                if kind == "idle":
+                    page.get_by_role("button", name="Row B", exact=True).click()
+                    dialog = page.get_by_role("alertdialog")
+                    expect(dialog).to_contain_text("Move the hotend rack to Row B?")
+                    dialog.get_by_role("button", name="Cancel", exact=True).click()
+                    assert not page.evaluate("window.__SCREENSHOT_DEVICE_ACTIONS__")
+                    page.get_by_role("button", name="Heating", exact=True).click()
+                    page.get_by_role("button", name=re.compile("^Left ")).click()
+                    page.get_by_role("button", name="Read all hotends", exact=True).click()
+                    assert page.evaluate("window.__SCREENSHOT_DEVICE_ACTIONS__") == [
+                        {"name": "workshop", "action": "airduct", "mode": 1, "submode": -1},
+                        {"name": "workshop", "action": "selectExtruder", "extruder": 1},
+                        {"name": "workshop", "action": "rackRead"},
+                    ]
+                if kind == "compact":
+                    page.get_by_role("button", name="Retract 10 mm", exact=True).click()
+                    assert page.evaluate("window.__SCREENSHOT_DEVICE_ACTIONS__") == [
+                        {"name": "workshop", "action": "extrude", "extruder": 0, "millimeters": -10}
+                    ]
+                    page.get_by_role("button", name=re.compile(r"^studio\b")).click()
+                    expect(page.get_by_role("heading", name="Air duct mode", exact=True)).to_be_visible()
+                    expect(page.get_by_role("heading", name="Fans", exact=True)).to_have_count(0)
+                    expect(page.get_by_text("Select a nozzle to move filament.", exact=True)).to_be_visible()
+                    expect(page.get_by_role("button", name="Extrude 10 mm", exact=True)).to_be_disabled()
+                problems.extend(f"Unsupported IPC in {filename}: {cmd}" for cmd in page.evaluate("window.__SCREENSHOT_REJECTED__"))
                 context.close()
             browser.close()
     finally:

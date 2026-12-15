@@ -41,15 +41,16 @@ import Button from '../components/Button.vue'
 import IconButton from '../components/IconButton.vue'
 import Switch from '../components/Switch.vue'
 import MiddleEllipsis from '../components/MiddleEllipsis.vue'
+import ExtruderControl from '../components/ExtruderControl.vue'
+import HotendDetails from '../components/HotendDetails.vue'
+import DeviceSelector from '../components/DeviceSelector.vue'
 import Card from '../components/Card.vue'
 import CardHeader from '../components/CardHeader.vue'
 import ModelThumbnail from '../components/ModelThumbnail.vue'
 import CameraViewer from '../components/CameraViewer.vue'
 import PlugControl from '../components/PlugControl.vue'
 import {
-  PhArrowDown,
   PhArrowsClockwise,
-  PhArrowUp,
   PhArrowsDownUp,
   PhArrowsOutCardinal,
   PhArrowSquareOut,
@@ -73,6 +74,7 @@ import {
   PhPlay,
   PhPlus,
   PhPrinter,
+  PhRows,
   PhStack,
   PhStop,
   PhSun,
@@ -84,13 +86,13 @@ import {
   PhWifiLow,
   PhWifiMedium,
   PhWifiSlash,
+  PhWind,
 } from '@phosphor-icons/vue'
 import type {
   Printer,
   Capabilities,
   TemperatureControl,
   FanControl,
-  Hotend,
   LightControl,
   StatusFault,
   MonitorEntry,
@@ -286,21 +288,17 @@ const fanLabel = (key: string) => {
   return messageKey ? t(messageKey) : key
 }
 
-const bambu = computed(() => selectedStatus.value?.extensions?.['bambu-lan'])
-const extruderCount = computed(() => bambu.value?.extruderCount ?? 1)
-const activeExtruder = computed(() => bambu.value?.activeExtruder ?? 0)
+const bambu = computed(() => activePrinter?.driver === 'bambu-lan' ? selectedStatus.value?.extensions?.['bambu-lan'] : undefined)
+// Keep the extruder beside the rack when present. Otherwise use the shorter
+// of the two control columns, leaving room for the air duct below the lights.
+const extruderPlacement = computed(() => {
+  if (!bambu.value || !capabilities?.motionControl) return undefined
+  if (hotendRack.value) return 'rack'
+  return airduct.value ? 'motion' : 'lights'
+})
 const airduct = computed(() => bambu.value?.airduct)
 const hotendRack = computed(() => bambu.value?.hotendRack)
 const deviceBusy = ref(false)
-
-// Mirrors the printer-side guard: Studio refuses to move filament below 170 °C.
-const extruderHot = computed(() => {
-  const key = extruderCount.value === 1 ? 'nozzle' : activeExtruder.value === 0 ? 'nozzleRight' : 'nozzleLeft'
-  const celsius = selectedStatus.value?.controls?.temperatures?.[key]?.currentCelsius
-    ?? (extruderCount.value === 1 ? selectedStatus.value?.temperatures?.nozzle?.currentCelsius : undefined)
-  return (celsius ?? 0) >= 170
-})
-const extruderIdle = computed(() => ['idle', 'paused'].includes(selectedStatus.value?.state ?? ''))
 
 const airductModeKeys: Record<number, MessageKey> = {
   0: 'control.airductCooling',
@@ -308,35 +306,24 @@ const airductModeKeys: Record<number, MessageKey> = {
   3: 'control.airductFullCooling',
 }
 
-const rackRows = computed(() => {
-  const hotends = hotendRack.value?.hotends ?? []
-  const extruders = hotends.filter((hotend) => hotend.extruder !== undefined)
-    .sort((left, right) => (right.extruder ?? 0) - (left.extruder ?? 0))
-  const slots = Array.from({ length: 6 }, (_, slot) => ({ slot, hotend: hotends.find((hotend) => hotend.slot === slot) }))
-  return { extruders, slots }
+const airductModes = computed(() => airduct.value?.modes.map(mode => ({
+  value: mode, label: airductModeKeys[mode] ? t(airductModeKeys[mode]) : String(mode),
+})) ?? [])
+
+const rackSlots = computed(() => Array.from({ length: 6 }, (_, slot) => ({
+  slot, hotend: hotendRack.value?.hotends.find(hotend => hotend.slot === slot),
+})))
+const rackPositions = computed(() => [
+  { value: 'rowA', action: 'rackRowA', label: t('control.rackRowA') },
+  { value: 'home', action: 'rackHome', label: t('control.rackHome') },
+  { value: 'rowB', action: 'rackRowB', label: t('control.rackRowB') },
+] as const)
+const rackStatus = computed(() => {
+  if (hotendRack.value?.busy) return t('control.rackBusy')
+  if (hotendRack.value?.reading) return t('control.rackReading')
+  if (selectedStatus.value?.state !== 'idle') return t('control.availableWhenIdle')
+  return ''
 })
-
-const flowKeys: Record<string, MessageKey> = {
-  standard: 'control.flowStandard',
-  highFlow: 'control.flowHighFlow',
-  uFlow: 'control.flowUFlow',
-  eFlow: 'control.flowEFlow',
-}
-const materialKeys: Record<string, MessageKey> = {
-  stainlessSteel: 'control.materialStainlessSteel',
-  hardenedSteel: 'control.materialHardenedSteel',
-  tungstenCarbide: 'control.materialTungstenCarbide',
-}
-
-function hotendSummary(hotend: Hotend) {
-  if (hotend.state === 'error') return t('control.hotendError')
-  const parts = [
-    hotend.diameterMm === undefined ? undefined : `${hotend.diameterMm} mm`,
-    hotend.flow && t(flowKeys[hotend.flow]),
-    hotend.material && t(materialKeys[hotend.material]),
-  ].filter(Boolean)
-  return parts.length ? parts.join(' · ') : t('control.hotendUnknown')
-}
 
 const temperatureLabel = (key: string, control: TemperatureControl) => t(
   control.kind === 'nozzle' && control.position === 'left'
@@ -630,9 +617,9 @@ function selectExtruder(extruder: number) {
   void deviceAction({ action: 'selectExtruder', extruder }, t('control.extruderSelected', { extruder: extruderName(extruder) }))
 }
 
-function extrude(millimeters: number) {
+function extrude(extruder: number, millimeters: number) {
   void deviceAction(
-    { action: 'extrude', extruder: activeExtruder.value, millimeters },
+    { action: 'extrude', extruder, millimeters },
     t('control.extruded', { distance: `${millimeters > 0 ? '+' : ''}${millimeters} mm` }),
   )
 }
@@ -641,11 +628,18 @@ function setAirduct(mode: number, submode: number) {
   void deviceAction({ action: 'airduct', mode, submode }, t('control.airductSet'))
 }
 
-function moveRack(action: 'rackHome' | 'rackRowA' | 'rackRowB') {
+function moveRack(position: string) {
+  const target = rackPositions.value.find(option => option.value === position)
+  if (!target || rackStatus.value || !activePrinter) return
+  const name = activePrinter.name
   askConfirmation(
     { title: 'control.rackMoveTitle', description: 'control.rackMoveDescription', confirm: 'control.rackMoveConfirm' },
-    {},
-    () => deviceAction({ action }, t('control.rackSent')),
+    { position: target.label, name },
+    async () => {
+      if (activePrinter?.name === name && hotendRack.value && !rackStatus.value) {
+        await deviceAction({ action: target.action }, t('control.rackSent'))
+      }
+    },
   )
 }
 
@@ -1168,7 +1162,7 @@ onUnmounted(() => {
         </Card>
       </section>
 
-      <section class="mt-5 grid items-start gap-5 lg:grid-cols-2 min-[1180px]:grid-cols-4">
+      <section class="mt-5 grid items-start gap-5 lg:grid-cols-2" :class="fanRows.length ? 'min-[1180px]:grid-cols-4' : 'min-[1180px]:grid-cols-3'">
         <Card v-if="temperatureRows.length">
           <CardHeader :title="t('dashboard.temperature')" :icon="PhThermometerSimple">
             <span v-if="capabilities?.temperatureWrite && selectedStatus?.state !== 'idle'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
@@ -1177,7 +1171,11 @@ onUnmounted(() => {
             <div v-for="row in temperatureRows" :key="row.key" class="flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm/6 font-medium text-gray-900 dark:text-white">{{ temperatureLabel(row.key, row.value) }}</p>
-                <p class="text-sm text-gray-500 dark:text-gray-400"><span class="font-mono font-bold">{{ row.value.currentCelsius === undefined ? '—' : formatTemperature(row.value.currentCelsius) }}</span> °C <span aria-hidden="true">/</span> <span class="font-mono font-bold">{{ row.value.targetCelsius === undefined ? '—' : formatTemperature(row.value.targetCelsius) }}</span> °C</p>
+                <p class="text-sm text-gray-500 dark:text-gray-400">
+                  <span class="font-mono font-bold">{{ row.value.currentCelsius === undefined ? '—' : formatTemperature(row.value.currentCelsius) }}</span>
+                  <span aria-hidden="true"> / </span>
+                  <span class="whitespace-nowrap"><span class="font-mono font-bold">{{ row.value.targetCelsius === undefined ? '—' : formatTemperature(row.value.targetCelsius) }}</span> °C</span>
+                </p>
               </div>
               <div v-if="capabilities?.temperatureWrite && row.value.controllable" class="flex shrink-0 items-center gap-1">
                 <IconButton variant="outline" class="!size-8 !min-h-0 !min-w-0" :disabled="selectedStatus?.state !== 'idle'" :aria-label="t('control.decreaseTemp', { sensor: temperatureLabel(row.key, row.value) })" @click="adjustTemperature(row.key, row.value, -5)"><PhMinus class="size-3.5" aria-hidden="true" /></IconButton>
@@ -1229,154 +1227,142 @@ onUnmounted(() => {
               <input v-if="value.controllable && value.speedPercent !== undefined" :key="`${key}-${value.speedPercent}`" :value="value.speedPercent" :name="`fan-${key}`" class="h-1 w-full cursor-pointer accent-cyan-600 dark:accent-cyan-400" type="range" :min="value.minimumPercent ?? 0" :max="value.maximumPercent ?? 100" :aria-label="t('control.fanPower', { fan: fanLabel(key) })" @input="previewFan(key, $event)" @change="sendFan(key, $event)" />
               <p v-else class="text-xs text-gray-500 dark:text-gray-400"><template v-if="value.mode !== 'manual'">{{ t(value.mode === 'auto' ? 'control.fanAuto' : 'control.fanOff') }} · </template>{{ t('control.telemetryOnly') }}</p>
             </div>
-            <div v-if="airduct" class="border-t border-gray-200 pt-4 dark:border-white/10">
-              <p id="airduct-mode-label" class="text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.airductMode') }}</p>
-              <div class="mt-2 flex flex-wrap gap-2" role="group" aria-labelledby="airduct-mode-label">
-                <Button
-                  v-for="mode in airduct.modes"
-                  :key="mode"
-                  :variant="airduct.mode === mode ? 'primary' : 'secondary'"
-                  :aria-pressed="airduct.mode === mode"
-                  :disabled="deviceBusy || selectedStatus?.state === 'printing'"
-                  :title="selectedStatus?.state === 'printing' ? t('control.airductPrinting') : undefined"
-                  @click="airduct.mode !== mode && setAirduct(mode, -1)"
-                >{{ airductModeKeys[mode] ? t(airductModeKeys[mode]) : mode }}</Button>
+          </div>
+        </Card>
+
+        <div v-if="capabilities?.motionControl" class="grid min-w-0 gap-5">
+          <Card>
+            <CardHeader :title="t('dashboard.motion')" :icon="PhArrowsOutCardinal">
+              <span v-if="selectedStatus?.state !== 'idle'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
+            </CardHeader>
+            <div class="px-4 py-5 sm:p-6">
+              <div class="mb-4 flex min-h-27 items-center justify-center gap-8">
+                <div class="grid grid-cols-3 grid-rows-3 gap-1">
+                  <IconButton variant="outline" class="col-start-2 row-start-1" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y+' })" @click="jog('y', 1)">Y+</IconButton>
+                  <IconButton variant="outline" class="col-start-1 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X−' })" @click="jog('x', -1)">X−</IconButton>
+                  <IconButton variant="outline" class="col-start-2 row-start-2" :title="t('dashboard.home')" :aria-label="t('dashboard.home')" :disabled="selectedStatus?.state !== 'idle'" @click="homeAxes"><PhHouse class="size-4" aria-hidden="true" /></IconButton>
+                  <IconButton variant="outline" class="col-start-3 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X+' })" @click="jog('x', 1)">X+</IconButton>
+                  <IconButton variant="outline" class="col-start-2 row-start-3" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y−' })" @click="jog('y', -1)">Y−</IconButton>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <IconButton variant="outline" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Z+' })" @click="jog('z', 1)">Z+</IconButton>
+                  <IconButton variant="outline" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Z−' })" @click="jog('z', -1)">Z−</IconButton>
+                </div>
               </div>
-              <div v-if="airduct.filter !== undefined && airduct.mode === 0" class="mt-3 flex items-center justify-between gap-3">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="step-size" class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.stepSize') }}</label>
+                  <div class="mt-2 grid grid-cols-1">
+                    <select id="step-size" name="step-size" v-model="stepSize" class="col-start-1 row-start-1 w-full appearance-none rounded-md bg-white py-1.5 pr-8 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 disabled:opacity-50 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10 dark:*:bg-gray-800">
+                      <option>0.1 mm</option>
+                      <option>1 mm</option>
+                      <option>10 mm</option>
+                    </select>
+                    <PhCaretDown class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-500 sm:size-4 dark:text-gray-400" aria-hidden="true" />
+                  </div>
+                </div>
+                <div>
+                  <label for="feed-rate" class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.feedRate') }}</label>
+                  <div class="mt-2 grid grid-cols-1">
+                    <select id="feed-rate" name="feed-rate" v-model="feedRate" class="col-start-1 row-start-1 w-full appearance-none rounded-md bg-white py-1.5 pr-8 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 disabled:opacity-50 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10 dark:*:bg-gray-800">
+                      <option :value="25">25 mm/s</option>
+                      <option :value="50">50 mm/s</option>
+                      <option :value="100">100 mm/s</option>
+                    </select>
+                    <PhCaretDown class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-500 sm:size-4 dark:text-gray-400" aria-hidden="true" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <ExtruderControl
+            v-if="extruderPlacement === 'motion' && selectedStatus" :status="selectedStatus" :busy="deviceBusy" :t="t"
+            @select="selectExtruder" @extrude="extrude"
+          />
+        </div>
+
+        <div v-if="lightRows.length || airduct || extruderPlacement === 'lights'" class="grid min-w-0 gap-5">
+          <Card v-if="lightRows.length">
+            <CardHeader :title="t('control.lights')" :icon="PhSun" />
+            <div class="space-y-4 px-4 py-5 sm:p-6">
+              <div v-for="[key, value] in lightRows" :key="key" class="flex items-center justify-between gap-3">
+                <label :for="`light-${key}`" class="grow cursor-pointer text-sm/6 font-medium text-gray-900 dark:text-white">{{ lightLabel(key) }}</label>
+                <Switch
+                  v-if="capabilities?.lightControl && value.controllable"
+                  :id="`light-${key}`"
+                  :model-value="value.mode === 'on'"
+                  :label="lightLabel(key)"
+                  @update:model-value="toggleLight(key, $event)"
+                />
+                <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t(lightModeMessageKey(value.mode)) }} · {{ t('control.telemetryOnly') }}</span>
+              </div>
+            </div>
+          </Card>
+
+          <Card v-if="airduct">
+            <CardHeader :title="t('control.airductMode')" :icon="PhWind" />
+            <div class="space-y-3 px-4 py-5 sm:p-6">
+              <DeviceSelector
+                v-if="airductModes.length"
+                :label="t('control.airductMode')" :options="airductModes" :current="airduct.mode"
+                :disabled="deviceBusy || selectedStatus?.state === 'printing'"
+                @select="setAirduct($event, -1)"
+              />
+              <p v-else class="text-sm text-gray-500 dark:text-gray-400">{{ airductModeKeys[airduct.mode] ? t(airductModeKeys[airduct.mode]) : airduct.mode }} · {{ t('control.telemetryOnly') }}</p>
+              <p v-if="selectedStatus?.state === 'printing'" class="text-xs/5 text-gray-500 dark:text-gray-400">{{ t('control.airductPrinting') }}</p>
+              <div v-if="airduct.filter !== undefined && airduct.mode === 0" class="flex items-center justify-between gap-3">
                 <label for="airduct-filter" class="grow cursor-pointer text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.airductFilter') }}</label>
                 <Switch
-                  id="airduct-filter"
-                  :model-value="airduct.filter"
-                  :label="t('control.airductFilter')"
-                  @update:model-value="setAirduct(airduct.mode, $event ? 1 : 0)"
+                  id="airduct-filter" :model-value="airduct.filter" :disabled="deviceBusy || !airduct.modes.includes(airduct.mode)"
+                  :label="t('control.airductFilter')" @update:model-value="setAirduct(airduct.mode, $event ? 1 : 0)"
                 />
               </div>
             </div>
-          </div>
-        </Card>
+          </Card>
 
-        <Card v-if="lightRows.length">
-          <CardHeader :title="t('control.lights')" :icon="PhSun" />
-          <div class="space-y-4 px-4 py-5 sm:p-6">
-            <div v-for="[key, value] in lightRows" :key="key" class="flex items-center justify-between gap-3">
-              <label :for="`light-${key}`" class="grow cursor-pointer text-sm/6 font-medium text-gray-900 dark:text-white">{{ lightLabel(key) }}</label>
-              <Switch
-                v-if="capabilities?.lightControl && value.controllable"
-                :id="`light-${key}`"
-                :model-value="value.mode === 'on'"
-                :label="lightLabel(key)"
-                @update:model-value="toggleLight(key, $event)"
-              />
-              <span v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t(lightModeMessageKey(value.mode)) }} · {{ t('control.telemetryOnly') }}</span>
-            </div>
-          </div>
-        </Card>
+          <ExtruderControl
+            v-if="extruderPlacement === 'lights' && selectedStatus" :status="selectedStatus" :busy="deviceBusy" :t="t"
+            @select="selectExtruder" @extrude="extrude"
+          />
+        </div>
+      </section>
 
-        <Card v-if="capabilities?.motionControl">
-          <CardHeader :title="t('dashboard.motion')" :icon="PhArrowsOutCardinal">
-            <span v-if="selectedStatus?.state !== 'idle'" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.availableWhenIdle') }}</span>
-          </CardHeader>
-          <div class="px-4 py-5 sm:p-6">
-            <div class="mb-4 flex min-h-27 items-center justify-center gap-8">
-              <div class="grid grid-cols-3 grid-rows-3 gap-1">
-                <IconButton variant="outline" class="col-start-2 row-start-1" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y+' })" @click="jog('y', 1)">Y+</IconButton>
-                <IconButton variant="outline" class="col-start-1 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X−' })" @click="jog('x', -1)">X−</IconButton>
-                <IconButton variant="outline" class="col-start-2 row-start-2" :title="t('dashboard.home')" :aria-label="t('dashboard.home')" :disabled="selectedStatus?.state !== 'idle'" @click="homeAxes"><PhHouse class="size-4" aria-hidden="true" /></IconButton>
-                <IconButton variant="outline" class="col-start-3 row-start-2" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'X+' })" @click="jog('x', 1)">X+</IconButton>
-                <IconButton variant="outline" class="col-start-2 row-start-3" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Y−' })" @click="jog('y', -1)">Y−</IconButton>
-              </div>
-              <div class="flex flex-col gap-1">
-                <IconButton variant="outline" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Z+' })" @click="jog('z', 1)">Z+</IconButton>
-                <IconButton variant="outline" :disabled="jogDisabled" :aria-label="t('control.jogAxis', { axis: 'Z−' })" @click="jog('z', -1)">Z−</IconButton>
-              </div>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div>
-                <label for="step-size" class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.stepSize') }}</label>
-                <div class="mt-2 grid grid-cols-1">
-                  <select id="step-size" name="step-size" v-model="stepSize" class="col-start-1 row-start-1 w-full appearance-none rounded-md bg-white py-1.5 pr-8 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 disabled:opacity-50 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10 dark:*:bg-gray-800">
-                    <option>0.1 mm</option>
-                    <option>1 mm</option>
-                    <option>10 mm</option>
-                  </select>
-                  <PhCaretDown class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-500 sm:size-4 dark:text-gray-400" aria-hidden="true" />
-                </div>
-              </div>
-              <div>
-                <label for="feed-rate" class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.feedRate') }}</label>
-                <div class="mt-2 grid grid-cols-1">
-                  <select id="feed-rate" name="feed-rate" v-model="feedRate" class="col-start-1 row-start-1 w-full appearance-none rounded-md bg-white py-1.5 pr-8 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 disabled:opacity-50 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10 dark:*:bg-gray-800">
-                    <option :value="25">25 mm/s</option>
-                    <option :value="50">50 mm/s</option>
-                    <option :value="100">100 mm/s</option>
-                  </select>
-                  <PhCaretDown class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-500 sm:size-4 dark:text-gray-400" aria-hidden="true" />
-                </div>
-              </div>
-            </div>
-            <div v-if="bambu" class="mt-4 border-t border-gray-200 pt-4 dark:border-white/10">
-              <p id="extruder-label" class="text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('control.extruder') }}</p>
-              <div v-if="extruderCount > 1" class="mt-2 grid grid-cols-2 gap-2" role="group" aria-labelledby="extruder-label">
-                <Button
-                  v-for="extruder in [1, 0]"
-                  :key="extruder"
-                  :variant="activeExtruder === extruder ? 'primary' : 'secondary'"
-                  :aria-pressed="activeExtruder === extruder"
-                  :disabled="deviceBusy || !extruderIdle"
-                  @click="activeExtruder !== extruder && selectExtruder(extruder)"
-                >{{ extruderName(extruder) }}</Button>
-              </div>
-              <div class="mt-2 grid grid-cols-2 gap-2">
-                <Button :disabled="deviceBusy || !extruderIdle || !extruderHot" @click="extrude(-10)"><PhArrowUp class="size-4" aria-hidden="true" />{{ t('control.retract') }}</Button>
-                <Button :disabled="deviceBusy || !extruderIdle || !extruderHot" @click="extrude(10)"><PhArrowDown class="size-4" aria-hidden="true" />{{ t('control.extrude') }}</Button>
-              </div>
-              <p v-if="!extruderHot" class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('control.extrudeNeedsHeat') }}</p>
-            </div>
-          </div>
-        </Card>
-
-        <Card v-if="hotendRack">
-          <CardHeader :title="t('control.hotends')" :icon="PhStack">
-            <IconButton
-              :title="t(hotendRack.reading ? 'control.rackReading' : 'control.rackReadAll')"
-              :aria-label="t(hotendRack.reading ? 'control.rackReading' : 'control.rackReadAll')"
-              :disabled="deviceBusy || hotendRack.busy || hotendRack.reading || selectedStatus?.state !== 'idle'"
+      <section v-if="hotendRack" class="mt-5 grid gap-5" :class="{ 'min-[1180px]:grid-cols-[1fr_2fr]': extruderPlacement === 'rack' }">
+        <ExtruderControl
+          v-if="extruderPlacement === 'rack' && selectedStatus" :status="selectedStatus" :busy="deviceBusy" :t="t"
+          @select="selectExtruder" @extrude="extrude"
+        />
+        <Card>
+          <CardHeader :title="t('control.hotends')" :icon="PhRows">
+            <Button
+              :disabled="deviceBusy || !!rackStatus"
               @click="deviceAction({ action: 'rackRead' }, t('control.rackReading'))"
-            ><PhArrowsClockwise class="size-4" :class="hotendRack.reading && 'animate-spin'" aria-hidden="true" /></IconButton>
+            >
+              <PhArrowsClockwise class="size-4" :class="{ 'animate-spin': hotendRack.reading }" aria-hidden="true" />
+              {{ t('control.rackReadAll') }}
+            </Button>
           </CardHeader>
           <div class="space-y-4 px-4 py-5 sm:p-6">
-            <div class="grid grid-cols-3 gap-2" role="group" :aria-label="t('control.hotends')">
-              <Button
-                v-for="[action, position, label] in ([['rackRowA', 'rowA', 'control.rackRowA'], ['rackHome', 'home', 'control.rackHome'], ['rackRowB', 'rowB', 'control.rackRowB']] as const)"
-                :key="action"
-                :variant="hotendRack.position === position ? 'primary' : 'secondary'"
-                :aria-pressed="hotendRack.position === position"
-                :disabled="deviceBusy || hotendRack.busy || selectedStatus?.state !== 'idle'"
-                @click="moveRack(action)"
-              >{{ t(label) }}</Button>
+            <ol class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <li
+                v-for="{ slot, hotend } in rackSlots" :key="slot"
+                class="flex min-h-19 items-center gap-3 rounded-md border px-3 py-2"
+                :class="hotend ? 'border-gray-200 dark:border-white/10' : 'border-dashed border-gray-300 dark:border-white/15'"
+              >
+                <span class="self-start font-mono text-xs font-bold text-gray-500 dark:text-gray-400">{{ slot + 1 }}</span>
+                <HotendDetails v-if="hotend" :hotend="hotend" :t="t" />
+                <span v-else class="text-sm text-gray-500 dark:text-gray-400">{{ t('control.hotendEmpty') }}</span>
+              </li>
+            </ol>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span class="text-sm font-medium text-gray-900 dark:text-white">{{ t('control.rackPosition') }}</span>
+              <DeviceSelector
+                :label="t('control.rackPosition')" :current="hotendRack.position" :options="rackPositions"
+                :disabled="deviceBusy || !!rackStatus" class="w-full sm:w-80" @select="moveRack"
+              />
+              <span v-if="rackStatus" class="text-xs text-gray-500 dark:text-gray-400">{{ rackStatus }}</span>
             </div>
-            <p v-if="hotendRack.busy" class="text-xs text-gray-500 dark:text-gray-400">{{ t('control.rackBusy') }}</p>
-            <ul class="divide-y divide-gray-200 dark:divide-white/10">
-              <li v-for="hotend in rackRows.extruders" :key="`extruder-${hotend.extruder}`" class="flex items-center gap-3 py-2">
-                <span class="w-6 shrink-0 text-center font-mono text-sm font-bold text-gray-900 dark:text-white">{{ t(hotend.extruder === 0 ? 'control.hotendRightShort' : 'control.hotendLeftShort') }}</span>
-                <span class="size-3 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20" :style="{ backgroundColor: filamentColor(hotend.color) }" aria-hidden="true" />
-                <span class="min-w-0 grow">
-                  <span class="block text-sm text-gray-900 dark:text-white">{{ hotendSummary(hotend) }}</span>
-                  <span v-if="hotend.printSeconds !== undefined" class="block text-xs text-gray-500 dark:text-gray-400">{{ t('control.hotendUsed', { duration: formatDuration(hotend.printSeconds) }) }}</span>
-                </span>
-              </li>
-              <li v-for="{ slot, hotend } in rackRows.slots" :key="`slot-${slot}`" class="flex items-center gap-3 py-2">
-                <span class="w-6 shrink-0 text-center font-mono text-sm font-bold text-gray-900 dark:text-white">{{ slot + 1 }}</span>
-                <template v-if="hotend">
-                  <span class="size-3 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20" :style="{ backgroundColor: filamentColor(hotend.color) }" aria-hidden="true" />
-                  <span class="min-w-0 grow">
-                    <span class="block text-sm" :class="hotend.state === 'error' ? 'text-red-700 dark:text-red-400' : 'text-gray-900 dark:text-white'">{{ hotendSummary(hotend) }}</span>
-                    <span v-if="hotend.printSeconds !== undefined" class="block text-xs text-gray-500 dark:text-gray-400">{{ t('control.hotendUsed', { duration: formatDuration(hotend.printSeconds) }) }}</span>
-                  </span>
-                </template>
-                <span v-else class="grow text-sm text-gray-500 dark:text-gray-400">{{ t('control.hotendEmpty') }}</span>
-              </li>
-            </ul>
           </div>
         </Card>
       </section>
