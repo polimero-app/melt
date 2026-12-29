@@ -132,7 +132,7 @@ def screenshot_state(base, printing):
     capabilities = {key: True for key in (
         "status", "temperatureRead", "lightControl", "speedControl", "discovery",
         "cameraStream", "cameraSnapshot", "fileList", "fileDownload", "fileUpload",
-        "fileDelete", "jobStart", "jobPause", "jobResume", "jobCancel",
+        "fileDelete", "jobStart", "jobPause", "jobResume", "jobCancel", "jobSkipObject",
         "emergencyStop", "temperatureWrite", "motionControl", "fanControl",
         "tlsRefresh", "firmwareUpdateCheck", "amsDrying",
     )}
@@ -222,6 +222,9 @@ BRIDGE = r"""
         case 'configured_printers': return fixture.printers;
         case 'registered_drivers': return fixture.drivers;
         case 'get_preferences': return fixture.preferences;
+        case 'update_notification_preferences':
+          fixture.preferences.notifications = args.request;
+          return fixture.preferences.notifications;
         case 'camera_list': return fixture.cameras;
         case 'plug_list': return fixture.plugs;
         case 'plug_observations': return fixture.plugObservations;
@@ -236,7 +239,7 @@ BRIDGE = r"""
         case 'printer_files': return {entries: fixture.printerFiles};
         case 'inspect_printer_print': return {
           sourceFileName: args.request.devicePath.split('/').pop(), sliced: true, issues: [],
-          plates: [{index: 1, gcodePath: 'Metadata/plate_1.gcode', thumbnailPaths: []}]
+          plates: fixture.printPlates
         };
         case 'library_files': return fixture.library;
         case 'library_file_preview': case 'printer_file_preview': {
@@ -375,6 +378,7 @@ def capture(args):
         ("file-library.png", "files", False, "library"),
         ("firmware-software.png", "printers", False, "firmware"),
         ("printer-control-idle.png", "control", False, "idle"),
+        ("print-plate.png", "control", False, "plate"),
         ("printer-control-printing.png", "control", True, "printing"),
         ("printer-control-preparing.png", "control", False, "preparing"),
         ("printer-control-compact.png", "control", False, "compact"),
@@ -443,6 +447,13 @@ def capture(args):
                     expect(cards.get_by_role("button", name="Open control", exact=True)).to_have_count(len(state["printers"]))
                     expect(cards.get_by_role("button", name=re.compile("Firmware"))).to_have_count(0)
                     check_view_navigation(page)
+                if kind == "settings":
+                    expect(page.get_by_text("AMS drying complete", exact=True)).to_be_visible()
+                if kind == "plate":
+                    page.get_by_role("button", name="Print cable-organizer.gcode.3mf", exact=True).click()
+                    expect(page.locator('[name="print-plate"]')).to_have_value("1")
+                    expect(page.locator('[name="print-plate"] option:checked')).to_contain_text("Cable guides")
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('printer_job_action')")
                 if kind == "firmware":
                     page.get_by_role("button", name="Printer actions", exact=True).first.click()
                     expect(page.get_by_role("menuitem", name="Firmware", exact=True)).to_have_count(1)
@@ -532,19 +543,27 @@ def capture(args):
                 # The failed job's own fault banner is the one alert that belongs in a capture.
                 if kind != "failed-job" and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
-                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target"):
+                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "plate"):
                     # Modals fade/slide in; capture only once settled.
                     page.wait_for_function("""() => Array.from(document.querySelectorAll('[id^="headlessui-dialog-panel-"]')).some(e => {
                         const r = e.getBoundingClientRect();
                         return r.width > 0 && r.right <= innerWidth + .5 && getComputedStyle(e).opacity === '1';
                     })""")
-                page.screenshot(path=str(output / filename), full_page=True, animations="disabled")
+                # The plate selector opens over the scrolled printer file list.
+                # Preserve its fixed header and backdrop at the actual viewport.
+                page.screenshot(path=str(output / filename), full_page=kind != "plate", animations="disabled")
                 with Image.open(output / filename) as png:
                     size = list(png.size)
                 playback = page.get_by_text(re.compile(r"LIVE · (H\.264|MJPEG)$")).all_text_contents()
                 captures.append({"file": filename, "view": kind, "size": size, "sha256": hashlib.sha256((output / filename).read_bytes()).hexdigest(), "playback": playback})
                 print(f"Captured {filename}: {size[0]}×{size[1]}" + (f" ({', '.join(playback)})" if playback else ""), flush=True)
                 assert not page.evaluate("window.__SCREENSHOT_DEVICE_ACTIONS__")
+                if kind == "settings":
+                    drying = page.get_by_role("checkbox", name="AMS drying complete", exact=True)
+                    expect(drying).not_to_be_checked()
+                    drying.click()
+                    expect(drying).to_be_checked()
+                    assert page.evaluate("window.__SCREENSHOT_COMMANDS__.includes('update_notification_preferences')")
                 if kind == "idle":
                     page.get_by_role("button", name="Row B", exact=True).click()
                     dialog = page.get_by_role("alertdialog")

@@ -204,7 +204,7 @@ export type KeychainProbe = {
   reason?: 'accessCodeMissing' | 'keychainUnavailable'
 }
 
-export type NotificationEvent = { kind: 'completion' | 'failure' | 'disconnection'; printer: string }
+export type NotificationEvent = { kind: 'completion' | 'dryingCompletion' | 'failure' | 'disconnection'; printer: string }
 
 export type TransferProgress = { transferId: string; bytesTransferred: number; totalBytes?: number; complete: boolean }
 
@@ -296,7 +296,7 @@ export interface MaterialSystemView {
 }
 
 export type NotificationSetting = {
-  id: 'completion' | 'failure' | 'disconnection'
+  id: 'completion' | 'dryingCompletion' | 'failure' | 'disconnection'
   label: MessageKey
   description: MessageKey
   enabled: boolean

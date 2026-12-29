@@ -1,6 +1,6 @@
 # Bambu compatibility and qualification
 
-Last-updated: 2026-12-14
+Last-updated: 2026-12-29
 
 Undocumented behavior and physical-printer captures follow the
 [protocol evidence policy](bambu-protocol-evidence.md). Live observations and
@@ -161,6 +161,13 @@ sequence namespace. Locally generated sequence IDs remain positive and within
 the signed 32-bit range, including after wrap, to avoid exposing future
 AMS-facing commands to known unsafe oversized identifiers.
 
+Print start requires a correlated acknowledgement and `RUNNING` or
+`PRINTING`. `PREPARE` and `SLICING` keep the printer busy while Melt watches
+for a refusal. A return to `FAILED`, `IDLE` or `FINISH` during preparation
+ends the wait. Only status refreshes are retried. The CLI's `skip-object`
+command sends `skip_objects` with one numeric ID in `obj_list` and waits
+for both the acknowledgement and the ID in `s_obj`.
+
 Detailed status also preserves every nonzero HMS tuple with its raw
 `AAAA-BBBB-SSSS-CCCC` identifier, firmware severity, normalized description,
 and alert disposition. Error and warning events remain printer alerts; unknown
@@ -211,6 +218,12 @@ label rather than an invented operation; idle sentinels -1 and 255 are
 omitted.
 
 ## Temperature, fan, and light inventory
+
+For an identified H3C or P3C, a unique mounted tool in
+`device.nozzle.info` with live ID 0 and a valid rack address supplies the
+current and target temperatures. Without that evidence Melt falls back to
+the extruder or flat telemetry. A parked tool can keep reporting its own
+cooldown through the extruder after a swap.
 
 Detailed status exposes a `controls` inventory alongside the legacy portable
 `temperatures`, `fans`, and `lights` fields. Inventory keys are stable command
@@ -369,8 +382,8 @@ quantity for it. A unit that does not report `info` keeps its values.
 
 Reports carry no unit type string. `kind` is derived from the same `info`
 bits using Bambu Studio's product names: `AMS` (1), `AMS Lite` (2 and 5),
-`AMS 2 Pro` (3) and `AMS HT` (4). Any other or unreported type is left
-unnamed; external holders keep `external`.
+`AMS 2 Pro` (3) and `AMS HT` (4), plus `AMS 3H` (6) and `AMS 3P` (7).
+Other or unreported types stay unnamed. External holders keep `external`.
 
 The source-derived P2S fixture identifies OTA `01.01.00.00` and is provisional
 evidence, not a new physical-printer qualification.
@@ -391,9 +404,10 @@ only filaments 1 and 3 of 3; a requirement's `index` is that number minus one.
 `filament_maps` has one entry per project filament and gives
 `projectFilamentCount`, capped at Bambu Studio's limit of 32. Malformed XML, or
 a filament whose `id` is missing, repeated or outside 1–32, rejects the package
-as invalid metadata. The plate name lives in another member
-(`Metadata/model_settings.config`) and is not read, and no nozzle assignment
-is taken from the package. This is source-derived evidence; OrcaSlicer output
+as invalid metadata. An optional `plater_name` in `Metadata/model_settings.config`
+is matched by `plater_id`. Unusable labels leave numbered plates intact.
+Preflight lists object names and numeric `identify_id` values from slice
+metadata. No nozzle assignment is taken from the package. This is source-derived evidence; OrcaSlicer output
 has not been compared.
 
 ## Physical AMS presence and print preflight
@@ -410,9 +424,15 @@ slots 0–6 at bit 37, whatever the unit id, and their canonical tray indices
 are the same numbers. External holders have no internal occupancy bit.
 
 The rack AMS ranges are source-derived from Bambu Studio revision
-`2273faba1db5df289d62bb06884547c632bb9768`. Only tray numbering, occupancy and
-the active path are decoded: per-zone readings, drying, the hotend rack and
-its external inputs 247–253 are not modelled. Slots outside those ranges, and
+`2273faba1db5df289d62bb06884547c632bb9768`. For incremental updates to an identified rack, a
+partial tray list replaces the named slots and preserves their siblings.
+Empty lists clear inventory. A full report replaces the entire baseline.
+
+On a single identified rack a loaded bypass input 247–253 can supply
+monitoring data for slot `255 - input` when that slot has no physical
+spool. The overlay exposes `virtualSlotId` and is excluded from automatic
+filament assignment. Inputs 254 and 255 retain their ordinary meaning.
+Per-zone readings and drying remain outside this mapping. Slots outside those ranges, and
 a unit numbered 32 or above that reports no type, stay unknown rather than
 taking an AMS HT index.
 
@@ -558,6 +578,15 @@ the firmware rejects an empty type.
 Temperature bounds are 45–65 °C for units 0–3 and 45–85 °C for units 128–135;
 duration is 1–24 h. Humidity-target mode, tray rotation, and scheduled drying
 are not implemented.
+
+## Storage preflight
+
+Uploads respect destination-specific free space and write flags from
+the tunnel. Recent `device.cam.tl_external_total_kb` and
+`tl_external_free_kb` counters can supply missing capacity in KiB.
+A `device.storage` list must identify USB when present. Older reports
+use the storage bits in `home_flag`. Inconsistent or unavailable counts
+leave free space unknown. External counters never apply to eMMC.
 
 ## Port 6000 transport
 

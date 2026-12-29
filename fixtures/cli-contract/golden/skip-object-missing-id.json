@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "data": null,
+  "error": {
+    "code": "config_error",
+    "message": "jobs skip-object requires a printer and one object ID or Klipper name",
+    "details": {}
+  },
+  "meta": {
+    "command": "jobs skip-object"
+  }
+}

@@ -192,6 +192,12 @@ const LEAF_COMMANDS: &[LeafCommand] = &[
         flags: "  -h, --help                    help for resume\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
     },
     LeafCommand {
+        path: &["jobs", "skip-object"],
+        short: "Skip one object in the current print",
+        args: "<printer> <object> [flags]",
+        flags: "  -h, --help                    help for skip-object\n      --insecure                skip TLS fingerprint verification for this invocation\n      --protocol-trace string   write protocol diagnostics to this file (JSON Lines)\n      --timeout string          override the profile connection timeout (e.g. 10s)\n      --yes                     skip interactive confirmation",
+    },
+    LeafCommand {
         path: &["jobs", "start"],
         short: "Start a print job from a file on printer storage",
         args: "<printer> <device-path> [flags]",
@@ -451,6 +457,7 @@ const COMMAND_GROUPS: &[CommandGroup] = &[
                 "Inspect and validate a local sliced 3MF package",
             ),
             ("resume", "Resume a paused print job"),
+            ("skip-object", "Skip one object in the current print"),
             ("start", "Start a print job from a file on printer storage"),
         ],
     },
@@ -702,7 +709,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         }
         [jobs, action, rest @ ..]
             if jobs.as_str() == "jobs"
-                && matches!(action.as_str(), "start" | "pause" | "resume" | "cancel") =>
+                && matches!(
+                    action.as_str(),
+                    "start" | "pause" | "resume" | "cancel" | "skip-object"
+                ) =>
         {
             job_action(invocation.format, action, rest, out, err)
         }
@@ -4278,6 +4288,17 @@ fn jobs_preflight(
                 sanitize(&human.names.remote_filename)
             )?;
             writeln!(out, "Plate: {}", human.selected_plate.index)?;
+            if let Some(name) = &human.selected_plate.name {
+                writeln!(out, "Plate name: {}", sanitize(name))?;
+            }
+            for object in &human.selected_plate.objects {
+                writeln!(
+                    out,
+                    "Object {}: {}",
+                    object.identify_id,
+                    sanitize(object.name.as_deref().unwrap_or("unnamed"))
+                )?;
+            }
             writeln!(
                 out,
                 "G-code: {}",
@@ -4323,7 +4344,33 @@ fn job_action(
         }
     };
     let command = format!("jobs {action}");
+    let object = match (action, positionals.as_slice()) {
+        ("skip-object", [_, object])
+            if !object.is_empty()
+                && object.len() <= 255
+                && object
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                && !options.enabled("skip-leveling")
+                && options.value("plate").is_none() =>
+        {
+            Some(object.as_str())
+        }
+        ("skip-object", _) => {
+            return write_error(
+                &command,
+                format,
+                AppError::usage(
+                    "jobs skip-object requires a printer and one object ID or Klipper name",
+                ),
+                out,
+                err,
+            );
+        }
+        _ => None,
+    };
     let (name, requested_path) = match (action, positionals.as_slice()) {
+        ("skip-object", [name, _]) => (name.as_str(), None),
         ("start", [name, path]) => (name.as_str(), Some(path.as_str())),
         ("start", _) => {
             return write_error(
@@ -4361,12 +4408,24 @@ fn job_action(
         "pause" => drivers::Operation::JobPause,
         "resume" => drivers::Operation::JobResume,
         "cancel" => drivers::Operation::JobCancel,
+        "skip-object" => drivers::Operation::JobSkipObject,
         _ => unreachable!("job action is matched by dispatch"),
     };
     let printer = match resolve_printer(name, connection, operation) {
         Ok(printer) => printer,
         Err(error) => return write_error(&command, format, error, out, err),
     };
+    if printer.driver_kind == drivers::Driver::BambuLan
+        && object.is_some_and(|id| id.parse::<u32>().is_err())
+    {
+        return write_error(
+            &command,
+            format,
+            AppError::usage("Bambu object ID must be an unsigned integer from the sliced plate"),
+            out,
+            err,
+        );
+    }
     if action == "start"
         && printer.driver_kind == drivers::Driver::Moonraker
         && (options.value("plate").is_some() || options.enabled("skip-leveling"))
@@ -4417,7 +4476,7 @@ fn job_action(
         "start" => &READY_FOR_WORK[..],
         "pause" => &[melt_core::moonraker::PrinterState::Printing][..],
         "resume" => &[melt_core::moonraker::PrinterState::Paused][..],
-        "cancel" => &[
+        "cancel" | "skip-object" => &[
             melt_core::moonraker::PrinterState::Printing,
             melt_core::moonraker::PrinterState::Paused,
         ][..],
@@ -4429,10 +4488,16 @@ fn job_action(
     if let Err(code) = require_confirmation(
         &command,
         options.enabled("yes"),
-        &format!(
-            "{} the active print on {}? Type 'yes' to continue: ",
-            action, printer.name
-        ),
+        &match object {
+            Some(id) => format!(
+                "Skip object {id} for the rest of the print on {}? Type 'yes' to continue: ",
+                printer.name
+            ),
+            None => format!(
+                "{} the active print on {}? Type 'yes' to continue: ",
+                action, printer.name
+            ),
+        },
         format,
         out,
         err,
@@ -4449,6 +4514,12 @@ fn job_action(
                 .expect("jobs start always has a device path")
                 .0,
             start_options,
+        ),
+        "skip-object" => drivers::job_skip_object(
+            &printer.driver,
+            printer.access_code.as_deref(),
+            printer.tls_fingerprint.as_deref(),
+            object.expect("skip-object has an identifier"),
         ),
         "pause" => drivers::job_pause(
             &printer.driver,
@@ -4475,6 +4546,7 @@ fn job_action(
                 profile: printer.name,
                 driver: printer.driver_kind.name(),
                 action: action.to_owned(),
+                object: object.map(str::to_owned),
                 state: result.state,
                 device_path: device_path.map(|(_, device_path)| device_path),
                 warnings: Vec::new(),
@@ -4490,6 +4562,8 @@ fn job_action(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct JobActionData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object: Option<String>,
     profile: String,
     driver: &'static str,
     action: String,
@@ -5197,6 +5271,18 @@ fn driver_error(error: DriverError) -> AppError {
                 message: "conflicting live authorization evidence blocks this mutation; refresh status and run `melt printer capabilities <name>` before retrying".into(),
             }
         }
+        DriverError::Bambu(reason @ (melt_core::bambu::TransportError::StartUnconfirmed
+            | melt_core::bambu::TransportError::StartAborted
+            | melt_core::bambu::TransportError::ReadOnlyStorage
+            | melt_core::bambu::TransportError::InsufficientStorage)) => AppError {
+                exit_code: 4,
+                code: match reason {
+                    melt_core::bambu::TransportError::StartUnconfirmed => "timeout",
+                    melt_core::bambu::TransportError::StartAborted => "command_rejected",
+                    _ => "storage_unavailable",
+                },
+                message: reason.to_string(),
+            },
         DriverError::Bambu(melt_core::bambu::TransportError::Timeout) => AppError {
             exit_code: 4,
             code: "timeout",

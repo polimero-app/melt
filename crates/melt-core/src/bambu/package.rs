@@ -19,6 +19,7 @@ const MAX_PACKAGE_SIZE: u64 = 1 << 30;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_EXPANDED_SIZE: u64 = 4 << 30;
 const MAX_METADATA_SIZE: u64 = 8 << 20;
+const MODEL_SETTINGS_PATH: &str = "Metadata/model_settings.config";
 const SLICE_INFO_PATH: &str = "Metadata/slice_info.config";
 /// Bambu Studio's `MAX_PHYSICAL_FILAMENT_COUNT`.
 pub(super) const MAX_PROJECT_FILAMENTS: u32 = 32;
@@ -57,7 +58,17 @@ pub struct FilamentRequirement {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlateObject {
+    pub identify_id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlateManifest {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<PlateObject>,
     pub index: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -148,6 +159,7 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
     let mut expanded = 0_u64;
     let mut plate_paths: BTreeMap<u32, PlateManifest> = BTreeMap::new();
     let mut slice_info = None;
+    let mut model_settings = None;
 
     for index in 0..archive.len() {
         let entry = archive
@@ -164,6 +176,9 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
             .ok_or(PackageError::ArchiveLimit)?;
         if name.starts_with("Metadata/") {
             metadata_entries.insert(name.clone(), entry.size());
+        }
+        if name == MODEL_SETTINGS_PATH {
+            model_settings = Some(index);
         }
         if name == SLICE_INFO_PATH {
             slice_info = Some(index);
@@ -184,6 +199,18 @@ pub fn inspect_print_package(path: &Path) -> Result<PrintPackage, PackageError> 
     if let Some(index) = slice_info {
         let xml = read_metadata_entry(&mut archive, index)?;
         apply_slice_info(&mut plate_paths, &xml)?;
+    }
+
+    // Optional labels must never make a valid slice unprintable.
+    if let Some(index) = model_settings
+        && let Ok(xml) = read_metadata_entry(&mut archive, index)
+        && let Ok(names) = plate_names(&xml)
+    {
+        for (index, name) in names {
+            if let Some(plate) = plate_paths.get_mut(&index) {
+                plate.name = Some(name);
+            }
+        }
     }
 
     let mut plates = plate_paths
@@ -246,6 +273,46 @@ fn read_metadata_entry(
     Ok(bytes)
 }
 
+fn plate_names(xml: &[u8]) -> Result<BTreeMap<u32, String>, PackageError> {
+    let mut reader = Reader::from_reader(xml);
+    let mut names = BTreeMap::new();
+    let mut block = None;
+    loop {
+        match reader
+            .read_event()
+            .map_err(|_| PackageError::InvalidMetadata)?
+        {
+            Event::Start(tag) if tag.local_name().as_ref() == "plate" => block = Some((None, None)),
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == "metadata" => {
+                let Some((id, name)) = &mut block else {
+                    continue;
+                };
+                match attribute(&tag, "key")?.as_deref() {
+                    Some("plater_id") => {
+                        *id = attribute(&tag, "value")?.and_then(|value| value.parse::<u32>().ok())
+                    }
+                    Some("plater_name") => {
+                        *name = attribute(&tag, "value")?.filter(|value| {
+                            value.len() <= 256 && !value.chars().any(char::is_control)
+                        })
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(tag) if tag.local_name().as_ref() == "plate" => {
+                if let Some((Some(id), Some(name))) = block.take()
+                    && names.insert(id, name).is_some()
+                {
+                    return Err(PackageError::InvalidMetadata);
+                }
+            }
+            Event::Eof if block.is_none() => return Ok(names),
+            Event::Eof => return Err(PackageError::InvalidMetadata),
+            _ => {}
+        }
+    }
+}
+
 /// Reads the per-plate slicing results Bambu Studio writes to
 /// `Metadata/slice_info.config`: one `<plate>` per sliced plate, holding
 /// `<metadata key value>` pairs and one `<filament>` per filament it uses.
@@ -288,6 +355,17 @@ fn apply_slice_info(
                             _ => {}
                         }
                     }
+                    "object" => {
+                        if attribute(&tag, "skipped")?.as_deref() != Some("true")
+                            && let Some(identify_id) = attribute(&tag, "identify_id")?
+                                .and_then(|id| id.parse::<u32>().ok())
+                        {
+                            plate.objects.push(PlateObject {
+                                identify_id,
+                                name: attribute(&tag, "name")?,
+                            });
+                        }
+                    }
                     "filament" => {
                         // The file numbers filaments from 1 and lists only the used ones.
                         let position = attribute(&tag, "id")?
@@ -320,6 +398,7 @@ fn apply_slice_info(
                     plate.estimated_grams = sliced.estimated_grams;
                     plate.project_filament_count = sliced.project_filament_count;
                     plate.filaments = sliced.filaments;
+                    plate.objects = sliced.objects;
                 }
             }
             Event::Eof => return Ok(()),
@@ -398,6 +477,28 @@ mod tests {
   </plate>
 </config>
 "##;
+
+    #[test]
+    fn optional_labels_match_plate_ids_and_objects_keep_slicer_ids() {
+        let labels=br#"<config><plate><metadata key="plater_name" value=" Bracket &amp; clip "/><metadata key="plater_id" value="2"/></plate></config>"#;
+        let file = package(&[
+            ("Metadata/plate_1.gcode", b"G28"),
+            ("Metadata/plate_2.gcode", b"G28"),
+            (SLICE_INFO_PATH, SLICE_INFO),
+            (MODEL_SETTINGS_PATH, labels),
+        ]);
+        let package_info = inspect_print_package(file.path()).unwrap();
+        let plates = package_info.plates;
+        assert_eq!(plates[0].name, None);
+        assert_eq!(plates[1].name.as_deref(), Some("Bracket & clip"));
+        assert_eq!(plates[0].objects[0].identify_id, 7);
+        assert_eq!(plates[0].objects[0].name.as_deref(), Some("Bracket & clip"));
+        let broken = package(&[
+            ("Metadata/plate_1.gcode", b"G28"),
+            (MODEL_SETTINGS_PATH, b"<plate></oops>"),
+        ]);
+        assert!(inspect_print_package(broken.path()).unwrap().is_printable());
+    }
 
     #[test]
     fn inspects_sliced_multiplate_package() {

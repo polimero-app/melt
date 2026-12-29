@@ -1,6 +1,6 @@
 # Melt
 
-Last-updated: 2026-10-23
+Last-updated: 2026-12-29
 
 <https://melt.polimero.app>
 
@@ -36,7 +36,7 @@ Affero General Public License v3.0 only (`AGPL-3.0-only`). See
   files, preview [40 local model/project formats](docs/model-previews.md), inspect sliced 3MF packages, reconcile
   filament/nozzle assignments, select a plate, and start a print only after
   preflight and confirmation.
-- **Printer control** — pause, resume, or cancel jobs; set safe temperature,
+- **Printer control** — pause, resume, cancel jobs, or skip individual objects from the CLI; set safe temperature,
   fan, light, and speed targets; start or stop AMS filament drying on printers
   whose firmware allows remote drying; home or jog axes; select the Bambu
   extruder, extrude or retract filament, switch air-duct mode and filter, move
@@ -90,7 +90,7 @@ The command groups cover:
 - `firmware check`;
 - `camera add|edit|list|remove|link|unlink|select|snapshot|stream` (IP cameras: see [docs/ip-cameras.md](docs/ip-cameras.md));
 - `files roots|list|download|upload|delete`;
-- `jobs preflight|start|pause|resume|cancel`;
+- `jobs preflight|start|pause|resume|cancel|skip-object`;
 - `temperature set`, `motion home|jog`, `fans set`, `lights set`,
   `ams dry start|stop`, and `speed set`;
 - `emergency-stop` and `version`.
@@ -132,7 +132,7 @@ and profile creation do not use the control confirmation prompt. See the
 ## Screenshots
 
 See [`docs/screenshots.md`](docs/screenshots.md) for a tour of the desktop
-application's current views. Nine fresh sample-data captures include Cameras,
+application's current views. Eighteen sample-data captures include Cameras,
 camera settings, native H.264 playback, idle/printing controls and the file
 preview dialog. `make screenshots` rebuilds the UI and reproduces the gallery;
 see the guide for its additional capture dependencies.

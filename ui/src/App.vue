@@ -143,6 +143,7 @@ const toasts = computed(() => [
 
 const defaultNotifications: NotificationSetting[] = [
   { id: 'completion', label: 'settingsView.notifyComplete', description: 'settingsView.notifyCompleteDescription', enabled: true },
+  { id: 'dryingCompletion', label: 'settingsView.notifyDrying', description: 'settingsView.notifyDryingDescription', enabled: false },
   { id: 'failure', label: 'settingsView.notifyFailure', description: 'settingsView.notifyFailureDescription', enabled: true },
   { id: 'disconnection', label: 'settingsView.notifyDisconnected', description: 'settingsView.notifyDisconnectedDescription', enabled: true },
 ]
@@ -492,10 +493,11 @@ onMounted(() => {
   void listen<NotificationEvent>('printer-notification', (event) => {
     const labels: Record<NotificationEvent['kind'], MessageKey> = {
       completion: 'settingsView.notifyComplete',
+      dryingCompletion: 'settingsView.notifyDrying',
       failure: 'settingsView.notifyFailure',
       disconnection: 'settingsView.notifyDisconnected',
     }
-    showToast(`${event.payload.printer}: ${t(labels[event.payload.kind])}`, event.payload.kind === 'completion' ? 'success' : 'error')
+    showToast(`${event.payload.printer}: ${t(labels[event.payload.kind])}`, ['completion', 'dryingCompletion'].includes(event.payload.kind) ? 'success' : 'error')
   }).then((unlisten) => {
     notificationUnlisten = unlisten
   })

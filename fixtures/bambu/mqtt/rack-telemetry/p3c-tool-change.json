@@ -1,0 +1,14 @@
+{
+  "print": {
+    "gcode_state": "RUNNING",
+    "device": {
+      "extruder": {"state": 1, "info": [{"id": 0, "temp": 5243061}]},
+      "nozzle": {
+        "info": [
+          {"addr_id": 1, "id": 17, "temp": 5243061},
+          {"addr_id": 6, "id": 0, "temp": 14418138}
+        ]
+      }
+    }
+  }
+}

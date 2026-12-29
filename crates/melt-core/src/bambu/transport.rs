@@ -92,6 +92,14 @@ pub enum Error {
     Authentication,
     #[error("Bambu printer operation timed out")]
     Timeout,
+    #[error("Print start could not be confirmed. Check the printer before trying again.")]
+    StartUnconfirmed,
+    #[error("The printer stopped preparing the job before printing began.")]
+    StartAborted,
+    #[error("The destination storage is read-only.")]
+    ReadOnlyStorage,
+    #[error("The destination has insufficient free space for this file.")]
+    InsufficientStorage,
     #[error("invalid response from Bambu printer")]
     InvalidResponse,
     #[error("Bambu printer rejected the command")]
@@ -718,9 +726,7 @@ impl Client {
         }
         let tunnel_storage = self.storage_transport() == super::StorageTransport::Tunnel6000;
         let payload = job_start_payload(storage, &path, tunnel_storage, options)?;
-        let report = self.exchange(access_code, fingerprint, payload, |report| {
-            report_state_is(report, &[PrinterState::Printing])
-        })?;
+        let report = self.exchange(access_code, fingerprint, payload, print_started)?;
         Ok(JobResult {
             state: self.parse_status(&report)?.state,
         })
@@ -812,13 +818,13 @@ impl Client {
             Some(uploaded),
             None,
         ));
-        let result = self.job_start(access_code, fingerprint, &destination, options)?;
         on_stage(stage_event(
             PrintStage::AwaitPrintStart,
             Some(95),
             Some(uploaded),
             None,
         ));
+        let result = self.job_start(access_code, fingerprint, &destination, options)?;
         on_stage(stage_event(
             PrintStage::Finished,
             Some(100),
@@ -826,6 +832,46 @@ impl Client {
             None,
         ));
         Ok(result)
+    }
+
+    /// Skip one sliced object's identify_id. An ACK alone cannot confirm the
+    /// change: firmware publishes the effective list in print.s_obj.
+    pub fn job_skip_object(
+        &self,
+        access_code: Option<&str>,
+        fingerprint: Option<&str>,
+        id: u32,
+    ) -> Result<JobResult, Error> {
+        let report = self.exchange(
+            access_code,
+            fingerprint,
+            pushall_payload(next_sequence()),
+            is_full_report,
+        )?;
+        self.observe_runtime_status(&report);
+        self.authorize_mutation(access_code, fingerprint, MutationClass::PrintControl)?;
+        let current: Value = serde_json::from_slice(&report).map_err(|_| Error::InvalidResponse)?;
+        if !matches!(
+            reported_job_state(&current),
+            Some("RUNNING" | "PRINTING" | "PAUSE" | "PAUSED")
+        ) {
+            return Err(Error::Unsupported(
+                "skipping objects outside an active print",
+            ));
+        }
+        let state = self.parse_status_value(&current)?.state;
+        if !object_skipped(&current, id) {
+            let payload = json!({"print": {
+                "command": "skip_objects",
+                "sequence_id": next_sequence_id(),
+                "obj_list": [id]
+            }})
+            .to_string();
+            self.exchange(access_code, fingerprint, payload, |report| {
+                object_skipped(report, id)
+            })?;
+        }
+        Ok(JobResult { state })
     }
 
     pub fn job_pause(
@@ -1265,18 +1311,45 @@ impl Client {
         })
     }
 
+    // A recent full report gathered during authorization is enough. Do not
+    // introduce an MQTT dependency on an otherwise working FTPS upload.
+    fn external_storage(&self) -> Option<ExternalStorage> {
+        let cached = self.mqtt.try_lock().ok()?;
+        let source = cached
+            .as_ref()?
+            .mqtt
+            .status_sources
+            .get(&StatusTransport::Lan)?;
+        if source.full_observed_at?.elapsed() > self.profile.timeout() {
+            return None;
+        }
+        external_storage(source.document.get("print")?.as_object()?)
+    }
+
     pub fn file_roots(
         &self,
         access_code: Option<&str>,
         fingerprint: Option<&str>,
     ) -> Result<Vec<FileRoot>, Error> {
         let transport = self.ensure_storage_transport(access_code, fingerprint)?;
-        if transport == super::StorageTransport::Tunnel6000 {
-            return tunnel::Connection::open(&self.profile, access_code, fingerprint)?.roots();
+        let mut result = if transport == super::StorageTransport::Tunnel6000 {
+            tunnel::Connection::open(&self.profile, access_code, fingerprint)?.roots()?
+        } else {
+            let mut ftp = FtpsConnection::open(&self.profile, access_code, fingerprint)?;
+            let roots = ftp.storage_roots()?;
+            ftp.quit();
+            roots
+        };
+        if result
+            .iter()
+            .any(|root| matches!(root.name, "udisk" | "sdcard") && root.free_bytes.is_none())
+            && self.external_storage().is_none()
+        {
+            let _ = self.status(access_code, fingerprint);
         }
-        let mut ftp = FtpsConnection::open(&self.profile, access_code, fingerprint)?;
-        let result = ftp.storage_roots()?;
-        ftp.quit();
+        if let Some(hint) = self.external_storage() {
+            hint.augment(&mut result);
+        }
         Ok(result)
     }
 
@@ -1429,6 +1502,13 @@ impl Client {
         let _transfer = self.lock_storage_until(deadline_after(self.profile.timeout())?)?;
         if transport == super::StorageTransport::Tunnel6000 {
             let mut connection = tunnel::Connection::open(&self.profile, access_code, fingerprint)?;
+            let mut roots = connection.roots()?;
+            if let Some(hint) = self.external_storage() {
+                hint.augment(&mut roots);
+            }
+            if let Some(root) = roots.iter().find(|root| root.name == storage) {
+                validate_storage(root.writable, root.free_bytes, metadata.len())?;
+            }
             if !overwrite {
                 let exists = connection
                     .list(storage, "/")?
@@ -1442,8 +1522,13 @@ impl Client {
             return connection.upload(storage, source, path.trim_start_matches('/'));
         }
         let mut ftp = FtpsConnection::open(&self.profile, access_code, fingerprint)?;
-        let (_, path) = ftp.resolve_path(storage, &path)?;
+        let (mount, path) = ftp.resolve_path(storage, &path)?;
         let result = (|| {
+            if let Some(hint) = self.external_storage()
+                && hint.matches(mount)
+            {
+                validate_storage(!hint.read_only, hint.free, metadata.len())?;
+            }
             if !overwrite && ftp.file_exists(&path)? {
                 return Err(Error::FileAlreadyExists);
             }
@@ -2081,8 +2166,17 @@ impl MqttConnection {
     ) -> Result<Vec<u8>, Error> {
         let correlation = command_correlation(command.as_bytes());
         let is_status_poll = is_pushall_payload(command.as_bytes());
-        if is_status_poll {
+        let starting = correlation.as_ref().is_some_and(|c| {
+            c.section == "print" && matches!(c.command.as_str(), "project_file" | "gcode_file")
+        });
+        let skipping = correlation
+            .as_ref()
+            .is_some_and(|c| c.section == "print" && c.command == "skip_objects");
+        if is_status_poll || starting || skipping {
             self.drain_stale_packets()?;
+        }
+        let mut preparing = false;
+        if is_status_poll {
             self.last_pushall_at = Some(Instant::now());
         }
         let mut acknowledged = is_status_poll;
@@ -2119,6 +2213,29 @@ impl MqttConnection {
                         // is not an acknowledgement of `pushing.pushall`.
                         return Ok(report);
                     }
+                    if skipping
+                        && status_report_kind(&value).is_some()
+                        && matches!(
+                            reported_job_state(&value),
+                            Some("FAILED" | "IDLE" | "FINISH" | "PREPARE" | "SLICING")
+                        )
+                    {
+                        return Err(Error::CommandRejected);
+                    }
+                    if starting && status_report_kind(&value).is_some() {
+                        match reported_job_state(&value) {
+                            Some("PREPARE" | "SLICING") => {
+                                preparing = true;
+                                pending_status = None;
+                            }
+                            Some("FAILED" | "IDLE" | "FINISH")
+                                if preparing || pending_status.is_some() =>
+                            {
+                                return Err(Error::StartAborted);
+                            }
+                            _ => {}
+                        }
+                    }
                     if !is_status_poll && predicate(&value) {
                         pending_status = Some((report, value));
                     }
@@ -2128,6 +2245,9 @@ impl MqttConnection {
                     }
                 }
                 Some(_) => {}
+                None if Instant::now() >= self.deadline && starting => {
+                    return Err(Error::StartUnconfirmed);
+                }
                 None if Instant::now() >= self.deadline => return Err(Error::Timeout),
                 None => {
                     self.publish(&refresh)?;
@@ -3099,15 +3219,79 @@ fn observed_range(value: Option<&Value>, fallback: Option<[i32; 2]>) -> Option<[
     }
 }
 
+// AMS 3H/3P deltas can carry just one rack tray. Keep the unit's type and
+// untouched slots, replacing a reported tray in full so removal drops old
+// material. Never carry this inventory across a full report or an empty list.
+fn merge_rack_delta(base: &mut Value, delta: &Value) -> bool {
+    let (Some(units), Some(changes)) = (base.as_array(), delta.as_array()) else {
+        return false;
+    };
+    if changes.is_empty()
+        || changes.len() > units.len()
+        || units.len() > 256
+        || !units
+            .iter()
+            .any(|unit| matches!(ams_type(unit), Some(6 | 7)))
+    {
+        return false;
+    }
+    let mut merged = units.clone();
+    for change in changes {
+        let Some(id) = integer(change.get("id")) else {
+            return false;
+        };
+        let Some(unit) = merged.iter_mut().find(|u| integer(u.get("id")) == Some(id)) else {
+            return false;
+        };
+        if !matches!(ams_type(unit), Some(6 | 7))
+            || (change.get("info").is_some() && ams_type(change) != ams_type(unit))
+        {
+            return false;
+        }
+        let mut patch = change.clone();
+        if let (Some(old), Some(new)) = (
+            unit.get("tray").and_then(Value::as_array),
+            change.get("tray").and_then(Value::as_array),
+        ) && !new.is_empty()
+            && old.len() <= 9
+            && new.len() < old.len()
+        {
+            let mut trays = old.clone();
+            for tray in new {
+                let Some(slot) = integer(tray.get("id")) else {
+                    return false;
+                };
+                let Some(previous) = trays
+                    .iter_mut()
+                    .find(|t| integer(t.get("id")) == Some(slot))
+                else {
+                    return false;
+                };
+                *previous = tray.clone();
+            }
+            patch["tray"] = Value::Array(trays);
+        }
+        merge_status_delta(unit, &patch);
+    }
+    *base = Value::Array(merged);
+    true
+}
+
 /// Mirrors Bambu Studio's `json_diff::diff2all`: omitted object keys retain
 /// their baseline values, nested objects merge recursively, and present
-/// scalars/arrays/nulls replace the previous value.
+/// scalars/arrays/nulls replace the previous value except for rack AMS deltas.
 fn merge_status_delta(base: &mut Value, delta: &Value) {
     let (Some(base), Some(delta)) = (base.as_object_mut(), delta.as_object()) else {
         *base = delta.clone();
         return;
     };
     for (key, value) in delta {
+        if key == "ams"
+            && let Some(previous) = base.get_mut(key)
+            && merge_rack_delta(previous, value)
+        {
+            continue;
+        }
         match base.get_mut(key) {
             Some(previous) if previous.is_object() && value.is_object() => {
                 merge_status_delta(previous, value);
@@ -3117,6 +3301,32 @@ fn merge_status_delta(base: &mut Value, delta: &Value) {
             }
         }
     }
+}
+
+fn reported_job_state(report: &Value) -> Option<&str> {
+    let print = report.get("print")?;
+    print
+        .get("job")
+        .and_then(|job| job.get("job_state"))
+        .and_then(Value::as_str)
+        .or_else(|| print.get("gcode_state").and_then(Value::as_str))
+}
+
+// Preparation is busy for controls, but firmware can still refuse the file.
+fn print_started(report: &Value) -> bool {
+    status_report_kind(report).is_some()
+        && matches!(reported_job_state(report), Some("PRINTING" | "RUNNING"))
+}
+
+fn object_skipped(report: &Value, id: u32) -> bool {
+    status_report_kind(report).is_some()
+        && report
+            .pointer("/print/s_obj")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| {
+                ids.iter()
+                    .any(|value| integer(Some(value)) == Some(i64::from(id)))
+            })
 }
 
 fn report_state_is(report: &Value, states: &[PrinterState]) -> bool {
@@ -3200,11 +3410,7 @@ fn parse_status_value_with_capabilities(
         .get("print")
         .and_then(Value::as_object)
         .ok_or(Error::InvalidResponse)?;
-    let reported_state = print
-        .get("job")
-        .and_then(|job| job.get("job_state"))
-        .and_then(Value::as_str)
-        .or_else(|| print.get("gcode_state").and_then(Value::as_str));
+    let reported_state = reported_job_state(report);
     let model = capabilities.identity.canonical;
     let print_error = reported_print_error(print, reported_state == Some("FAILED"), model);
     let state = match reported_state {
@@ -3220,7 +3426,8 @@ fn parse_status_value_with_capabilities(
         Some(_) => PrinterState::Unknown,
         None => return Err(Error::InvalidResponse),
     };
-    let nozzle = active_nozzle_temperature(print)
+    let nozzle = mounted_tool_temperature(print, model)
+        .or_else(|| active_nozzle_temperature(print))
         .or_else(|| heater(print, "nozzle_temper", "nozzle_target_temper"))
         .or_else(|| primary_nozzle_temperature(print));
     let bed = bed_temperature(print);
@@ -3472,6 +3679,32 @@ fn usable_reported_ip(address: Ipv4Addr) -> bool {
         && !address.is_loopback()
         && !address.is_multicast()
         && address != Ipv4Addr::BROADCAST
+}
+
+// After a P3C tool change the extruder can still describe the parked tool.
+// Only trust a unique, mounted rack entry with a valid physical address.
+fn mounted_tool_temperature(
+    print: &Map<String, Value>,
+    model: CanonicalModel,
+) -> Option<Temperature> {
+    let count = match model {
+        CanonicalModel::P3C => 7,
+        CanonicalModel::H3C => 9,
+        _ => return None,
+    };
+    let tools = print
+        .get("device")?
+        .get("nozzle")?
+        .get("info")?
+        .as_array()?;
+    let mut mounted = tools
+        .iter()
+        .filter(|tool| integer(tool.get("id")) == Some(0));
+    let tool = mounted.next()?;
+    if mounted.next().is_some() || !(0..count).contains(&integer(tool.get("addr_id"))?) {
+        return None;
+    }
+    packed_temperature(integer(tool.get("temp"))?)
 }
 
 /// Dual-nozzle firmware keeps publishing the flat `nozzle_temper` pair, but it
@@ -4300,8 +4533,8 @@ fn ams_drying(unit: &Value, remote_dry: bool) -> Option<AmsDrying> {
     if matches!(ams_type(unit), Some(1 | 2 | 5)) {
         return None;
     }
-    let minutes = integer(unit.get("dry_time"))?;
-    let minutes_remaining = u32::try_from(minutes).ok().filter(|value| *value > 0);
+    let minutes = u32::try_from(integer(unit.get("dry_time"))?).ok()?;
+    let minutes_remaining = (minutes > 0).then_some(minutes);
     let status = string(unit.get("info"))
         .and_then(|info| u64::from_str_radix(info.trim(), 16).ok())
         .map_or(DryingStatus::Unknown, |info| {
@@ -4471,7 +4704,40 @@ fn ams_data(print: &Map<String, Value>) -> Option<AmsData> {
                 .collect()
         })
         .unwrap_or_default();
-    units.extend(virtual_tray_units(print));
+    for holder in virtual_tray_units(print) {
+        if !(247..=253).contains(&holder.id) {
+            units.push(holder);
+            continue;
+        }
+        // A bypass spool feeds rack position 255 - id. It is not an AMS
+        // command address. Only overlay an unoccupied, unambiguous rack tray.
+        let mut racks = units
+            .iter_mut()
+            .filter(|unit| matches!(unit.kind.as_deref(), Some("AMS 3H" | "AMS 3P")));
+        let Some(rack) = racks.next() else { continue };
+        if racks.next().is_some() {
+            continue;
+        }
+        let slot = 255 - holder.id;
+        if let Some(tray) = rack
+            .trays
+            .iter_mut()
+            .find(|tray| tray.slot == slot && tray.tray_index.is_some())
+            && tray.present != Some(true)
+            && (tray.present == Some(false)
+                || (tray.tray_info_id.is_none() && tray.filament_type.is_none()))
+        {
+            let index = tray.tray_index;
+            *tray = holder
+                .trays
+                .into_iter()
+                .next()
+                .expect("a virtual holder contains one tray");
+            tray.slot = slot;
+            tray.virtual_slot_id = Some(holder.id);
+            tray.tray_index = index;
+        }
+    }
     let active_filament = active_filament(print, &units);
     (!units.is_empty() || active_filament.is_some()).then_some(AmsData {
         units,
@@ -4541,6 +4807,15 @@ fn active_from_snow(
     }
     let unit_id = i64::from(snow >> 8);
     let slot = i64::from(snow & 0xff);
+    if (247..=253).contains(&unit_id) {
+        let tray = units
+            .iter()
+            .flat_map(|unit| &unit.trays)
+            .find(|tray| tray.virtual_slot_id == Some(unit_id as u32))?;
+        return Some(ActiveFilament::Tray {
+            tray_index: tray.tray_index?,
+        });
+    }
     if unit_id >= 254 {
         return Some(ActiveFilament::External {
             unit_id: Some(unit_id.try_into().ok()?),
@@ -4606,6 +4881,7 @@ fn ams_unit(unit: &Value, remote_dry: bool, presence_bits: Option<u64>) -> AmsUn
                         slot: integer(tray.get("id"))
                             .and_then(|value| value.try_into().ok())
                             .unwrap_or_default(),
+                        virtual_slot_id: None,
                         present: ams_tray_present(unit, tray, presence_bits),
                         tray_index: canonical_tray_index(unit, tray),
                         tray_info_id: string(tray.get("tray_info_idx"))
@@ -4672,6 +4948,14 @@ fn virtual_tray_units(print: &Map<String, Value>) -> Vec<AmsUnit> {
                 .unwrap_or_default(),
         )
         .filter(|tray| {
+            if matches!(integer(tray.get("id")), Some(247..=253)) {
+                let metadata = string(tray.get("tray_info_idx")).is_some_and(|s| !s.is_empty())
+                    || string(tray.get("tray_type")).is_some_and(|s| !s.is_empty() && s != "Empty");
+                return metadata
+                    && (tray.get("state").is_none()
+                        || integer(tray.get("state"))
+                            .is_some_and(|state| state > 1 && state & 5 == 1));
+            }
             string(tray.get("tray_type")).is_some_and(|value| !value.is_empty())
                 || virtual_tray_color(tray).is_some()
         });
@@ -4690,6 +4974,7 @@ fn virtual_tray_units(print: &Map<String, Value>) -> Vec<AmsUnit> {
             trays: vec![AmsTray {
                 slot: 0,
                 present: None,
+                virtual_slot_id: None,
                 tray_index: integer(tray.get("id"))
                     .and_then(|value| value.try_into().ok())
                     .or(Some(254)),
@@ -4769,6 +5054,8 @@ fn ams_kind(unit: &Value) -> Option<String> {
         2 | 5 => "AMS Lite",
         3 => "AMS 2 Pro",
         4 => "AMS HT",
+        6 => "AMS 3H",
+        7 => "AMS 3P",
         _ => return None,
     };
     Some(name.into())
@@ -4798,6 +5085,75 @@ fn ams_tray_present(unit: &Value, tray: &Value, bits: Option<u64>) -> Option<boo
 
 fn virtual_tray_color(tray: &Value) -> Option<String> {
     string(tray.get("tray_color")).filter(|value| !value.is_empty() && value != "00000000")
+}
+
+fn validate_storage(writable: bool, free: Option<u64>, required: u64) -> Result<(), Error> {
+    if !writable {
+        return Err(Error::ReadOnlyStorage);
+    }
+    if free.is_some_and(|bytes| bytes < required) {
+        return Err(Error::InsufficientStorage);
+    }
+    Ok(())
+}
+
+struct ExternalStorage {
+    usb: bool,
+    read_only: bool,
+    total: Option<u64>,
+    free: Option<u64>,
+}
+
+impl ExternalStorage {
+    fn matches(&self, mount: &str) -> bool {
+        mount == "udisk" || (!self.usb && matches!(mount, "sdcard" | "root"))
+    }
+
+    fn augment(&self, roots: &mut [FileRoot]) {
+        // Legacy counters do not identify the medium if both are exposed.
+        let mut candidates = roots.iter_mut().filter(|root| self.matches(root.name));
+        if let Some(root) = candidates.next()
+            && candidates.next().is_none()
+        {
+            root.writable &= !self.read_only;
+            if root.capacity_bytes.is_none() && root.free_bytes.is_none() {
+                root.capacity_bytes = self.total;
+                root.free_bytes = self.free;
+            }
+        }
+    }
+}
+
+// Camera counters are KiB. A storage list, when present, takes precedence
+// over the legacy flag (which also represents a USB stick on the P2S).
+fn external_storage(print: &Map<String, Value>) -> Option<ExternalStorage> {
+    let device = print.get("device");
+    let usb = match device.and_then(|device| device.get("storage")) {
+        Some(list)
+            if list
+                .as_array()?
+                .iter()
+                .any(|entry| entry.get("name").and_then(Value::as_str) == Some("usb")) =>
+        {
+            true
+        }
+        Some(_) => return None,
+        None if matches!(sd_card_state(print), Some("normal" | "readonly")) => false,
+        None => return None,
+    };
+    let bytes = |field| {
+        u64::try_from(integer(device?.get("cam")?.get(field))?)
+            .ok()?
+            .checked_mul(1024)
+    };
+    let total = bytes("tl_external_total_kb").filter(|n| *n > 0);
+    let free = bytes("tl_external_free_kb").filter(|n| total.is_some_and(|limit| *n <= limit));
+    Some(ExternalStorage {
+        usb,
+        read_only: !usb && sd_card_state(print) == Some("readonly"),
+        total,
+        free,
+    })
 }
 
 /// SD card state lives in `home_flag` bits [8:9] rather than a dedicated field.
@@ -6190,10 +6546,12 @@ mod tests {
             (json!({"info": "1003"}), Some("AMS 2 Pro")),
             (json!({"info": "2004"}), Some("AMS HT")),
             (json!({"info": "30001005"}), Some("AMS Lite")),
+            (json!({"info":"1006"}), Some("AMS 3H")),
+            (json!({"info":"1007"}), Some("AMS 3P")),
             // Undecoded, malformed and absent types stay unnamed, and the
             // `ams_type` string no report carries is not consulted.
             (json!({"info": "1000"}), None),
-            (json!({"info": "1006"}), None),
+            (json!({"info": "1008"}), None),
             (json!({"info": "zz"}), None),
             (json!({"ams_type": "AMS HT"}), None),
         ] {
@@ -6379,6 +6737,73 @@ mod tests {
         assert_eq!(units[1].trays[0].present, Some(true));
         assert_eq!(units[2].trays[0].present, Some(false));
         assert_eq!(units[3].trays[0].present, None);
+    }
+
+    #[test]
+    fn rack_update_preserves_siblings_and_virtual_spools_are_display_only() {
+        let mut report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/rack-telemetry/h3c-bypass.json"
+        ))
+        .unwrap();
+        merge_status_delta(
+            &mut report,
+            &json!({"print":{"ams":{"ams":[{"id":32,"tray":[{"id":7,"state":160}]}]}}}),
+        );
+        let data = ams_data(report["print"].as_object().unwrap()).unwrap();
+        assert_eq!(data.units.len(), 1);
+        assert_eq!(data.units[0].trays[0].filament_type.as_deref(), Some("PLA"));
+        assert_eq!(data.units[0].trays[1].virtual_slot_id, Some(248));
+        assert_eq!(
+            data.active_filament,
+            Some(ActiveFilament::Tray { tray_index: 35 })
+        );
+        let plate = crate::bambu::PlateManifest {
+            filaments: vec![crate::bambu::FilamentRequirement {
+                tray_info_id: Some("GFU06".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::bambu::reconcile_filaments(&plate, &data).status,
+            MappingStatus::Unavailable
+        );
+        let mut occupied = report.clone();
+        occupied["print"]["ams"]["tray_exist_bits"] = json!("810000000");
+        let physical = ams_data(occupied["print"].as_object().unwrap()).unwrap();
+        assert_eq!(physical.units[0].trays[1].virtual_slot_id, None);
+        merge_status_delta(&mut report, &json!({"print":{"vir_slot":[]}}));
+        let cleared = ams_data(report["print"].as_object().unwrap()).unwrap();
+        assert_eq!(cleared.units[0].trays[1].filament_type, None);
+        assert_eq!(cleared.active_filament, None);
+        merge_status_delta(&mut report, &json!({"print":{"ams":{"ams":[]}}}));
+        assert_eq!(report["print"]["ams"]["ams"], json!([]));
+    }
+
+    #[test]
+    fn mounted_tool_beats_a_parked_extruder_only_on_rack_printers() {
+        let mut report: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/bambu/mqtt/rack-telemetry/p3c-tool-change.json"
+        ))
+        .unwrap();
+        let mut caps = RuntimeCapabilities::default();
+        caps.identity.canonical = CanonicalModel::P3C;
+        let read = |report: &Value| {
+            parse_status_value_with_capabilities(report, &caps)
+                .unwrap()
+                .temperatures
+                .unwrap()
+                .nozzle
+                .unwrap()
+        };
+        assert_eq!(read(&report).current_celsius, 218.);
+        assert_eq!(read(&report).target_celsius, Some(220.));
+        assert!(
+            mounted_tool_temperature(report["print"].as_object().unwrap(), CanonicalModel::H2C)
+                .is_none()
+        );
+        report["print"]["device"]["nozzle"]["info"][1]["id"] = json!(22);
+        assert_eq!(read(&report).current_celsius, 181.);
     }
 
     /// AMS 3H (type 6) and AMS 3P (type 7) have flat tray ranges of their
@@ -7264,6 +7689,40 @@ mod tests {
     }
 
     #[test]
+    fn storage_checks_require_consistent_capacity_and_presence() {
+        let mut print = json!({"home_flag":-1066968680,"device":{"cam":{"tl_external_total_kb":60080896,"tl_external_free_kb":51692160}}});
+        let external = external_storage(print.as_object().unwrap()).unwrap();
+        assert_eq!(external.free, Some(51692160 * 1024));
+        assert!(external.matches("udisk"));
+        assert!(!external.matches("emmc"));
+        print["home_flag"] = json!(0);
+        assert!(external_storage(print.as_object().unwrap()).is_none());
+        print["home_flag"] = json!(0x300);
+        assert!(
+            external_storage(print.as_object().unwrap())
+                .unwrap()
+                .read_only
+        );
+        print["device"]["storage"] = json!([]);
+        assert!(external_storage(print.as_object().unwrap()).is_none());
+        print["device"]["storage"] = json!([{"name":"usb"}]);
+        print["device"]["cam"]["tl_external_free_kb"] = json!(70000000);
+        let usb = external_storage(print.as_object().unwrap()).unwrap();
+        assert_eq!(usb.free, None);
+        assert!(!usb.matches("sdcard"));
+        assert!(matches!(
+            validate_storage(false, None, 10),
+            Err(Error::ReadOnlyStorage)
+        ));
+        assert!(matches!(
+            validate_storage(true, Some(9), 10),
+            Err(Error::InsufficientStorage)
+        ));
+        assert!(validate_storage(true, Some(10), 10).is_ok());
+        assert!(validate_storage(true, None, 10).is_ok());
+    }
+
+    #[test]
     fn starts_project_files_from_the_printer_sd_card() {
         let payload: Value = serde_json::from_str(
             &job_start_payload(
@@ -7783,6 +8242,67 @@ mod tests {
         );
         assert_eq!(status["print"]["device"]["extruder"]["state"], "ready");
         assert!(status["print"]["hms"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn start_waits_through_preparation_and_never_resends_the_job() {
+        for end in ["FAILED", "RUNNING"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let acceptor = test_acceptor();
+            let server = thread::spawn(move || {
+                let (socket, _) = listener.accept().unwrap();
+                let mut stream = acceptor.accept(socket).unwrap();
+                let request = read_test_packet(&mut stream);
+                let value: Value = serde_json::from_slice(
+                    &mqtt_publish_payload(request.kind, &request.payload).unwrap(),
+                )
+                .unwrap();
+                let refresh = read_test_packet(&mut stream);
+                assert!(is_pushall_payload(
+                    &mqtt_publish_payload(refresh.kind, &refresh.payload).unwrap()
+                ));
+                write_test_report(
+                    &mut stream,
+                    &json!({"print":{"sequence_id":value["print"]["sequence_id"],"command":"project_file","result":"success"}}),
+                );
+                for state in ["PREPARE", "SLICING", end] {
+                    write_test_report(
+                        &mut stream,
+                        &json!({"print":{"command":"push_status","gcode_state":state,"msg":0}}),
+                    );
+                }
+            });
+            let profile = Profile::with_timeout(
+                address.ip().to_string(),
+                "SN001",
+                true,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+            let deadline = deadline_after(profile.timeout()).unwrap();
+            let (stream, _) = open_tls(
+                &tls_connector().unwrap(),
+                &profile,
+                address.port(),
+                None,
+                false,
+                deadline,
+            )
+            .unwrap();
+            let mut mqtt = MqttConnection::new(stream, profile.mqtt_topics(), deadline);
+            let payload =
+                job_start_payload("sdcard", "/probe.3mf", false, JobStartOptions::default())
+                    .unwrap();
+            let result = mqtt.exchange(payload, print_started);
+            server.join().unwrap();
+            if end == "FAILED" {
+                assert!(matches!(result, Err(Error::StartAborted)));
+            } else {
+                let value: Value = serde_json::from_slice(&result.unwrap()).unwrap();
+                assert_eq!(reported_job_state(&value), Some("RUNNING"));
+            }
+        }
     }
 
     #[test]
@@ -9008,6 +9528,13 @@ mod tests {
     /// Answers every pushall with `idle` until the drying command arrives,
     /// acks it, then answers the next pushall with `after`. Returns the command.
     fn drying_broker(fun2: &'static str, after: Value) -> (String, u16, thread::JoinHandle<Value>) {
+        let idle = json!({"print": {"gcode_state": "IDLE", "mc_percent": 0, "fun2": fun2,
+                "ams": {"ams": [{"id": "0", "info": "3", "dry_time": 0, "dry_sf_reason": [],
+                    "tray": [{"id": "0", "tray_type": "PETG"}]}]}}});
+        control_broker(idle, after)
+    }
+
+    fn control_broker(idle: Value, after: Value) -> (String, u16, thread::JoinHandle<Value>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let acceptor = test_acceptor();
@@ -9021,9 +9548,6 @@ mod tests {
             let id = &subscribe.payload[..2];
             stream.write_all(&[0x90, 0x03, id[0], id[1], 0]).unwrap();
             stream.flush().unwrap();
-            let idle = json!({"print": {"gcode_state": "IDLE", "mc_percent": 0, "fun2": fun2,
-                "ams": {"ams": [{"id": "0", "info": "3", "dry_time": 0, "dry_sf_reason": [],
-                    "tray": [{"id": "0", "tray_type": "PETG"}]}]}}});
             let mut command: Option<Value> = None;
             loop {
                 let packet = read_test_packet(&mut stream);
@@ -9044,12 +9568,31 @@ mod tests {
                     &mut stream,
                     &json!({"print": {
                         "sequence_id": value["print"]["sequence_id"],
-                        "command": "ams_filament_drying", "result": "success"}}),
+                        "command": value["print"]["command"], "result": "success"}}),
                 );
                 command = Some(value);
             }
         });
         (address.ip().to_string(), address.port(), server)
+    }
+
+    #[test]
+    fn skip_object_checks_the_effective_list_and_exact_id() {
+        let before = json!({"print":{"gcode_state":"RUNNING","s_obj":[2]}});
+        let after = json!({"print":{"gcode_state":"RUNNING","s_obj":[2,"7"]}});
+        assert!(!object_skipped(&before, 7));
+        assert!(!object_skipped(
+            &json!({"print":{"command":"skip_objects","obj_list":[7],"result":"success"}}),
+            7
+        ));
+        let (host, port, server) = control_broker(before, after);
+        let client = drying_test_client(port, host);
+        client
+            .job_skip_object(Some("access-code"), None, 7)
+            .unwrap();
+        let command = server.join().unwrap();
+        assert_eq!(command["print"]["command"], "skip_objects");
+        assert_eq!(command["print"]["obj_list"], json!([7]));
     }
 
     #[test]

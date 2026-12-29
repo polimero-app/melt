@@ -62,7 +62,7 @@ pub use model_defaults::ModelDefaults;
 pub use names::{JobNames, NameError, derive_job_names, validate_remote_filename};
 pub use package::{
     FilamentRequirement, PackageError, PackageIssue, PackageIssueSeverity, PlateManifest,
-    PrintPackage, inspect_print_package,
+    PlateObject, PrintPackage, inspect_print_package,
 };
 pub use presence::{PresenceCache, PrinterPresence};
 pub use public_catalogue::{

@@ -1,6 +1,6 @@
 # CLI reference
 
-Last-updated: 2026-12-14
+Last-updated: 2026-12-29
 
 The packaged `melt` executable enters CLI mode whenever it receives arguments.
 With no arguments it starts the desktop app. `melt --help`, group help, and
@@ -128,6 +128,7 @@ while this CLI still reports the checked-in Cargo version. See
 | `jobs start` | `<printer> <device-path> [--plate <index>] [--skip-leveling] [--yes]` |
 | `jobs pause` | `<printer> [--yes]` |
 | `jobs resume` | `<printer> [--yes]` |
+| `jobs skip-object` | `<printer> <object> [--yes]` |
 | `jobs cancel` | `<printer> [--yes]` |
 
 Device paths use a root prefix: `sdcard:/part.gcode.3mf` for Bambu or
@@ -138,6 +139,10 @@ that filename. The built-in upload help currently shows the destination as
 required, while the implementation accepts its omission. Moonraker listings
 omit entries whose name starts with a dot, such as the `.thumbs` thumbnail
 cache; an explicit path still reaches them.
+
+For Bambu printers, `files roots` includes free space when reported for the
+selected medium. Upload checks available capacity and write access before
+transferring the file. An unknown size leaves the decision to the printer.
 
 Preflight does not upload or start a print. CLI `jobs start` uses a file already
 on the printer; it does not take a local file. The desktop adds a staged
@@ -150,6 +155,30 @@ melt files roots workshop
 melt files upload workshop ./part.gcode.3mf sdcard:/part.gcode.3mf
 melt jobs start workshop sdcard:/part.gcode.3mf --plate 1 --yes
 ```
+
+Bambu print start waits for both a matching acknowledgement and a running
+job. If preparation takes longer than the timeout, check `melt status` before
+retrying. A print can still begin after confirmation times out. For files
+that take longer to prepare, set a longer `--timeout` on the initial command.
+
+### Skip one object
+
+This action affects the rest of the current print. Check that the printer is
+running or paused and that you have the identifier for the correct object.
+
+- For Bambu, run `melt jobs preflight ./part.gcode.3mf --plate 1` on the same
+  sliced file and plate as the active job. Use the object's numeric
+  `identifyId`, for example `melt jobs skip-object workshop 7`. The printer
+  must confirm that ID in its skipped list. Melt cannot verify that a local
+  file matches the active job.
+- For Moonraker, use an exact name reported by Klipper's `exclude_object`,
+  for example `melt jobs skip-object klipper BRACKET_1`. Names may contain
+  ASCII letters, digits, underscores, dots and hyphens. Melt checks the
+  name against the live object list and waits for exclusion.
+
+Both drivers accept an already skipped object without sending another
+command. A timeout leaves the result uncertain. Check the printer before
+making further changes.
 
 `jobs cancel` returns once the printer has left the job. A Bambu printer rests
 in its failed state after a stop, so the command succeeds there as well. It
@@ -175,7 +204,7 @@ to replace an existing local destination; they have no `--yes` flag.
 | `emergency-stop` | `<printer>`; immediate, with no confirmation flag |
 
 Temperature, motion, fan, light, speed and drying commands accept `--yes`.
-So do print start/pause/resume/cancel, file deletion, profile removal, camera
+So do print start/pause/resume/cancel, object skipping, file deletion, profile removal, camera
 removal and TLS refresh. Without it, an interactive terminal requires typing
 `yes`; non-interactive use fails with exit 2. Profile creation/editing, camera
 link/selection, uploads and immediate emergency stop do not use that prompt.

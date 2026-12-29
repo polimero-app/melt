@@ -35,6 +35,8 @@ pub enum PreferencesError {
 #[serde(rename_all = "camelCase")]
 pub struct NotificationPreferences {
     pub completion: bool,
+    #[serde(default)]
+    pub drying_completion: bool,
     pub failure: bool,
     pub disconnection: bool,
 }
@@ -43,6 +45,7 @@ impl Default for NotificationPreferences {
     fn default() -> Self {
         Self {
             completion: true,
+            drying_completion: false,
             failure: true,
             disconnection: true,
         }
@@ -523,6 +526,7 @@ mod tests {
             let expected = Preferences {
                 notifications: NotificationPreferences {
                     completion: true,
+                    drying_completion: false,
                     failure: false,
                     disconnection: true,
                 },

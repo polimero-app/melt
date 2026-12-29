@@ -549,6 +549,8 @@ export type MessageKey =
   | "settingsView.firmwareSources"
   | "settingsView.publicFirmwareCatalogue"
   | "settingsView.publicFirmwareCatalogueDescription"
+  | "settingsView.notifyDrying"
+  | "settingsView.notifyDryingDescription"
   | "settingsView.notifyComplete"
   | "settingsView.notifyCompleteDescription"
   | "settingsView.notifyFailure"
@@ -1314,6 +1316,8 @@ const messages: Record<Locale, Messages> = {
     "settingsView.firmwareSources": "Firmware sources",
     "settingsView.publicFirmwareCatalogue": "Public Bambu catalogue",
     "settingsView.publicFirmwareCatalogueDescription": "Allow HTTPS checks of Bambu's public stable firmware pages. No cloud login or printer credentials are sent.",
+    "settingsView.notifyDrying": "AMS drying complete",
+    "settingsView.notifyDryingDescription": "Notify me when an AMS finishes drying filament.",
     "settingsView.notifyComplete": "Print complete",
     "settingsView.notifyCompleteDescription": "Show a notification when a print finishes.",
     "settingsView.notifyFailure": "Print failure",
@@ -2082,6 +2086,8 @@ const messages: Record<Locale, Messages> = {
     "settingsView.firmwareSources": "Fontes de firmware",
     "settingsView.publicFirmwareCatalogue": "Catálogo público da Bambu",
     "settingsView.publicFirmwareCatalogueDescription": "Permitir consultas HTTPS às páginas públicas de firmware estável da Bambu. Nenhum login ou credencial da impressora é enviado.",
+    "settingsView.notifyDrying": "Secagem do AMS concluída",
+    "settingsView.notifyDryingDescription": "Avisar quando um AMS terminar de secar o filamento.",
     "settingsView.notifyComplete": "Impressão concluída",
     "settingsView.notifyCompleteDescription": "Mostrar uma notificação quando uma impressão terminar.",
     "settingsView.notifyFailure": "Falha de impressão",

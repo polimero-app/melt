@@ -1,6 +1,6 @@
 # Desktop guide
 
-Last-updated: 2026-12-14
+Last-updated: 2026-12-29
 
 Start the packaged `melt` executable without arguments. For a source checkout,
 use `make run` after `make ui-install`; it starts the frontend server before
@@ -217,7 +217,8 @@ observed print start. Printer file downloads expose progress and cancellation
 and are finalized only after transfer integrity checks.
 
 The print action in Control's printer files table opens the same dialog for
-plate and display-name selection; it never starts a print on the first click.
+plate and display-name selection. Each plate keeps its number and shows the
+custom name from the slicer when available. It never starts a print on the first click.
 Printer-stored 3MFs are downloaded temporarily for read-only inspection. Confirming
 starts the existing file on its original printer without uploading it again;
 canceling sends no print command.
@@ -230,6 +231,12 @@ plus About/version/license information and diagnostics. Slicer and preset
 editing opens a side panel. English and Brazilian Portuguese are supported.
 Restoring default temperature presets requires confirmation because it replaces
 all presets, including custom ones, and cannot be undone.
+
+Enable **AMS drying complete** under **Configuration → Notifications** to
+receive an alert for each unit that finishes drying. It defaults to off.
+Melt needs consecutive live readings showing cooling or the last minute of
+drying followed by an idle unit with zero time left. A missing reading,
+a disconnection or an observed stop can suppress an alert.
 
 The completion notification is sent when a job runs to its end (Bambu
 `FINISH`, Klipper `complete`), and the failure notification when a printer

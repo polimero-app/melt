@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "rack-telemetry-source",
+  "capturedAt": "2026-12-29T00:00:00Z",
+  "transport": "mqtt",
+  "direction": "printer-to-client",
+  "printer": {
+    "modelRaw": "SANITIZED_TEST_DEVICE",
+    "hardwareRevision": null,
+    "modules": {}
+  },
+  "provenance": "source",
+  "sourceUrl": "https://github.com/greghesp/ha-bambulab/tree/f68d1d3a58fb8f871b51065f0c412b3b0df71194/tests/pybambu",
+  "sourceRevision": "f68d1d3a58fb8f871b51065f0c412b3b0df71194",
+  "confidence": "provisional",
+  "sanitization": [
+    "Hand-built status subsets based on test_ams_3h_virtual_slot.py and test_swaptek_nozzle_temperature.py. No serials, tag identifiers or network addresses.",
+    "The date records source review. These are synthetic inputs."
+  ],
+  "assertion": "On an H3C a bypass spool in virtual input 248 can feed rack position 7. On a P3C a parked tool can remain in extruder telemetry while the rack reports the mounted tool's temperature.",
+  "qualification": "Check inventory, snow and mounted tool temperatures against live firmware during changes. These examples establish no command address for bypass inputs.",
+  "removalCondition": "Replace or narrow these examples when firmware-scoped physical captures are available.",
+  "files": [
+    "h3c-bypass.json",
+    "p3c-tool-change.json"
+  ]
+}

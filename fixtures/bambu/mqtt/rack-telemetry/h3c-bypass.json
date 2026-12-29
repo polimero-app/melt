@@ -1,0 +1,17 @@
+{
+  "print": {
+    "command": "push_status",
+    "msg": 0,
+    "gcode_state": "RUNNING",
+    "ams": {
+      "tray_exist_bits": "10000000",
+      "ams": [{
+        "id": "32",
+        "info": "6",
+        "tray": [{"id": "0", "tray_type": "PLA"}, {"id": "7", "tray_type": "ABS"}]
+      }]
+    },
+    "vir_slot": [{"id": "248", "state": 257, "tray_type": "TPU", "tray_info_idx": "GFU06"}],
+    "device": {"extruder": {"state": 1, "info": [{"id": 0, "snow": 63488}]}}
+  }
+}

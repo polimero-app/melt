@@ -1,6 +1,6 @@
 # Bambu protocol evidence policy
 
-Last-updated: 2026-12-14
+Last-updated: 2026-12-29
 
 Melt treats undocumented printer behavior as qualified evidence, not as a
 permanent product truth. This policy covers identity aliases, capabilities,
@@ -34,6 +34,17 @@ typed validation; it is not a general JSON Schema engine. It also rejects
 symlinked artifacts, undeclared files and self/unknown conflict references.
 
 ## Checked-in evidence
+
+`mqtt/rack-telemetry` contains synthetic H3C bypass and P3C tool-change
+reports based on ha-bambulab revision `f68d1d3a58fb8f871b51065f0c412b3b0df71194`.
+The same revision's `test_p2s_external_storage.py` supplies the capacity
+example. BambuHelper `4ec7d3a` describes incremental AMS 3H slots.
+Bambuddy `3a1da1f21` documents rejection during preparation. Bambu Studio
+`9d78c04efd9d0bb9354c1b7ee547a291c5d9f50e` in `DeviceManager.cpp` defines
+the object skip payload. Bambuddy `f39d21e6aba817aa35575ffbfbd46f83ce60249f`
+reads `s_obj`, plate names and drying transitions. These are provisional
+source observations. Qualify each on the intended model and firmware
+before treating it as a physical guarantee.
 
 The original executable Bambu manifest is
 `tunnel-6000-upload-frag-id`, under

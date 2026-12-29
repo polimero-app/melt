@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "fixtures": [
     {
+      "id": "skip-object-missing-id",
+      "command": "jobs skip-object",
+      "args": ["jobs", "skip-object", "workshop", "--output", "json"],
+      "exitCode": 2,
+      "stdout": "golden/skip-object-missing-id.json",
+      "stderr": "",
+      "ignoreJsonPointers": []
+    },
+    {
       "id": "version-json",
       "command": "version",
       "args": ["version", "--output", "json"],

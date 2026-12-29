@@ -43,6 +43,7 @@ pub struct Capabilities {
     pub job_pause: bool,
     pub job_resume: bool,
     pub job_cancel: bool,
+    pub job_skip_object: bool,
     pub emergency_stop: bool,
     pub temperature_read: bool,
     pub temperature_write: bool,
@@ -70,6 +71,7 @@ impl Capabilities {
             Operation::JobPause => self.job_pause,
             Operation::JobResume => self.job_resume,
             Operation::JobCancel => self.job_cancel,
+            Operation::JobSkipObject => self.job_skip_object,
             Operation::EmergencyStop => self.emergency_stop,
             Operation::TemperatureSet => self.temperature_write,
             Operation::MotionHome | Operation::MotionJog => self.motion_control,
@@ -122,6 +124,7 @@ impl Driver {
                 job_pause: true,
                 job_resume: true,
                 job_cancel: true,
+                job_skip_object: true,
                 emergency_stop: true,
                 temperature_read: true,
                 temperature_write: true,
@@ -143,6 +146,7 @@ impl Driver {
                 job_pause: true,
                 job_resume: true,
                 job_cancel: true,
+                job_skip_object: true,
                 emergency_stop: true,
                 temperature_read: true,
                 temperature_write: true,
@@ -177,6 +181,7 @@ pub enum Operation {
     JobPause,
     JobResume,
     JobCancel,
+    JobSkipObject,
     EmergencyStop,
     TemperatureSet,
     MotionHome,
@@ -557,6 +562,29 @@ pub fn job_start(
         Profile::Bambu(profile) => bambu::Client::new(profile.clone())
             .job_start(access_code, tls_fingerprint, device_path, options)
             .map_err(DriverError::Bambu),
+    }
+}
+
+pub fn job_skip_object(
+    profile: &Profile,
+    access_code: Option<&str>,
+    tls_fingerprint: Option<&str>,
+    object: &str,
+) -> Result<moonraker::JobResult, DriverError> {
+    match profile {
+        Profile::Moonraker(profile) => moonraker::Client::new(profile.clone())
+            .and_then(|client| client.job_skip_object(access_code, object))
+            .map_err(DriverError::Moonraker),
+        Profile::Bambu(profile) => {
+            let id = object.parse::<u32>().map_err(|_| {
+                DriverError::Bambu(bambu::TransportError::Unsupported(
+                    "non-numeric Bambu object id",
+                ))
+            })?;
+            bambu::Client::new(profile.clone())
+                .job_skip_object(access_code, tls_fingerprint, id)
+                .map_err(DriverError::Bambu)
+        }
     }
 }
 

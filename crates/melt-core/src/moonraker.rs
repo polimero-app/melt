@@ -517,6 +517,73 @@ impl Client {
         self.wait_for_state(access_code, PrinterState::Printing)
     }
 
+    pub fn job_skip_object(
+        &self,
+        access_code: Option<&str>,
+        name: &str,
+    ) -> Result<JobResult, Error> {
+        // The identifier becomes one G-code argument. Never pass through a
+        // script, whitespace, parameter delimiter or comment marker.
+        if name.is_empty()
+            || name.len() > 255
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        {
+            return Err(Error::Unsupported("invalid object name"));
+        }
+        let query = ["print_stats", "webhooks", "exclude_object"];
+        let initial = self.object_status(access_code, &query)?;
+        let active = |status: &BTreeMap<String, Value>| {
+            let state = map_state(status);
+            if !matches!(state, PrinterState::Printing | PrinterState::Paused) {
+                return Err(Error::UnexpectedState);
+            }
+            Ok(state)
+        };
+        active(&initial)?;
+        let listed = initial
+            .get("exclude_object")
+            .and_then(|data| data.get("objects"))
+            .and_then(Value::as_array)
+            .is_some_and(|objects| {
+                objects
+                    .iter()
+                    .any(|entry| entry.get("name").and_then(Value::as_str) == Some(name))
+            });
+        if !listed {
+            return Err(Error::Unsupported(
+                "object missing from Klipper exclude_object",
+            ));
+        }
+        let excluded = |status: &BTreeMap<String, Value>| {
+            status
+                .get("exclude_object")
+                .and_then(|data| data.get("excluded_objects"))
+                .and_then(Value::as_array)
+                .is_some_and(|objects| objects.iter().any(|entry| entry.as_str() == Some(name)))
+        };
+        if excluded(&initial) {
+            return Ok(JobResult {
+                state: map_state(&initial),
+            });
+        }
+        self.gcode(access_code, &format!("EXCLUDE_OBJECT NAME={name}"))?;
+        let deadline = Instant::now() + self.profile.timeout;
+        loop {
+            let status = self.object_status_with_timeout(
+                access_code,
+                &query,
+                remaining_operation(deadline)?,
+            )?;
+            let state = active(&status)?;
+            if excluded(&status) {
+                return Ok(JobResult { state });
+            }
+            sleep_for_poll(deadline)?;
+        }
+    }
+
     pub fn job_pause(&self, access_code: Option<&str>) -> Result<JobResult, Error> {
         self.post_long("printer/print/pause", &[], access_code)?;
         self.wait_for_state(access_code, PrinterState::Paused)
@@ -1611,6 +1678,9 @@ pub struct GcodePosition {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AmsTray {
+    /// Rack bypass input, for monitoring only until dispatch is qualified.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub virtual_slot_id: Option<u32>,
     pub slot: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub present: Option<bool>,
@@ -1923,8 +1993,7 @@ pub struct FileRoot {
     pub name: &'static str,
     pub description: &'static str,
     pub writable: bool,
-    // Always emitted, matching the reference envelope: neither backend reports
-    // storage sizes, so the keys are present and null rather than absent.
+    // Keep these keys present and null when capacity is unavailable.
     pub capacity_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
     pub metadata: BTreeMap<String, serde_json::Value>,
@@ -2990,6 +3059,30 @@ mod tests {
         assert_eq!(listing.entries.len(), 1);
         assert_eq!(listing.entries[0].device_path, "gcodes:/models");
         assert!(matches!(upload, Err(Error::FileAlreadyExists)));
+    }
+
+    #[test]
+    fn skip_named_object_checks_inventory_and_confirms_exclusion() {
+        let (host, requests, server) = scripted_server(vec![
+            r#"{"result":{"status":{"print_stats":{"state":"printing"},"exclude_object":{"objects":[{"name":"BRACKET_1"}],"excluded_objects":[]}}}}"#,
+            r#"{"result":"ok"}"#,
+            r#"{"result":{"status":{"print_stats":{"state":"printing"},"exclude_object":{"excluded_objects":["BRACKET_1"]}}}}"#,
+        ]);
+        let client = Client::new(Profile::new(&host, false, DEFAULT_TIMEOUT).unwrap()).unwrap();
+        assert!(matches!(
+            client.job_skip_object(None, "BAD\nG28"),
+            Err(Error::Unsupported(_))
+        ));
+        client.job_skip_object(None, "BRACKET_1").unwrap();
+        server.join().unwrap();
+        assert!(requests.recv().unwrap().contains("exclude_object"));
+        assert!(
+            requests
+                .recv()
+                .unwrap()
+                .contains("script=EXCLUDE_OBJECT+NAME%3DBRACKET_1")
+        );
+        assert!(requests.recv().unwrap().contains("exclude_object"));
     }
 
     #[test]

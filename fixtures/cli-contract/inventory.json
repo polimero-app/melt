@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "globalFlags": ["--output <human|json>", "--verbose"],
   "meltNativeCommands": [
+    {"path": "jobs skip-object", "arguments": "<printer> <object>", "flags": ["--yes", "--insecure", "--protocol-trace <path>", "--timeout <duration>"], "implementation": "implemented"},
     {"path": "firmware", "arguments": "", "flags": [], "implementation": "implemented"},
     {"path": "firmware check", "arguments": "<printer>", "flags": ["--refresh", "--insecure", "--protocol-trace <path>", "--timeout <duration>"], "implementation": "implemented"},
     {"path": "camera add", "arguments": "<camera>", "flags": ["--driver <driver>", "--host <host>", "--username <user>", "--password-file <path>", "--rtsp-port <port>", "--timeout <duration>"], "implementation": "implemented"},

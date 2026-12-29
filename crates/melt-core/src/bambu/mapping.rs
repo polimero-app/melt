@@ -187,7 +187,7 @@ fn resolve(candidates: &[i32], claimed: &mut BTreeSet<i32>) -> (MappingStatus, O
 /// A tray can feed a filament when it holds the sliced material: the filament
 /// preset the file names, or its type when the file names none.
 fn material_matches(requirement: &super::FilamentRequirement, tray: &AmsTray) -> bool {
-    if tray.present == Some(false) {
+    if tray.present == Some(false) || tray.virtual_slot_id.is_some() {
         return false;
     }
     if let Some(required) = normalized(requirement.tray_info_id.as_deref()) {

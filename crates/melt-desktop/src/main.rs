@@ -102,6 +102,8 @@ struct PreferencesResponse {
 #[serde(rename_all = "camelCase")]
 struct NotificationPreferencesRequest {
     completion: bool,
+    #[serde(default)]
+    drying_completion: bool,
     failure: bool,
     disconnection: bool,
 }
@@ -170,6 +172,7 @@ fn update_notification_preferences(
     let mut stored = preferences::Preferences::open(&dir).map_err(preferences_error)?;
     stored.notifications = NotificationPreferences {
         completion: request.completion,
+        drying_completion: request.drying_completion,
         failure: request.failure,
         disconnection: request.disconnection,
     };
@@ -1832,6 +1835,49 @@ fn notification_kind(
     }
 }
 
+fn drying_finished(before: &moonraker::AmsDrying, after: &moonraker::AmsDrying) -> bool {
+    use moonraker::DryingStatus::{Cooling, Drying, Off};
+    // A zero timer can also be a transient reading, a stop or a power loss.
+    // Require a witnessed end of the countdown or cooling, then explicit Off.
+    (before.status == Cooling || (before.status == Drying && before.minutes_remaining == Some(1)))
+        && after.status == Off
+        && after.minutes_remaining.is_none()
+}
+
+fn completed_dryers(old: &MonitorEntry, new: &MonitorEntry) -> Vec<u32> {
+    fn units(entry: &MonitorEntry) -> Option<&[moonraker::AmsUnit]> {
+        if entry.stale
+            || entry.error.is_some()
+            || !matches!(entry.connection_state, MonitorConnectionState::Live)
+        {
+            return None;
+        }
+        Some(
+            &entry
+                .status
+                .as_ref()?
+                .extensions
+                .bambu_lan
+                .as_ref()?
+                .ams
+                .as_ref()?
+                .units,
+        )
+    }
+    let (Some(previous), Some(current)) = (units(old), units(new)) else {
+        return Vec::new();
+    };
+    current
+        .iter()
+        .filter_map(|unit| {
+            let prior = previous
+                .iter()
+                .find(|other| other.id == unit.id && other.kind == unit.kind)?;
+            drying_finished(prior.drying.as_ref()?, unit.drying.as_ref()?).then_some(unit.id)
+        })
+        .collect()
+}
+
 fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
     let current = state
         .entries
@@ -1856,6 +1902,24 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
         let Some(old) = previous.get(name) else {
             continue;
         };
+        if preferences.drying_completion {
+            for id in completed_dryers(old, entry) {
+                let title = format!("{name} · AMS {id}");
+                let _ = app.emit(
+                    "printer-notification",
+                    NotificationEvent {
+                        kind: "dryingCompletion",
+                        printer: title.clone(),
+                    },
+                );
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title(title)
+                    .body("Filament drying finished.")
+                    .show();
+            }
+        }
         if let Some(kind) = notification_kind(&preferences, old, entry) {
             let _ = app.emit(
                 "printer-notification",
@@ -3999,6 +4063,7 @@ fn operation_slug(operation: Operation) -> &'static str {
         Operation::JobPause => "jobPause",
         Operation::JobResume => "jobResume",
         Operation::JobCancel => "jobCancel",
+        Operation::JobSkipObject => "jobSkipObject",
         Operation::JobStart => "jobStart",
         Operation::EmergencyStop => "emergencyStop",
         Operation::CameraSnapshot => "cameraSnapshot",
@@ -4068,6 +4133,12 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
     };
     let failure = CommandError::of(code, operation);
     match error {
+        DriverError::Bambu(
+            reason @ (melt_core::bambu::TransportError::StartUnconfirmed
+            | melt_core::bambu::TransportError::StartAborted
+            | melt_core::bambu::TransportError::ReadOnlyStorage
+            | melt_core::bambu::TransportError::InsufficientStorage),
+        ) => failure.with_detail(reason.to_string()),
         // The driver has already reduced the printer's reason to one bounded
         // line without control characters.
         DriverError::Moonraker(melt_core::moonraker::Error::HttpStatus(_, Some(reason))) => {
@@ -4532,6 +4603,41 @@ mod tests {
         assert!(throttle.should_save(
             &[entry("t4", true)],
             start + Duration::from_secs(10) + STATUS_CACHE_HEARTBEAT,
+        ));
+    }
+
+    #[test]
+    fn drying_notifications_require_a_finished_cycle() {
+        use moonraker::DryingStatus::*;
+        let sample = |status, minutes_remaining| moonraker::AmsDrying {
+            status,
+            minutes_remaining,
+            active: status != Off,
+            controllable: true,
+            setting: None,
+            blocked_reasons: vec![],
+        };
+        let off = sample(Off, None);
+        assert!(super::drying_finished(&sample(Cooling, None), &off));
+        assert!(super::drying_finished(&sample(Drying, Some(1)), &off));
+        for phase in [
+            Off,
+            Checking,
+            Stopping,
+            Error,
+            HeatOutOfControl,
+            Unknown,
+            Drying,
+        ] {
+            assert!(!super::drying_finished(&sample(phase, Some(30)), &off));
+        }
+        assert!(!super::drying_finished(
+            &sample(Drying, Some(1)),
+            &sample(Cooling, None)
+        ));
+        assert!(!super::drying_finished(
+            &sample(Cooling, None),
+            &sample(Off, Some(120))
         ));
     }
 
