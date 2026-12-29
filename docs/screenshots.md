@@ -1,8 +1,8 @@
 # Screenshots
 
-Last-updated: 2026-12-14
+Last-updated: 2026-12-29
 
-Seventeen captures of the current production Vue interface, including the
+Eighteen captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
@@ -16,7 +16,8 @@ establish live hardware, firmware availability or native-OS qualification.
 See [desktop usage](desktop.md) and [IP cameras](ip-cameras.md) for behavior.
 
 Capture settings: dark theme, English, UTC, 1600×1100 CSS viewport at 2× pixel
-scale, full-page PNG. Native title bars and browser chrome are excluded.
+scale. The plate dialog uses a viewport PNG. Other views use full-page PNGs.
+Native title bars and browser chrome are excluded.
 [The capture manifest](../screenshots/capture-manifest.json) records the source
 commit/hash, sample fixture hash, actual capture time, fixed scenario time,
 image dimensions and checksums.
@@ -30,8 +31,8 @@ model, host, and quick actions.
 
 ## Configuration
 
-Notifications, firmware sources, registered slicer applications, material
-presets, appearance, and version/license information.
+Notifications including the optional AMS drying alert, firmware sources,
+registered slicer applications, material presets, appearance, and version/license information.
 
 ![Configuration view with notifications, firmware sources, and slicers](../screenshots/configuration.png)
 
@@ -74,6 +75,14 @@ Lights. The mounted hotends appear beside six numbered rack slots, with
 separate indications for empty slots and an unidentified hotend.
 
 ![Printer control view for an idle printer](../screenshots/printer-control-idle.png)
+
+## Print plate selection
+
+The printer file dialog shows a slicer-provided name beside the plate
+number. The second sample plate has no custom name. This fixed dialog
+uses the viewport capture to preserve the scrolled file list behind it.
+
+![Plate selector with Plate 1 · Cable guides](../screenshots/print-plate.png)
 
 ## Printer control — printing
 
@@ -185,8 +194,9 @@ is attempted and MJPEG remains its fallback. Before capturing, it checks
 navigation across all six views, retained file search, shared theme/locale
 changes and camera teardown when leaving the Cameras view. After capturing
 the controls, the fixture bridge records simulated commands for the air
-duct, extruder and rack. The helper checks that cancelling a rack move sends
-no command, that air duct controls appear without fan readings, and that an
+duct, extruder and rack. The helper checks the drying notification toggle
+and named plate selection. It checks that cancelling a rack move sends no
+command, that air duct controls appear without fan readings, and that an
 unknown active nozzle prevents filament movement.
 
 To review files before replacing the repository images:

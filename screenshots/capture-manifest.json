@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-12-15T12:31:45+00:00",
+  "capturedAt": "2026-12-29T21:33:01+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "0ad98d7b9a61fa9d9e6dd028a5a15db7d34d2b17",
-  "frontendSourceSha256": "1e77b5c58e902075728e5d41ebe8f689661f7cb77a5288c6291c0a134240efb0",
-  "fixtureSha256": "faeacaec4ec176b97a741aeaca5ecc181c1c4cd174f05d926e852004479f6d1c",
+  "sourceCommit": "e169dee82002c5b138b2894ccdde4fb9c894ec1e",
+  "frontendSourceSha256": "59d30b1e03dedad4c90660f0299053a30c3855a43230639e8a1f76a08f8ede7e",
+  "fixtureSha256": "71fef32f131159e02e2ae5de219124f1f899c8ccc81615f1b960f6d006fbfc0d",
   "viewport": {
     "width": 1600,
     "height": 1100,
@@ -32,7 +32,7 @@
         3200,
         2200
       ],
-      "sha256": "660ce10da20cca661dd799a9848f1082e39cdc3d5d9f99816af88c9b1ae7b5e6",
+      "sha256": "281a0f14825593ac09b2b0023ceed21625e768fe85691a0f12d98d916216da46",
       "playback": []
     },
     {
@@ -63,6 +63,18 @@
         4218
       ],
       "sha256": "51b308dcac68492473d6da68de466116981bf0d95aecfa4d88bb576df9a0995d",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
+      "file": "print-plate.png",
+      "view": "plate",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "9b4890f771c6c4fbcd1bd46ab5432313b9dcb89fb03c6e89968ba1d2c00a0aab",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
