@@ -67,7 +67,7 @@ Use `make run` to launch the development desktop; it starts the frontend
 server before the app. A packaged `melt` launches the desktop without
 arguments. Passing command arguments selects headless CLI mode instead.
 
-Source builds require Rust 1.95 or newer, Bun, and the platform dependencies
+Source builds require Rust 1.100.0 or newer, Bun, and the platform dependencies
 required by Tauri 2. Printer credentials are stored through the platform
 keychain, so a usable Secret Service or desktop keychain must be available
 for authenticated profiles. CI uses Bun 1.4.4. See

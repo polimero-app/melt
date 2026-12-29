@@ -33,5 +33,5 @@ make its planned dependencies or release checks current project behavior.
 “Implemented” describes source behavior, not proof that every original manual
 acceptance step passed. Use [physical qualification](../bambu-physical-qualification.md)
 and [release qualification](../release-qualification.md) for actual evidence.
-Current Rust MSRV is 1.95, UI tests run through `bun run --cwd ui test`
+Current Rust MSRV is 1.100.0, UI tests run through `bun run --cwd ui test`
 (Vitest), and the fleet navigation label is **Printers**.

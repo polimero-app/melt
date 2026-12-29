@@ -4,7 +4,7 @@ Last-updated: 2026-11-03
 
 ## Prerequisites and first build
 
-The Rust workspace uses edition 2024 and declares MSRV **1.95**, which CI's
+The Rust workspace uses edition 2024 and declares MSRV **1.100.0**, which CI's
 `msrv` job checks. Install Rust/Cargo with rustfmt and Clippy, `cargo-deny` (CI pins
 **0.20.2**; `cargo install cargo-deny --locked`), Bun (CI pins **1.4.4**), and
 native Tauri 2 dependencies. The frontend uses Vue 3, TypeScript 6, Vite 8, Tailwind CSS 4,
