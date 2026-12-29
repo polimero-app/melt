@@ -6681,25 +6681,6 @@ mod tests {
     }
 
     #[test]
-    fn profile_removal_requires_yes_when_not_interactive() {
-        let args = [
-            "printer".into(),
-            "remove".into(),
-            "garage".into(),
-            "--output".into(),
-            "json".into(),
-        ];
-        let mut out = Vec::new();
-
-        assert_eq!(run(&args, &mut out, &mut Vec::new()), 2);
-        assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("non-interactive mode requires --yes")
-        );
-    }
-
-    #[test]
     fn global_verbose_flag_does_not_change_command_dispatch() {
         let args = ["--verbose".into(), "version".into(), "--output=json".into()];
         let mut out = Vec::new();
@@ -6816,26 +6797,6 @@ mod tests {
     }
 
     #[test]
-    fn tls_refresh_requires_explicit_confirmation_when_non_interactive() {
-        let args = [
-            "printer".into(),
-            "tls".into(),
-            "refresh".into(),
-            "garage".into(),
-            "--output".into(),
-            "json".into(),
-        ];
-        let mut out = Vec::new();
-
-        assert_eq!(run(&args, &mut out, &mut Vec::new()), 2);
-        assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("non-interactive mode requires --yes")
-        );
-    }
-
-    #[test]
     fn unsafe_file_roots_are_rejected_before_loading_a_profile() {
         let args = [
             "files".into(),
@@ -6894,26 +6855,6 @@ mod tests {
             let stdout = String::from_utf8(out).unwrap();
             assert!(stdout.contains(fragment), "{args:?}: {stdout}");
         }
-    }
-
-    #[test]
-    fn file_deletion_requires_yes_when_not_interactive() {
-        let args = [
-            "files".into(),
-            "delete".into(),
-            "garage".into(),
-            "gcodes:/cube.gcode".into(),
-            "--output".into(),
-            "json".into(),
-        ];
-        let mut out = Vec::new();
-
-        assert_eq!(run(&args, &mut out, &mut Vec::new()), 2);
-        assert!(
-            String::from_utf8(out)
-                .unwrap()
-                .contains("non-interactive mode requires --yes")
-        );
     }
 
     #[test]

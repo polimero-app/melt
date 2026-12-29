@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -30,6 +30,7 @@ fn package_configuration_keeps_the_native_artifact_and_cli_contracts() {
             path.display()
         );
     }
+
     assert_eq!(config["app"]["windows"][0]["minWidth"], 1280);
     assert_eq!(config["app"]["windows"][0]["minHeight"], 800);
     assert_eq!(config["app"]["windows"][0]["maximized"], true);
@@ -67,4 +68,28 @@ fn package_configuration_keeps_the_native_artifact_and_cli_contracts() {
         envelope["data"]["modes"],
         serde_json::json!(["gui", "headless"])
     );
+}
+
+#[test]
+fn cli_requires_yes_when_stdin_is_not_a_terminal() {
+    let config = tempfile::tempdir().unwrap();
+    for args in [
+        ["printer", "remove", "garage"].as_slice(),
+        &["printer", "tls", "refresh", "garage"],
+        &["files", "delete", "garage", "gcodes:/cube.gcode"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_melt"))
+            .args(args)
+            .args(["--output", "json"])
+            .env("MELT_CONFIG_DIR", config.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run packaged CLI entry point");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let envelope: Value = serde_json::from_slice(&output.stdout).expect("JSON error envelope");
+        assert_eq!(
+            envelope["error"]["message"], "non-interactive mode requires --yes",
+            "{args:?}"
+        );
+    }
 }
