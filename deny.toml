@@ -8,13 +8,10 @@ all-features = true
 # Any RustSec advisory, unmaintained or yanked crate fails; justify each
 # exception here with the advisory id and why it does not apply.
 ignore = [
-  # gtk-rs 0.18 (glib-macros), pinned by Tauri's Linux webview; moves with Tauri.
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error via gtk-rs 0.18, pinned by Tauri" },
   # zbus family, via tauri-plugin-notification > notify-rust; moves with the plugin.
   { id = "RUSTSEC-2026-0370", reason = "zvariant via tauri-plugin-notification > notify-rust > zbus" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names via tauri-plugin-notification > notify-rust > zbus" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive via tauri-plugin-notification > notify-rust > zbus" },
-  { id = "RUSTSEC-2023-0071", reason = "rsa via tapo: only tapo's AES UDP discovery (aes_discovery_query_generator.rs) uses it; Melt never calls discovery; no fixed rsa release" },
   # Maintenance debt: mandatory transitive dependencies, with no patched versions.
   # Remove these exceptions when tapo and las migrate away from chrono/chrono-tz.
   # Upstream: https://github.com/chronotope/chrono/issues/1768
