@@ -101,6 +101,10 @@ fn call_documents(
     second: &str,
     returns_name: bool,
 ) -> Result<Option<String>, String> {
+    let uri = if returns_name { first } else { second };
+    if !crate::library::document_uri(uri) {
+        return Err("not a picked document".into());
+    }
     let (vm, class) = ACTIVITY.get().ok_or("Melt is not running")?;
     vm.attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
         let first = env.new_string(first)?;

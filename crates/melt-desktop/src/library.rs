@@ -16,6 +16,19 @@ pub fn confine(root: &Path, value: &str) -> Option<PathBuf> {
     resolved.starts_with(&root).then_some(resolved)
 }
 
+/// Whether `uri` names a document from another app's provider. A `file://`
+/// URI or one of Melt's own authorities would let the interface read or
+/// overwrite Melt's private files through the document bridge.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn document_uri(uri: &str) -> bool {
+    const PACKAGE: &str = "app.polimero.melt";
+    let Some(rest) = uri.strip_prefix("content://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    !authority.is_empty() && authority != PACKAGE && !authority.starts_with(&format!("{PACKAGE}."))
+}
+
 /// A name from a document provider, if it is safe to create as-is: one
 /// visible path component of reasonable length.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -114,6 +127,27 @@ mod tests {
             long.as_str(),
         ] {
             assert_eq!(file_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_documents_from_other_providers_cross_the_bridge() {
+        for good in [
+            "content://com.android.providers.downloads.documents/document/msf%3A12",
+            "content://com.android.externalstorage.documents/document/primary%3ADocuments%2Fcube.3mf",
+        ] {
+            assert!(document_uri(good), "{good}");
+        }
+        for bad in [
+            "file:///data/user/0/app.polimero.melt/melt.yaml",
+            "/data/user/0/app.polimero.melt/melt.yaml",
+            "content://app.polimero.melt.fileprovider/root/melt.yaml",
+            "content://app.polimero.melt/x",
+            "CONTENT://app.polimero.melt.fileprovider/x",
+            "content://",
+            "",
+        ] {
+            assert!(!document_uri(bad), "{bad}");
         }
     }
 

@@ -1,6 +1,7 @@
 package app.polimero.melt
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -115,10 +116,19 @@ class MainActivity : TauriActivity() {
      * Copies a picked document into Melt's private staging file at `path` and
      * returns the provider's display name, which Rust treats as untrusted.
      */
+    /** Only another app's content provider: never `file://` or Melt's own files. */
+    private fun pickedDocument(uri: String): Uri {
+      val document = Uri.parse(uri)
+      val authority = document.authority.orEmpty()
+      require(document.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotEmpty()) { "not a picked document" }
+      require(authority != BuildConfig.APPLICATION_ID && !authority.startsWith(BuildConfig.APPLICATION_ID + ".")) { "not a picked document" }
+      return document
+    }
+
     @JvmStatic
     fun importDocument(uri: String, path: String): String {
       val resolver = (current.get() ?: error("Melt is not running")).contentResolver
-      val document = Uri.parse(uri)
+      val document = pickedDocument(uri)
       (resolver.openInputStream(document) ?: error("document is unreadable")).use { input ->
         FileOutputStream(path).use { output -> input.copyTo(output) }
       }
@@ -132,7 +142,7 @@ class MainActivity : TauriActivity() {
     @JvmStatic
     fun exportDocument(path: String, uri: String) {
       val resolver = (current.get() ?: error("Melt is not running")).contentResolver
-      (resolver.openOutputStream(Uri.parse(uri), "wt") ?: error("document is unwritable")).use { output ->
+      (resolver.openOutputStream(pickedDocument(uri), "wt") ?: error("document is unwritable")).use { output ->
         FileInputStream(path).use { input -> input.copyTo(output) }
       }
     }
