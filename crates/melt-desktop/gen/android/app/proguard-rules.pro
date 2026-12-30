@@ -22,3 +22,6 @@
 
 # Called only through JNI by rustls-platform-verifier.
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+# Called only through JNI from src/android.rs.
+-keep class app.polimero.melt.SecretBox { *; }

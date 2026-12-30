@@ -10,7 +10,6 @@ serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 url.workspace = true
-keyring.workspace = true
 openssl.workspace = true
 serde-saphyr.workspace = true
 sha2.workspace = true
@@ -29,6 +28,11 @@ tokio.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "test-util"] }
+
+# keyring's Android build is a silent in-memory mock; Android seals secrets
+# with Android Keystore instead (keychain.rs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring.workspace = true
 
 # Android has no system OpenSSL: build it from source with the NDK compiler.
 [target.'cfg(target_os = "android")'.dependencies]

@@ -7,7 +7,7 @@ import androidx.activity.enableEdgeToEdge
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // Before super.onCreate starts Tauri and its network workers.
-    initTls(applicationContext)
+    initNative(applicationContext)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
   }
@@ -17,6 +17,6 @@ class MainActivity : TauriActivity() {
       System.loadLibrary("melt_desktop")
     }
 
-    @JvmStatic external fun initTls(context: Context)
+    @JvmStatic external fun initNative(context: Context)
   }
 }
