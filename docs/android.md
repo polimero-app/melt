@@ -3,12 +3,14 @@
 Last-updated: 2026-12-30
 
 Melt builds a native `arm64-v8a` debug APK for sideloading onto a Galaxy Tab
-S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phase 2
-of the port is in: the APK stores profiles and secrets privately and monitors
-printers on the local network while it is on screen. Still missing:
+S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phases 2
+to 4 of the port are in: the APK stores profiles and secrets privately,
+monitors printers on the local network while it is on screen, and keeps a
+private file library. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
-  in `app.rs`): profiles, status, and printer controls. Everything else is
+  in `app.rs`): profiles, status, printer controls, printer files, and the
+  file library. Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
   `features`, and the interface hides discovery, cameras, smart plugs,
   firmware, and slicers. Printers are added by address.
@@ -102,14 +104,19 @@ and printing cannot reach anything else. The folder picker is hidden.
 - **Import** uses the system document picker. Kotlin copies the picked
   document into a hidden `.staging` file through Android's `ContentResolver`,
   and Rust publishes it under the provider's name only if that is a plain,
-  visible file name, numbering it (`cube (2).3mf`) rather than replacing a
-  file.
+  visible file name, numbering it (`cube (2).3mf`, `plate (2).gcode.3mf`)
+  rather than replacing a file. Only `content://` documents from other apps
+  are accepted, never `file://` or Melt's own providers.
 - **Download** from a printer is written to a staging file, checked against
   the expected size, and only then copied to the document picked in the save
-  dialog.
+  dialog. The save dialog creates that document up front, so a failed or
+  cancelled download deletes it again.
 - Cancelled or failed transfers delete their staging file, and anything left
   in `.staging` after a crash is removed at the next start, so a partial file
-  never appears in the library.
+  never appears in the library. If Melt is killed mid-download, the empty
+  document from the save dialog stays behind.
+- Opening the system picker puts Melt in the background, so its printer
+  connections drop and reconnect when the picker closes.
 - Temporary files go to the app's cache folder; the system temp folder is not
   writable by apps.
 
@@ -163,6 +170,14 @@ Phase 3, on the Galaxy Tab S10 Ultra (Android 17):
 | --- | --- | --- |
 | Bambu LAN | Two Bambu Lab A1 mini printers on the LAN | Qualified: manual add, live status, lamp on and off, edit, removal, reopen after force-stop without re-entry, and the phase 2 recovery checks |
 | Moonraker | Simulated server only | Not qualified: needs a real Klipper printer |
+
+Phase 4 file checks, against an A1 mini: a sliced `.gcode.3mf` imported from
+Downloads (byte-identical) and a `.gcode` from device storage, a duplicate
+import, CPU previews, the print panel with its plate picker, printer files
+listed and downloaded through the save dialog (7.4 MB and 6.8 MB, sizes
+matching), a download cancelled at 1.2 MB, and one killed mid-transfer. Crafted
+paths outside the library and `file://` or Melt-owned URIs were refused.
+Starting a print from the tablet was not part of the checks.
 
 The interface was checked in landscape and portrait, including rotating while
 editing a profile (the draft survives, the activity is not recreated), the
