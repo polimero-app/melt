@@ -93,3 +93,28 @@ fn cli_requires_yes_when_stdin_is_not_a_terminal() {
         );
     }
 }
+
+#[test]
+fn android_window_drops_desktop_size_constraints_but_keeps_the_main_label() {
+    let config: Value = serde_json::from_str(include_str!("../tauri.android.conf.json"))
+        .expect("valid Android Tauri config");
+
+    // Tauri merges platform files over tauri.conf.json, so anything absent here
+    // (identifier, frontendDist, bundle) is inherited from the desktop config.
+    let windows = config["app"]["windows"]
+        .as_array()
+        .expect("window override");
+    assert_eq!(windows.len(), 1);
+    let window = windows[0].as_object().unwrap();
+    // Capabilities grant permissions to the "main" label, the default.
+    assert_eq!(
+        window
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("main"),
+        "main"
+    );
+    for key in ["width", "height", "minWidth", "minHeight", "maximized"] {
+        assert!(!window.contains_key(key), "Android window sets {key}");
+    }
+}
