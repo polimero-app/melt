@@ -1742,6 +1742,10 @@ fn apply_network_change(change: Change) {
     // Releasing sessions waits for admitted printer calls, which can block on
     // a network timeout; keep that off the Android main thread.
     thread::spawn(move || {
+        // One change at a time, so the last `network-access` emitted carries
+        // the newest state even when Android reports changes in quick bursts.
+        static APPLYING: Mutex<()> = Mutex::new(());
+        let _applying = APPLYING.lock().unwrap_or_else(|error| error.into_inner());
         let entries = suspend_monitoring(&app.state::<MonitorState>());
         if !entries.is_empty() {
             let _ = app.emit("monitoring-updated", entries);
