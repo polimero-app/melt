@@ -4,3 +4,5 @@
 /tauri.build.gradle.kts
 /proguard-tauri.pro
 /tauri.properties
+# Bundle resources and the config Tauri copies in at build time.
+/src/main/assets/
