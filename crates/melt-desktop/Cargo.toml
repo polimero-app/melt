@@ -57,6 +57,11 @@ bytemuck = { version = "1.25", features = ["derive"], optional = true }
 melt-cli = { path = "../melt-cli" }
 tauri = { version = "2", features = ["tray-icon"] }
 
+# The Kotlin half of the verifier ships through Gradle (gen/android/app/build.gradle.kts).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
 [features]
 default = ["gpu-previews"]
 gpu-previews = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]

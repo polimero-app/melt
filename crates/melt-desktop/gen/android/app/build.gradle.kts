@@ -14,6 +14,18 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The Kotlin half of rustls-platform-verifier must match the Rust half pinned in Cargo.lock.
+val rustlsVerifierVersion = rootProject.file("../../../../Cargo.lock").readLines()
+    .dropWhile { it != "name = \"rustls-platform-verifier-android\"" }
+    .getOrNull(1)?.substringAfter('"')?.substringBefore('"')
+    ?: error("rustls-platform-verifier-android missing from Cargo.lock")
+
+repositories {
+    maven {
+        url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "app.polimero.melt"
@@ -75,6 +87,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("org.rustls:rustls-platform-verifier:$rustlsVerifierVersion")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
