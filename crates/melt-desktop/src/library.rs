@@ -26,7 +26,14 @@ pub fn document_uri(uri: &str) -> bool {
         return false;
     };
     let authority = rest.split('/').next().unwrap_or_default();
-    !authority.is_empty() && authority != PACKAGE && !authority.starts_with(&format!("{PACKAGE}."))
+    // Plain host-like authorities only: `0@…` (another user profile) or
+    // percent-escapes would hide Melt's own provider from the comparison.
+    !authority.is_empty()
+        && authority
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && authority != PACKAGE
+        && !authority.starts_with(&format!("{PACKAGE}."))
 }
 
 /// A name from a document provider, if it is safe to create as-is: one
@@ -144,6 +151,9 @@ mod tests {
             "content://app.polimero.melt.fileprovider/root/melt.yaml",
             "content://app.polimero.melt/x",
             "CONTENT://app.polimero.melt.fileprovider/x",
+            "content://0@app.polimero.melt.fileprovider/x",
+            "content://app%2Epolimero.melt.fileprovider/x",
+            "content://user:pw@app.polimero.melt/x",
             "content://",
             "",
         ] {

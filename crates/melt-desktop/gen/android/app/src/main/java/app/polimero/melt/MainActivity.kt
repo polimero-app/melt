@@ -119,8 +119,9 @@ class MainActivity : TauriActivity() {
     /** Only another app's content provider: never `file://` or Melt's own files. */
     private fun pickedDocument(uri: String): Uri {
       val document = Uri.parse(uri)
-      val authority = document.authority.orEmpty()
-      require(document.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotEmpty()) { "not a picked document" }
+      val authority = document.encodedAuthority.orEmpty()
+      // A `0@` user prefix or escapes would hide Melt's own provider from the check below.
+      require(document.scheme == ContentResolver.SCHEME_CONTENT && Regex("[A-Za-z0-9._-]+").matches(authority)) { "not a picked document" }
       require(authority != BuildConfig.APPLICATION_ID && !authority.startsWith(BuildConfig.APPLICATION_ID + ".")) { "not a picked document" }
       return document
     }
