@@ -190,20 +190,7 @@ impl Preferences {
 }
 
 pub fn preferences_dir() -> Result<PathBuf, PreferencesError> {
-    if let Some(dir) = env::var_os("MELT_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(dir));
-    }
-    #[cfg(target_os = "windows")]
-    let base = env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let base = env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join("Library/Application Support"));
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-    base.map(|path| path.join("melt")).ok_or_else(|| {
+    crate::config::melt_dir().ok_or_else(|| {
         PreferencesError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "locating preferences directory",

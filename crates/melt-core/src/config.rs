@@ -4,6 +4,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use serde::{Deserialize, Serialize};
@@ -683,11 +684,46 @@ fn lock_config(dir: &Path) -> Result<File, ConfigError> {
     Ok(lock)
 }
 
-pub fn config_dir() -> Result<PathBuf, ConfigError> {
-    if let Some(dir) = env::var_os("MELT_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(dir));
-    }
+static APP_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// Mobile hosts have no HOME or XDG directories, so the app hands over its
+/// private directory once at startup, before anything loads profiles.
+/// Returns false when a directory was already set.
+pub fn set_app_config_dir(dir: PathBuf) -> bool {
+    APP_CONFIG_DIR.set(dir).is_ok()
+}
+
+pub fn config_dir() -> Result<PathBuf, ConfigError> {
+    melt_dir().ok_or_else(|| {
+        ConfigError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "locating config directory",
+        ))
+    })
+}
+
+/// The directory holding config, preferences, and caches.
+pub(crate) fn melt_dir() -> Option<PathBuf> {
+    resolve_melt_dir(
+        env::var_os("MELT_CONFIG_DIR"),
+        APP_CONFIG_DIR.get(),
+        platform_config_dir,
+    )
+}
+
+fn resolve_melt_dir(
+    configured: Option<std::ffi::OsString>,
+    app: Option<&PathBuf>,
+    platform: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    configured
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| app.cloned())
+        .or_else(platform)
+}
+
+fn platform_config_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let base = env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -698,13 +734,7 @@ pub fn config_dir() -> Result<PathBuf, ConfigError> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-
-    base.map(|path| path.join("melt")).ok_or_else(|| {
-        ConfigError::Io(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "locating config directory",
-        ))
-    })
+    base.map(|path| path.join("melt"))
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -746,6 +776,23 @@ fn sync_directory(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_dir_prefers_the_environment_then_the_app_then_the_platform() {
+        let app = PathBuf::from("/data/user/0/app.polimero.melt/files");
+        let platform = || Some(PathBuf::from("/home/u/.config/melt"));
+        assert_eq!(
+            resolve_melt_dir(Some("/tmp/melt".into()), Some(&app), platform),
+            Some(PathBuf::from("/tmp/melt"))
+        );
+        assert_eq!(
+            resolve_melt_dir(Some("".into()), Some(&app), platform),
+            Some(app.clone())
+        );
+        assert_eq!(resolve_melt_dir(None, None, platform), platform());
+        // Android has no HOME or XDG: without the app directory, fail loudly.
+        assert_eq!(resolve_melt_dir(None, None, || None), None);
+    }
 
     const CONFIG: &str = r#"version: 1
 profiles:

@@ -3168,7 +3168,13 @@ fn cache_preview(
 /// after restarting the app, never re-pays render cost for an unchanged
 /// file. Cache misses or write failures are silently ignored: a thumbnail
 /// is a nice-to-have, never worth failing the request over.
+/// Android keeps thumbnails in the OS-managed cache directory.
+static PREVIEW_CACHE_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 fn preview_cache_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = PREVIEW_CACHE_DIR.get() {
+        return Some(dir.clone());
+    }
     Some(preferences::preferences_dir().ok()?.join("thumbnails"))
 }
 
@@ -4198,8 +4204,17 @@ pub fn run() {
         .setup(|app| {
             // Android LAN access waits for the lifecycle controller (foreground and
             // local-network permission); until then mobile starts no workers.
+            // Before any profile or preference load. If Android cannot resolve
+            // them, config access reports unreadable instead of guessing a path.
             #[cfg(mobile)]
-            let _ = app;
+            {
+                if let Ok(dir) = app.path().app_config_dir() {
+                    melt_core::config::set_app_config_dir(dir);
+                }
+                if let Ok(dir) = app.path().app_cache_dir() {
+                    let _ = PREVIEW_CACHE_DIR.set(dir.join("thumbnails"));
+                }
+            }
             #[cfg(desktop)]
             {
                 let state = app.state::<MonitorState>().inner().clone();
