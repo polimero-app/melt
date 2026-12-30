@@ -22,7 +22,7 @@ use melt_core::{
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Semaphore;
 
-use crate::CommandError;
+use crate::app::CommandError;
 
 const UPDATED_EVENT: &str = "plugs-updated";
 const POLL_CONCURRENCY: usize = 4;

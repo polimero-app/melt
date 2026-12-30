@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 build = "build.rs"
 
+# The Android shared library and the desktop launcher both build from src/lib.rs.
+[lib]
+name = "melt_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [[bin]]
 name = "melt"
 path = "src/main.rs"
