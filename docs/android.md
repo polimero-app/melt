@@ -132,3 +132,19 @@ times in quick succession, reopened exactly two. After Wi-Fi was off for 15
 seconds, both were live again about 10 seconds after it returned. A profile
 pointed at the other printer's address was refused for its whole run and kept
 its original pin, connecting again once its address was restored.
+
+## Tablet qualification
+
+Phase 3, on the Galaxy Tab S10 Ultra (Android 17):
+
+| Driver | Device | Result |
+| --- | --- | --- |
+| Bambu LAN | Two Bambu Lab A1 mini printers on the LAN | Qualified: manual add, live status, lamp on and off, edit, removal, reopen after force-stop without re-entry, and the phase 2 recovery checks |
+| Moonraker | Simulated server only | Not qualified: needs a real Klipper printer |
+
+The interface was checked in landscape and portrait, including rotating while
+editing a profile (the draft survives, the activity is not recreated), the
+soft keyboard (the focused field stays visible), scrolling, dialogs, and
+Android Back. On touchscreens, controls are at least 48 dp. In split-screen
+beside Settings, Melt reflows at half width and keeps monitoring while the
+other app has focus, because it counts as visible.
