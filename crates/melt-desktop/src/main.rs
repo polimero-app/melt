@@ -1,13 +1,17 @@
 //! Desktop launcher: CLI dispatch and Linux startup settings, then the shared app.
+//! Mobile builds load the library through `tauri::mobile_entry_point` instead.
 
+#[cfg(desktop)]
 const SHM_RENDERER_ENV: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
 
 /// Avoids Wayland DMA-BUF presentation failures without disabling the renderer
 /// and leaving WebCodecs without a shared GL display. An explicit "0" wins.
+#[cfg(desktop)]
 fn forces_shm_renderer(already_set: bool, wayland_session: bool) -> bool {
     cfg!(target_os = "linux") && wayland_session && !already_set
 }
 
+#[cfg(desktop)]
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if !args.is_empty() {
@@ -26,6 +30,11 @@ fn main() {
         unsafe { std::env::set_var(SHM_RENDERER_ENV, "1") };
     }
 
+    melt_desktop::run();
+}
+
+#[cfg(mobile)]
+fn main() {
     melt_desktop::run();
 }
 

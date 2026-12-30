@@ -1,3 +1,7 @@
+// ponytail: desktop-only commands (slicers) stay compiled but unregistered on
+// mobile; cfg-gating every helper they reach is churn until mobile diverges more.
+#![cfg_attr(mobile, allow(dead_code))]
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io::{Read, Write},
@@ -4212,9 +4216,13 @@ pub fn run() {
             get_preferences,
             update_notification_preferences,
             update_firmware_catalogue_preferences,
+            #[cfg(desktop)]
             save_slicer,
+            #[cfg(desktop)]
             set_slicer_enabled,
+            #[cfg(desktop)]
             remove_slicer,
+            #[cfg(desktop)]
             detect_slicers,
             configured_printers,
             registered_drivers,
@@ -4254,8 +4262,11 @@ pub fn run() {
             printer_file_upload,
             printer_file_delete,
             printer_file_preview,
+            #[cfg(desktop)]
             open_file_with_slicer,
+            #[cfg(desktop)]
             list_slicer_processes,
+            #[cfg(desktop)]
             stop_slicer_process,
             printer_emergency_stop,
             camera_snapshot,
