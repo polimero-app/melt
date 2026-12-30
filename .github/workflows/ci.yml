@@ -58,6 +58,39 @@ jobs:
           bun-version: 1.4.4
       - run: make ci-ui
 
+  # Reproducible ARM64 debug APK from the committed Android project; see docs/android.md.
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "30.0.16248370"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Install the NDK and Tauri CLI
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-37.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install tauri-cli --version 2.13.1 --locked
+      - run: make ui-install ui-build
+      - run: cargo tree --locked -p melt-desktop --target aarch64-linux-android > /dev/null
+      - name: Build the debug APK
+        working-directory: crates/melt-desktop
+        run: |
+          cargo tauri android build --debug --apk --target aarch64
+          git diff --exit-code -- . ../../Cargo.lock
+
   native-build:
     strategy:
       fail-fast: false
