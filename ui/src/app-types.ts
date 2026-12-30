@@ -1,3 +1,4 @@
+import type { Features } from './features'
 import type { MessageKey } from './i18n'
 import type { ConnectionState } from './monitoring'
 import type { AmsDrying } from './drying'
@@ -23,6 +24,7 @@ export type AppInfo = {
   modes: [string, string]
   license: string
   sourceUrl: string
+  features?: Features
 }
 
 export type Printer = {

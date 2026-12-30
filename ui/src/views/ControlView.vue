@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useFeatures } from '../features'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { save as saveFileDialog } from '@tauri-apps/plugin-dialog'
@@ -158,6 +159,7 @@ const {
   printBusy: boolean
   requestPrint: (file: FileEntry, printer?: string) => void
 }>()
+const features = useFeatures()
 
 const files = ref<FileEntry[]>([])
 const keychainChecking = ref(false)
@@ -903,7 +905,7 @@ watch([() => activePrinter?.name, () => capabilities], () => {
   fanDrafts.value = {}
   files.value = []
   filesError.value = undefined
-  if (capabilities?.fileList) void loadFiles()
+  if (features.value.files && capabilities?.fileList) void loadFiles()
 }, { immediate: true })
 
 function plugChanged(plug: PlugSummary) {
@@ -964,7 +966,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Power control stays reachable whatever the printer's connectivity. -->
-    <div v-if="activePrinter && plugsForPrinter(activePrinter.name, plugs).length" class="mx-4 mb-5 space-y-3 rounded-lg border border-gray-200 px-4 py-3 sm:mx-0 dark:border-white/10">
+    <div v-if="features.plugs && activePrinter && plugsForPrinter(activePrinter.name, plugs).length" class="mx-4 mb-5 space-y-3 rounded-lg border border-gray-200 px-4 py-3 sm:mx-0 dark:border-white/10">
       <PlugControl v-for="plug in plugsForPrinter(activePrinter.name, plugs)" :key="plug.id" :plug="plug" :observation="plugObservations[plug.id]" :activity="plugActivity" :refresh="refreshPlugs" :t="t" :locale="locale" @changed="plugChanged(plug)" />
     </div>
 
@@ -1044,8 +1046,9 @@ onUnmounted(() => {
           </div>
         </div>
       </section>
-      <section class="grid items-start grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
+      <section class="grid items-start grid-cols-1 gap-5" :class="{ 'xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]': features.cameras }">
         <CameraViewer
+          v-if="features.cameras"
           ref="controlCameraViewer"
           :source="controlCameraSource"
           :active="cameraMayRun"
@@ -1371,7 +1374,7 @@ onUnmounted(() => {
 
       <section class="mt-5 grid items-start gap-5 xl:grid-cols-[1.35fr_1fr]">
         <!-- Table -->
-        <Card v-if="capabilities?.fileList" class="overflow-hidden">
+        <Card v-if="features.files && capabilities?.fileList" class="overflow-hidden">
           <CardHeader :title="t('dashboard.files')" :icon="PhFolder">
             <IconButton :title="t('dashboard.loadFiles')" :aria-label="t('dashboard.loadFiles')" :disabled="filesLoading" @click="loadFiles"><PhArrowsClockwise class="size-4" :class="filesLoading && 'animate-spin'" aria-hidden="true" /></IconButton>
           </CardHeader>

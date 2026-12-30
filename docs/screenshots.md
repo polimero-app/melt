@@ -2,12 +2,13 @@
 
 Last-updated: 2026-12-30
 
-Nineteen captures of the current production Vue interface, including the
+Twenty-one captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
 whose last job failed (control view and print dialog), plus the Android
-banner shown while the local-network permission is missing.
+banner shown while the local-network permission is missing and the Printers
+and control views as Android shows them.
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -180,6 +181,16 @@ commands are refused, and this banner asks for the permission again (or opens
 Melt's system settings once Android stops prompting). Desktop never shows it.
 
 ![Printers view with a banner explaining that local network access is off](../screenshots/android-network-permission.png)
+
+## Android — printers and control
+
+Android offers only what it has qualified. The Cameras, Smart plugs, and Files
+views are absent, printers are added by address without a network scan, and
+the control view has no camera, printer files, smart plugs, or firmware.
+
+![Printers view on Android with an Add a printer button and no discovery](../screenshots/android-printers.png)
+
+![Printer control view on Android without camera, files, or smart plugs](../screenshots/android-printer-control.png)
 
 ## Reproducing the captures
 

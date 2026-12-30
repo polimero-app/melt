@@ -6,6 +6,7 @@ import { locales, preferredLocale, translate, type Locale, type MessageKey } fro
 import { monitorBadge, type PrinterBadge } from './monitoring'
 import { badgeDotClasses } from './presentation'
 import { commandMessage } from './errors'
+import { allFeatures, featuresKey } from './features'
 import type { CameraSummary } from './cameras'
 import type { PlugObservation, PlugSummary } from './plugs'
 import type { FirmwareUpdateEntry } from './firmware-updates'
@@ -47,6 +48,8 @@ import ConfigView from './views/ConfigView.vue'
 import FilesView from './views/FilesView.vue'
 
 const info = ref<AppInfo>()
+const features = computed(() => info.value?.features ?? allFeatures)
+provide(featuresKey, features)
 const printers = ref<Printer[]>([])
 const drivers = ref<Driver[]>([])
 const monitoring = ref<MonitorEntry[]>([])
@@ -82,12 +85,12 @@ const views: View[] = ['control', 'printers', 'cameras', 'plugs', 'settings', 'f
 const activeView = ref<View>(views.find((view) => view === localStorage.getItem('activeView')) ?? 'control')
 
 const sectionTabs = computed<{ view: View; label: string; icon: Component }[]>(() => [
-  { view: 'printers', label: t('nav.printers'), icon: PhPrinter },
-  { view: 'cameras', label: t('nav.cameras'), icon: PhVideoCamera },
-  { view: 'plugs', label: t('nav.plugs'), icon: PhPlug },
-  { view: 'settings', label: t('nav.settings'), icon: PhGearSix },
-  { view: 'files', label: t('nav.files'), icon: PhFolder },
-])
+  { view: 'printers' as const, label: t('nav.printers'), icon: PhPrinter, shown: true },
+  { view: 'cameras' as const, label: t('nav.cameras'), icon: PhVideoCamera, shown: features.value.cameras },
+  { view: 'plugs' as const, label: t('nav.plugs'), icon: PhPlug, shown: features.value.plugs },
+  { view: 'settings' as const, label: t('nav.settings'), icon: PhGearSix, shown: true },
+  { view: 'files' as const, label: t('nav.files'), icon: PhFolder, shown: features.value.files },
+].filter((tab) => tab.shown))
 
 // Below this the tab strip reads better than a dropdown; above it the strip
 // starts scrolling and the active printer can end up off-screen.
@@ -287,9 +290,28 @@ async function load() {
   profileError.value = undefined
   void loadPreferences()
 
-  void loadCameras()
-  void loadPlugs()
-  void loadPlugObservations()
+  // First, so nothing asks for a feature this platform refuses.
+  try {
+    info.value = await invoke<AppInfo>('app_info')
+  } catch (reason) {
+    loadError.value = message(reason)
+  }
+  // A stored view this platform hides falls back to the control view.
+  if (!sectionTabs.value.some((tab) => tab.view === activeView.value)) activeView.value = 'control'
+  if (features.value.cameras) {
+    // A webview reload leaves the previous page's viewers running.
+    void invoke('camera_viewer_stop').catch(() => undefined)
+    void loadCameras()
+  }
+  if (features.value.firmware) {
+    void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
+      if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
+    }, () => undefined)
+  }
+  if (features.value.plugs) {
+    void loadPlugs()
+    void loadPlugObservations()
+  }
 
   // Before selecting a printer, so Android does not probe one it cannot reach.
   try {
@@ -298,14 +320,10 @@ async function load() {
     // Older backends have no gate.
   }
 
-  const [appInfo, profiles, availableDrivers] = await Promise.allSettled([
-    invoke<AppInfo>('app_info'),
+  const [profiles, availableDrivers] = await Promise.allSettled([
     invoke<Printer[]>('configured_printers'),
     invoke<Driver[]>('registered_drivers'),
   ])
-
-  if (appInfo.status === 'fulfilled') info.value = appInfo.value
-  else loadError.value = message(appInfo.reason)
 
   if (profiles.status === 'fulfilled') {
     printers.value = profiles.value
@@ -414,7 +432,7 @@ async function selectPrinter(name: string, refresh = true, focus = refresh) {
     const result = await invoke<{ capabilities: Capabilities }>('printer_capabilities', { name })
     if (request !== selectionRequest || activePrinterId.value !== name) return
     capabilities.value = result.capabilities
-    if (result.capabilities.firmwareUpdateCheck) void loadFirmwareUpdates(name)
+    if (result.capabilities.firmwareUpdateCheck && features.value.firmware) void loadFirmwareUpdates(name)
   } catch (reason) {
     showToast(message(reason), 'error')
   }
@@ -488,8 +506,6 @@ watchEffect(() => {
 })
 
 onMounted(() => {
-  // A webview reload leaves the previous page's viewers running.
-  void invoke('camera_viewer_stop').catch(() => undefined)
   document.addEventListener('visibilitychange', handleDocumentVisibility)
   systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
   systemPrefersDark.value = systemThemeQuery.matches
@@ -509,9 +525,6 @@ onMounted(() => {
     else firmwareUpdates.value.splice(index, 1, event.payload)
   }).then((unlisten) => {
     firmwareUpdatesUnlisten = unlisten
-    void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
-      if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
-    })
   })
   void listen<NetworkAccess>('network-access', (event) => {
     applyNetworkAccess(event.payload)

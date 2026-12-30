@@ -47,9 +47,45 @@ mod plugs;
 #[path = "webrtc_camera.rs"]
 mod webrtc_camera;
 
+#[derive(Serialize)]
+struct AppInfoResponse {
+    #[serde(flatten)]
+    info: AppInfo,
+    features: Features,
+}
+
+/// What the interface may offer on this platform, so it hides what IPC refuses.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Features {
+    discovery: bool,
+    cameras: bool,
+    plugs: bool,
+    files: bool,
+    firmware: bool,
+    slicers: bool,
+    system_notifications: bool,
+}
+
+fn features(mobile: bool) -> Features {
+    let on = |command: &str| !mobile || MOBILE_COMMANDS.contains(&command);
+    Features {
+        discovery: on("discover_printers"),
+        cameras: on("camera_list"),
+        plugs: on("plug_list"),
+        files: on("library_files"),
+        firmware: on("printer_firmware_updates"),
+        slicers: on("detect_slicers"),
+        system_notifications: !mobile,
+    }
+}
+
 #[tauri::command(async)]
-fn app_info() -> AppInfo {
-    melt_core::app_info()
+fn app_info() -> AppInfoResponse {
+    AppInfoResponse {
+        info: melt_core::app_info(),
+        features: features(cfg!(mobile)),
+    }
 }
 
 /// Errors cross the IPC boundary as stable codes so the interface can render
@@ -1803,21 +1839,19 @@ const OFFLINE_COMMANDS: &[&str] = &[
 ];
 
 /// Commands qualified on Android: deny by default, so a new desktop command
-/// stays unreachable there until it is tested on the tablet. Discovery and
-/// camera streaming wait for phase 5; slicers are desktop-only.
+/// stays unreachable there until it is tested on the tablet. Phase 3 covers
+/// profiles, status, and printer controls; files wait for phase 4, discovery
+/// and cameras for phase 5, and slicers are desktop-only. `features` derives
+/// what the interface shows from this list.
 const MOBILE_COMMANDS: &[&str] = &[
     "app_info",
     "get_preferences",
     "update_notification_preferences",
-    "update_firmware_catalogue_preferences",
     "configured_printers",
     "registered_drivers",
     "printer_capabilities",
     "monitored_printers",
     "cached_monitoring",
-    "cached_firmware_updates",
-    "printer_firmware_updates",
-    "printer_public_firmware_catalogue",
     "probe_keychain",
     "printer_status",
     "create_configured_printer",
@@ -1825,15 +1859,6 @@ const MOBILE_COMMANDS: &[&str] = &[
     "remove_configured_printer",
     "preview_printer_tls",
     "refresh_printer_tls",
-    "printer_files",
-    "library_files",
-    "library_delete_file",
-    "library_add_file",
-    "library_file_preview",
-    "set_library_path",
-    "print_library_file",
-    "inspect_library_print",
-    "inspect_printer_print",
     "printer_job_action",
     "printer_temperature_set",
     "printer_fan_set",
@@ -1843,27 +1868,7 @@ const MOBILE_COMMANDS: &[&str] = &[
     "printer_ams_drying_set",
     "printer_speed_set",
     "printer_device_action",
-    "printer_file_download",
-    "cancel_file_transfer",
-    "printer_file_upload",
-    "printer_file_delete",
-    "printer_file_preview",
     "printer_emergency_stop",
-    "camera_viewer_stop",
-    "camera_list",
-    "camera_remove",
-    "camera_link",
-    "camera_unlink",
-    "camera_select",
-    "plug_list",
-    "plug_add",
-    "plug_edit",
-    "plug_remove",
-    "plug_link",
-    "plug_unlink",
-    "plug_status",
-    "plug_set_power",
-    "plug_observations",
     "diagnostics_report",
     "network_access",
     "request_network_access",
@@ -5081,6 +5086,39 @@ mod tests {
                 qualified,
                 "{command}"
             );
+        }
+    }
+
+    #[test]
+    fn features_follow_the_android_allowlist() {
+        let desktop = serde_json::to_value(super::features(false)).unwrap();
+        let android = serde_json::to_value(super::features(true)).unwrap();
+        for feature in [
+            "discovery",
+            "cameras",
+            "plugs",
+            "files",
+            "firmware",
+            "slicers",
+            "systemNotifications",
+        ] {
+            assert_eq!(desktop[feature], true, "{feature}");
+            assert_eq!(android[feature], false, "{feature}");
+        }
+        let active = crate::lifecycle::Access {
+            foreground: true,
+            permission: crate::lifecycle::Permission::Granted,
+            active: true,
+        };
+        // Phase 3 qualifies status, profiles, and printer controls only.
+        for command in [
+            "plug_set_power",
+            "printer_files",
+            "library_files",
+            "printer_firmware_updates",
+            "camera_list",
+        ] {
+            assert!(!super::allowed_now(command, active, true), "{command}");
         }
     }
 

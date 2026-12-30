@@ -7,15 +7,15 @@ S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phase 2
 of the port is in: the APK stores profiles and secrets privately and monitors
 printers on the local network while it is on screen. Still missing:
 
+- Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
+  in `app.rs`): profiles, status, and printer controls. Everything else is
+  refused with `unsupportedOnAndroid`. `app_info` reports the matching
+  `features`, and the interface hides discovery, cameras, smart plugs, files,
+  firmware, and slicers. Printers are added by address.
 - Only the monitor runs on Android. Firmware, presence, and plug pollers
   stay off until they are qualified there.
-- Slicer commands are not registered over Android IPC.
-- Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
-  in `app.rs`) and refuses the rest with `unsupportedOnAndroid`. Discovery
-  and camera streaming are not on it yet.
 - The monitor sends no system notifications on Android; in-app alerts still
   appear.
-- File transfer is unqualified.
 - Model previews render on the CPU. Set `MELT_PREVIEW_RENDERER=gpu` only
   for Vulkan measurements.
 

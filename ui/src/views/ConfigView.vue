@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
+import { useFeatures } from '../features'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type { Locale } from '../i18n'
@@ -44,6 +45,7 @@ const {
   active: boolean
   info: AppInfo | undefined
 }>()
+const features = useFeatures()
 
 const theme = defineModel<'light' | 'dark' | 'system'>('theme', { required: true })
 const locale = defineModel<Locale>('locale', { required: true })
@@ -265,7 +267,7 @@ async function runDiagnostics() {
           </label>
         </div>
       </Card>
-      <Card as="section" class="overflow-hidden">
+      <Card v-if="features.firmware" as="section" class="overflow-hidden">
         <CardHeader :title="t('settingsView.firmwareSources')" :icon="PhGitBranch" />
         <label for="public-firmware-catalogue" class="flex cursor-pointer items-center justify-between gap-3 px-4 py-5 hover:bg-gray-50 sm:px-6 dark:hover:bg-white/5">
           <span class="flex grow flex-col">
@@ -275,7 +277,7 @@ async function runDiagnostics() {
           <Switch id="public-firmware-catalogue" v-model="publicFirmwareCatalogue" :label="t('settingsView.publicFirmwareCatalogue')" @update:model-value="updatePublicFirmwareCatalogue" />
         </label>
       </Card>
-      <Card as="section" class="overflow-hidden">
+      <Card v-if="features.slicers" as="section" class="overflow-hidden">
         <CardHeader :title="t('settingsView.slicers')" :icon="PhDesktop" />
         <div class="divide-y divide-gray-200 dark:divide-white/10">
           <div v-for="(slicer, slicerIndex) in slicers" :key="slicer.name" class="flex items-center justify-between gap-3 px-4 py-5 hover:bg-gray-50 sm:px-6 dark:hover:bg-white/5">
