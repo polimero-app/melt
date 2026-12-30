@@ -29,3 +29,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "test-util"] }
+
+# Android has no system OpenSSL: build it from source with the NDK compiler.
+[target.'cfg(target_os = "android")'.dependencies]
+openssl = { workspace = true, features = ["vendored"] }
