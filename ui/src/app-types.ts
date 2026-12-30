@@ -24,6 +24,7 @@ export type AppInfo = {
   modes: [string, string]
   license: string
   sourceUrl: string
+  platform?: 'android' | 'desktop'
   features?: Features
 }
 

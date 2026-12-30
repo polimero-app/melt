@@ -65,16 +65,21 @@ pub fn report_network_available<'caller>(_env: EnvUnowned<'caller>, _class: JCla
 
 /// Shows the permission prompt, or Melt's settings once Android stops showing it.
 pub(crate) fn request_local_network() {
+    call_activity(jni_str!("requestLocalNetwork"));
+}
+
+/// Moves Melt to the background, as Back does in other Android apps.
+pub(crate) fn leave_app() {
+    call_activity(jni_str!("leaveApp"));
+}
+
+/// Calls a no-argument static method of `MainActivity`.
+fn call_activity(method: &'static jni::strings::JNIStr) {
     let Some((vm, class)) = ACTIVITY.get() else {
         return;
     };
     let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let result = env.call_static_method(
-            class,
-            jni_str!("requestLocalNetwork"),
-            jni_sig!(() -> void),
-            &[],
-        );
+        let result = env.call_static_method(class, method, jni_sig!(() -> void), &[]);
         if env.exception_check() {
             env.exception_clear();
         }

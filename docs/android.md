@@ -12,6 +12,8 @@ printers on the local network while it is on screen. Still missing:
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
   `features`, and the interface hides discovery, cameras, smart plugs, files,
   firmware, and slicers. Printers are added by address.
+- Android Back closes the topmost dialog, menu, or panel, and otherwise
+  moves Melt to the background (`leave_app`) instead of finishing it.
 - Only the monitor runs on Android. Firmware, presence, and plug pollers
   stay off until they are qualified there.
 - The monitor sends no system notifications on Android; in-app alerts still

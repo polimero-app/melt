@@ -107,5 +107,12 @@ class MainActivity : TauriActivity() {
       val activity = current.get() ?: return
       activity.runOnUiThread { activity.askAgain() }
     }
+
+    /** Back with nothing left to close: background Melt as other apps do, rather than finishing it. */
+    @JvmStatic
+    fun leaveApp() {
+      val activity = current.get() ?: return
+      activity.runOnUiThread { activity.moveTaskToBack(true) }
+    }
   }
 }

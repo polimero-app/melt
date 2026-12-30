@@ -2,6 +2,8 @@
 import { computed, onMounted, provide, onUnmounted, ref, watchEffect, type Component } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { onBackButtonPress } from '@tauri-apps/api/app'
+import { handleBack } from './back'
 import { locales, preferredLocale, translate, type Locale, type MessageKey } from './i18n'
 import { monitorBadge, type PrinterBadge } from './monitoring'
 import { badgeDotClasses } from './presentation'
@@ -73,6 +75,7 @@ let monitorUnlisten: UnlistenFn | undefined
 let firmwareUpdatesUnlisten: UnlistenFn | undefined
 let presenceUnlisten: UnlistenFn | undefined
 let networkAccessUnlisten: UnlistenFn | undefined
+let backListener: { unregister: () => Promise<void> } | undefined
 let notificationUnlisten: UnlistenFn | undefined
 let plugsUnlisten: UnlistenFn | undefined
 let selectionRequest = 0
@@ -295,6 +298,12 @@ async function load() {
     info.value = await invoke<AppInfo>('app_info')
   } catch (reason) {
     loadError.value = message(reason)
+  }
+  // Without a handler Android Back finishes the activity, even with a dialog open.
+  if (info.value?.platform === 'android') {
+    void onBackButtonPress(() => handleBack(document, () => void invoke('leave_app'))).then((listener) => {
+      backListener = listener
+    })
   }
   // A stored view this platform hides falls back to the control view.
   if (!sectionTabs.value.some((tab) => tab.view === activeView.value)) activeView.value = 'control'
@@ -563,6 +572,7 @@ onUnmounted(() => {
   firmwareUpdatesUnlisten?.()
   presenceUnlisten?.()
   networkAccessUnlisten?.()
+  void backListener?.unregister()
   notificationUnlisten?.()
   plugsUnlisten?.()
   if (toastTimer !== undefined) window.clearTimeout(toastTimer)

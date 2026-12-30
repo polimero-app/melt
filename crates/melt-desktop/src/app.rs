@@ -51,6 +51,7 @@ mod webrtc_camera;
 struct AppInfoResponse {
     #[serde(flatten)]
     info: AppInfo,
+    platform: &'static str,
     features: Features,
 }
 
@@ -84,6 +85,11 @@ fn features(mobile: bool) -> Features {
 fn app_info() -> AppInfoResponse {
     AppInfoResponse {
         info: melt_core::app_info(),
+        platform: if cfg!(target_os = "android") {
+            "android"
+        } else {
+            "desktop"
+        },
         features: features(cfg!(mobile)),
     }
 }
@@ -1803,6 +1809,13 @@ fn request_network_access() {
     crate::android::request_local_network();
 }
 
+/// Android Back with nothing left to close in the interface.
+#[tauri::command]
+fn leave_app() {
+    #[cfg(target_os = "android")]
+    crate::android::leave_app();
+}
+
 /// Commands that never touch the network, so they keep working while Android
 /// blocks it. Everything else is refused then: deny by default.
 const OFFLINE_COMMANDS: &[&str] = &[
@@ -1836,6 +1849,7 @@ const OFFLINE_COMMANDS: &[&str] = &[
     "plug_observations",
     "network_access",
     "request_network_access",
+    "leave_app",
 ];
 
 /// Commands qualified on Android: deny by default, so a new desktop command
@@ -1872,6 +1886,7 @@ const MOBILE_COMMANDS: &[&str] = &[
     "diagnostics_report",
     "network_access",
     "request_network_access",
+    "leave_app",
 ];
 
 fn allowed_now(command: &str, access: Access, mobile: bool) -> bool {
@@ -4564,7 +4579,8 @@ pub fn run() {
                 diagnostics_report,
                 remove_configured_printer,
                 network_access,
-                request_network_access
+                request_network_access,
+                leave_app
             ];
             move |invoke| {
                 let command = invoke.message.command();
@@ -5047,6 +5063,7 @@ mod tests {
             ("configured_printers", true),
             ("remove_configured_printer", true),
             ("request_network_access", true),
+            ("leave_app", true),
             ("printer_capabilities", false),
             ("printer_light_set", false),
             ("create_configured_printer", false),
@@ -5072,6 +5089,7 @@ mod tests {
         for (command, qualified) in [
             ("printer_status", true),
             ("printer_light_set", true),
+            ("leave_app", true),
             ("create_configured_printer", true),
             ("configured_printers", true),
             ("discover_printers", false),
@@ -5091,6 +5109,10 @@ mod tests {
 
     #[test]
     fn features_follow_the_android_allowlist() {
+        assert_eq!(
+            serde_json::to_value(super::app_info()).unwrap()["platform"],
+            "desktop"
+        );
         let desktop = serde_json::to_value(super::features(false)).unwrap();
         let android = serde_json::to_value(super::features(true)).unwrap();
         for feature in [
