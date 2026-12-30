@@ -66,6 +66,8 @@ struct Features {
     firmware: bool,
     slicers: bool,
     system_notifications: bool,
+    /// Android's library is one private folder; desktop can point it anywhere.
+    library_folder: bool,
 }
 
 fn features(mobile: bool) -> Features {
@@ -78,6 +80,7 @@ fn features(mobile: bool) -> Features {
         firmware: on("printer_firmware_updates"),
         slicers: on("detect_slicers"),
         system_notifications: !mobile,
+        library_folder: !mobile,
     }
 }
 
@@ -766,10 +769,53 @@ fn resolve_absolute_path(value: &str) -> Result<std::path::PathBuf, CommandError
     std::fs::canonicalize(value).map_err(|_| CommandError::new("libraryUnavailable"))
 }
 
+/// Android keeps the whole library in one app-private folder and never
+/// leaves it: no broad storage access, and paths are checked on every use.
+fn mobile_library_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| CommandError::new("libraryUnavailable"))?
+        .join("Library");
+    std::fs::create_dir_all(&root).map_err(|_| CommandError::new("libraryUnavailable"))?;
+    std::fs::canonicalize(root).map_err(|_| CommandError::new("libraryUnavailable"))
+}
+
+/// Imports and downloads are written here first and only published once
+/// complete, so the library never lists a partial file. Hidden from listings
+/// by its leading dot, and emptied at startup after a crash.
+fn mobile_staging_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {
+    let staging = mobile_library_root(app)?.join(".staging");
+    std::fs::create_dir_all(&staging).map_err(|_| CommandError::new("libraryUnavailable"))?;
+    Ok(staging)
+}
+
+/// A library path from the interface: confined to the library on Android,
+/// any existing path on desktop.
+fn library_path(app: &tauri::AppHandle, value: &str) -> Result<std::path::PathBuf, CommandError> {
+    if cfg!(mobile) {
+        let root = mobile_library_root(app)?;
+        return crate::library::confine(&root, value)
+            .ok_or_else(|| CommandError::new("libraryPathInvalid"));
+    }
+    resolve_absolute_path(value)
+}
+
 /// Where the file library opens when no explicit path is given: the last
 /// folder the user browsed (persisted in preferences), falling back to a
 /// `Melt` folder under the user's documents, created on first use.
 fn default_library_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {
+    if cfg!(mobile) {
+        let root = mobile_library_root(app)?;
+        if let Ok(preferences) = preferences::Preferences::load()
+            && let Some(path) = preferences.library_path
+            && let Some(resolved) = crate::library::confine(&root, &path)
+            && resolved.is_dir()
+        {
+            return Ok(resolved);
+        }
+        return Ok(root);
+    }
     if let Ok(preferences) = preferences::Preferences::load()
         && let Some(path) = preferences.library_path
         && let Ok(resolved) = resolve_absolute_path(&path)
@@ -1883,6 +1929,19 @@ const MOBILE_COMMANDS: &[&str] = &[
     "printer_speed_set",
     "printer_device_action",
     "printer_emergency_stop",
+    "printer_files",
+    "printer_file_download",
+    "printer_file_delete",
+    "printer_file_preview",
+    "inspect_printer_print",
+    "cancel_file_transfer",
+    "library_files",
+    "library_add_file",
+    "library_delete_file",
+    "library_file_preview",
+    "set_library_path",
+    "inspect_library_print",
+    "print_library_file",
     "diagnostics_report",
     "network_access",
     "request_network_access",
@@ -2523,7 +2582,7 @@ fn library_files(
     let absolute = if request.path.trim().is_empty() {
         default_library_dir(&app)?
     } else {
-        resolve_absolute_path(&request.path)?
+        library_path(&app, &request.path)?
     };
     let read_dir =
         std::fs::read_dir(&absolute).map_err(|_| CommandError::new("libraryUnavailable"))?;
@@ -2566,10 +2625,16 @@ fn library_files(
         })
     });
     watch_library_dir(&app, &absolute);
-    let library_dir = default_library_dir(&app)?;
+    let library_dir = if cfg!(mobile) {
+        mobile_library_root(&app)?
+    } else {
+        default_library_dir(&app)?
+    };
     Ok(LibraryListResponse {
+        // Android cannot navigate above its library.
         parent: absolute
             .parent()
+            .filter(|_| !cfg!(mobile) || absolute != library_dir)
             .map(|parent| parent.to_string_lossy().into_owned()),
         breadcrumbs: library_breadcrumbs(&absolute, &library_dir),
         path: absolute.to_string_lossy().into_owned(),
@@ -2578,8 +2643,11 @@ fn library_files(
 }
 
 #[tauri::command(async)]
-fn library_delete_file(request: LibraryDeleteRequest) -> Result<(), CommandError> {
-    let absolute = resolve_absolute_path(&request.path)?;
+fn library_delete_file(
+    request: LibraryDeleteRequest,
+    app: tauri::AppHandle,
+) -> Result<(), CommandError> {
+    let absolute = library_path(&app, &request.path)?;
     std::fs::remove_file(&absolute).map_err(|_| CommandError::new("libraryUnavailable"))
 }
 
@@ -2588,13 +2656,18 @@ fn library_add_file(
     request: LibraryAddRequest,
     app: tauri::AppHandle,
 ) -> Result<LibraryListResponse, CommandError> {
-    let directory = resolve_absolute_path(&request.directory)?;
-    let source = std::path::Path::new(&request.source);
-    let filename = source
-        .file_name()
-        .ok_or_else(|| CommandError::new("libraryPathInvalid"))?;
-    let destination = directory.join(filename);
-    std::fs::copy(source, &destination).map_err(|_| CommandError::new("libraryUnavailable"))?;
+    let directory = library_path(&app, &request.directory)?;
+    #[cfg(target_os = "android")]
+    import_document(&app, &directory, &request.source)?;
+    #[cfg(not(target_os = "android"))]
+    {
+        let source = std::path::Path::new(&request.source);
+        let filename = source
+            .file_name()
+            .ok_or_else(|| CommandError::new("libraryPathInvalid"))?;
+        let destination = directory.join(filename);
+        std::fs::copy(source, &destination).map_err(|_| CommandError::new("libraryUnavailable"))?;
+    }
     library_files(
         LibraryListRequest {
             path: directory.to_string_lossy().into_owned(),
@@ -2603,14 +2676,47 @@ fn library_add_file(
     )
 }
 
+/// Copies a picked document into `directory` under its provider name, which
+/// must be a plain file name, numbered rather than replacing an existing file.
+#[cfg(target_os = "android")]
+fn import_document(
+    app: &tauri::AppHandle,
+    directory: &std::path::Path,
+    uri: &str,
+) -> Result<(), CommandError> {
+    let staged = tempfile::NamedTempFile::new_in(mobile_staging_dir(app)?)
+        .map_err(|_| CommandError::new("libraryUnavailable"))?;
+    let name = crate::android::import_document(uri, staged.path())
+        .map_err(|_| CommandError::new("libraryUnavailable"))?;
+    let name = crate::library::file_name(&name)
+        .ok_or_else(|| CommandError::new("libraryPathInvalid"))?
+        .to_owned();
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|_| CommandError::new("libraryUnavailable"))?;
+    let mut staged = staged;
+    loop {
+        match staged.persist_noclobber(crate::library::free_name(directory, &name)) {
+            Ok(_) => return Ok(()),
+            // Another import took the name in between; try the next number.
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                staged = error.file;
+            }
+            Err(_) => return Err(CommandError::new("libraryUnavailable")),
+        }
+    }
+}
+
 /// Persists the folder the file library last browsed, so it reopens there
 /// on the next launch instead of always resetting to the default location.
 #[tauri::command(async)]
 fn set_library_path(
     path: String,
     state: tauri::State<'_, PreferencesState>,
+    app: tauri::AppHandle,
 ) -> Result<(), CommandError> {
-    let absolute = resolve_absolute_path(&path)?;
+    let absolute = library_path(&app, &path)?;
     if !absolute.is_dir() {
         return Err(CommandError::new("libraryPathInvalid"));
     }
@@ -2627,8 +2733,9 @@ fn set_library_path(
 #[tauri::command(async)]
 fn inspect_library_print(
     request: LibraryInspectRequest,
+    app: tauri::AppHandle,
 ) -> Result<melt_core::bambu::PrintPackage, CommandError> {
-    let absolute = resolve_absolute_path(&request.path)?;
+    let absolute = library_path(&app, &request.path)?;
     melt_core::bambu::inspect_print_package(&absolute)
         .map_err(|_| CommandError::new("jobFileInvalid"))
 }
@@ -2666,7 +2773,7 @@ fn print_library_file(
     state: tauri::State<'_, MonitorState>,
     app: tauri::AppHandle,
 ) -> Result<moonraker::JobResult, CommandError> {
-    let absolute = resolve_absolute_path(&request.path)?;
+    let absolute = library_path(&app, &request.path)?;
     let source_filename = absolute
         .file_name()
         .and_then(|name| name.to_str())
@@ -3136,10 +3243,16 @@ fn printer_file_download(
 ) -> Result<u64, CommandError> {
     let printer = desktop_printer(&request.name, Operation::FileDownload)?;
     let destination = std::path::Path::new(&request.destination);
-    let parent = destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
+    // Android's destination is a picked document: stage privately, export once complete.
+    let parent = if cfg!(target_os = "android") {
+        mobile_staging_dir(&app)?
+    } else {
+        destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .to_path_buf()
+    };
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .map_err(|_| CommandError::of("fileDestinationUnwritable", Operation::FileDownload))?;
     let transfer_id = request
@@ -3194,6 +3307,11 @@ fn printer_file_download(
                 .as_file_mut()
                 .sync_all()
                 .map_err(|_| CommandError::new("fileIntegrityFailed"))?;
+            #[cfg(target_os = "android")]
+            crate::android::export_document(temporary.path(), &request.destination).map_err(
+                |_| CommandError::of("fileDestinationUnwritable", Operation::FileDownload),
+            )?;
+            #[cfg(not(target_os = "android"))]
             temporary.persist(destination).map_err(|_| {
                 CommandError::of("fileDestinationUnwritable", Operation::FileDownload)
             })?;
@@ -3324,6 +3442,7 @@ fn printer_file_preview(
 fn library_file_preview(
     request: LibraryPreviewRequest,
     state: tauri::State<'_, PreviewState>,
+    app: tauri::AppHandle,
 ) -> Result<FilePreviewResponse, CommandError> {
     let size = if request.large {
         preview::LARGE_SIZE
@@ -3346,7 +3465,7 @@ fn library_file_preview(
         return Ok(preview);
     }
     let _permit = RENDER_SEMAPHORE.acquire();
-    let absolute = resolve_absolute_path(&request.path)?;
+    let absolute = library_path(&app, &request.path)?;
     let png = preview::local_preview(&absolute, size).map_err(preview_error)?;
     let response = FilePreviewResponse {
         kind: "png",
@@ -4474,6 +4593,13 @@ pub fn run() {
                 }
                 if let Ok(dir) = app.path().app_cache_dir() {
                     let _ = PREVIEW_CACHE_DIR.set(dir.join("thumbnails"));
+                    // The system temp folder is not writable by apps on Android.
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = tempfile::env::override_temp_dir(&dir);
+                }
+                // Anything still staged was cut off by a crash or a kill.
+                if let Ok(staging) = mobile_staging_dir(app.handle()) {
+                    let _ = std::fs::remove_dir_all(&staging);
                 }
             }
             let _ = APP.set(app.handle().clone());
@@ -5123,20 +5249,21 @@ mod tests {
             "firmware",
             "slicers",
             "systemNotifications",
+            "libraryFolder",
         ] {
             assert_eq!(desktop[feature], true, "{feature}");
-            assert_eq!(android[feature], false, "{feature}");
+            // Phase 4 qualifies the file library and printer files.
+            assert_eq!(android[feature], feature == "files", "{feature}");
         }
         let active = crate::lifecycle::Access {
             foreground: true,
             permission: crate::lifecycle::Permission::Granted,
             active: true,
         };
-        // Phase 3 qualifies status, profiles, and printer controls only.
+        // Uploads only happen inside print_library_file, from the confined library.
         for command in [
             "plug_set_power",
-            "printer_files",
-            "library_files",
+            "printer_file_upload",
             "printer_firmware_updates",
             "camera_list",
         ] {

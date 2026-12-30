@@ -395,6 +395,7 @@ def capture(args):
         ("android-network-permission.png", "printers", False, "network-permission"),
         ("android-printers.png", "printers", False, "android-printers"),
         ("android-printer-control.png", "control", False, "android-control"),
+        ("android-file-library.png", "files", False, "android-files"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -433,9 +434,9 @@ def capture(args):
                 if kind in ("failed-job", "print-target"):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
-                if kind in ("android-printers", "android-control"):
-                    # Android offers only what it has qualified: no discovery, cameras, plugs, files, or firmware.
-                    scenario["features"] = dict.fromkeys(("discovery", "cameras", "plugs", "files", "firmware", "slicers", "systemNotifications"), False)
+                if kind in ("android-printers", "android-control", "android-files"):
+                    # Android offers only what it has qualified: no discovery, cameras, plugs, or firmware.
+                    scenario["features"] = dict.fromkeys(("discovery", "cameras", "plugs", "firmware", "slicers", "systemNotifications", "libraryFolder"), False) | {"files": True}
                 if kind == "network-permission":
                     # Android 17 before the local-network permission is granted.
                     scenario["networkAccess"] = {"foreground": True, "permission": "denied", "active": False}
@@ -457,15 +458,20 @@ def capture(args):
                     expect(cards.get_by_role("button", name="Open control", exact=True)).to_have_count(len(state["printers"]))
                     expect(cards.get_by_role("button", name=re.compile("Firmware"))).to_have_count(0)
                     check_view_navigation(page)
-                if kind in ("android-printers", "android-control"):
+                if kind in ("android-printers", "android-control", "android-files"):
                     nav = page.get_by_role("navigation", name="Workspace navigation", exact=True)
-                    for hidden in ("Cameras", "Smart plugs", "Files"):
+                    for hidden in ("Cameras", "Smart plugs"):
                         expect(nav.get_by_role("button", name=hidden, exact=True)).to_have_count(0)
+                    expect(nav.get_by_role("button", name="Files", exact=True)).to_have_count(1)
                     if kind == "android-printers":
                         expect(page.get_by_role("button", name="Add a printer", exact=True)).to_be_visible()
+                    elif kind == "android-files":
+                        page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
+                        # The library is one private folder on Android.
+                        expect(page.get_by_role("button", name="Change folder", exact=True)).to_have_count(0)
                     else:
                         page.get_by_role("heading", name="workshop", exact=True).wait_for()
-                    unqualified = ("camera_list", "plug_list", "plug_observations", "printer_files", "library_files", "printer_firmware_updates", "cached_firmware_updates", "discover_printers")
+                    unqualified = ("camera_list", "plug_list", "plug_observations", "printer_firmware_updates", "cached_firmware_updates", "discover_printers")
                     used = page.evaluate("window.__SCREENSHOT_COMMANDS__")
                     assert not set(unqualified) & set(used), set(unqualified) & set(used)
                 if kind == "network-permission":

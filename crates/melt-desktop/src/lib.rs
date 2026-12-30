@@ -3,6 +3,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod app;
+mod library;
 mod lifecycle;
 pub mod preview;
 

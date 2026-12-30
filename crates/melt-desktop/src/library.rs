@@ -1,0 +1,131 @@
+//! The Android file library lives in one app-private folder. Every path the
+//! interface sends back is checked against it, and names that come from
+//! document providers are untrusted.
+
+use std::path::{Path, PathBuf};
+
+/// `value` as an existing path inside `root`, with `..` and symlinks resolved
+/// first so neither can lead out of it. Only absolute paths are accepted: the
+/// interface only sends back paths it was given.
+pub fn confine(root: &Path, value: &str) -> Option<PathBuf> {
+    if value.contains('\0') || !Path::new(value).is_absolute() {
+        return None;
+    }
+    let root = std::fs::canonicalize(root).ok()?;
+    let resolved = std::fs::canonicalize(value).ok()?;
+    resolved.starts_with(&root).then_some(resolved)
+}
+
+/// A name from a document provider, if it is safe to create as-is: one
+/// visible path component of reasonable length.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn file_name(name: &str) -> Option<&str> {
+    let plain = !name.trim().is_empty()
+        && !name.starts_with('.')
+        && name.len() <= 255
+        && !name.contains(['/', '\\', '\0']);
+    plain.then_some(name)
+}
+
+/// Where to put `name` in `directory` without replacing anything there:
+/// `cube.3mf`, then `cube (2).3mf`, `cube (3).3mf`, and so on.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn free_name(directory: &Path, name: &str) -> PathBuf {
+    let taken = |path: &Path| path.symlink_metadata().is_ok();
+    let first = directory.join(name);
+    if !taken(&first) {
+        return first;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .map_or(name.into(), |stem| stem.to_string_lossy());
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy());
+    (2..)
+        .map(|number| match &extension {
+            Some(extension) => directory.join(format!("{stem} ({number}).{extension}")),
+            None => directory.join(format!("{stem} ({number})")),
+        })
+        .find(|candidate| !taken(candidate))
+        .expect("an unused name")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Library");
+        std::fs::create_dir_all(root.join("Models")).unwrap();
+        std::fs::write(root.join("Models/cube.3mf"), b"x").unwrap();
+        (temp, root)
+    }
+
+    #[test]
+    fn confine_accepts_paths_inside_the_library() {
+        let (_temp, root) = library();
+        let root = root.canonicalize().unwrap();
+        assert_eq!(confine(&root, root.to_str().unwrap()).unwrap(), root);
+        let file = root.join("Models/cube.3mf");
+        assert_eq!(confine(&root, file.to_str().unwrap()).unwrap(), file);
+    }
+
+    #[test]
+    fn confine_rejects_escapes() {
+        let (temp, root) = library();
+        std::fs::write(temp.path().join("secret"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path().join("secret"), root.join("link")).unwrap();
+        let escapes = [
+            temp.path().join("secret").to_string_lossy().into_owned(),
+            root.join("Models/../../secret")
+                .to_string_lossy()
+                .into_owned(),
+            root.join("link").to_string_lossy().into_owned(),
+            "/".to_owned(),
+            "Models/cube.3mf".to_owned(),
+            String::new(),
+            format!("{}\0", root.display()),
+            root.join("missing.3mf").to_string_lossy().into_owned(),
+        ];
+        for escape in escapes {
+            assert!(confine(&root, &escape).is_none(), "{escape:?}");
+        }
+    }
+
+    #[test]
+    fn provider_names_must_be_plain_visible_file_names() {
+        for good in ["cube.3mf", "Benchy v2 (final).gcode", "peça.stl"] {
+            assert_eq!(file_name(good), Some(good), "{good}");
+        }
+        let long = "a".repeat(256);
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden.3mf",
+            "a/b.3mf",
+            "..\\b.3mf",
+            "a\0b",
+            " ",
+            long.as_str(),
+        ] {
+            assert_eq!(file_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn duplicate_names_get_a_number_instead_of_replacing() {
+        let (_temp, root) = library();
+        let models = root.join("Models");
+        assert_eq!(free_name(&models, "new.3mf"), models.join("new.3mf"));
+        assert_eq!(free_name(&models, "cube.3mf"), models.join("cube (2).3mf"));
+        std::fs::write(models.join("cube (2).3mf"), b"x").unwrap();
+        assert_eq!(free_name(&models, "cube.3mf"), models.join("cube (3).3mf"));
+        std::fs::write(models.join("README"), b"x").unwrap();
+        assert_eq!(free_name(&models, "README"), models.join("README (2)"));
+    }
+}

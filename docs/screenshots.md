@@ -2,13 +2,13 @@
 
 Last-updated: 2026-12-30
 
-Twenty-one captures of the current production Vue interface, including the
+Twenty-two captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
 whose last job failed (control view and print dialog), plus the Android
-banner shown while the local-network permission is missing and the Printers
-and control views as Android shows them.
+banner shown while the local-network permission is missing and the Printers,
+control, and file library views as Android shows them.
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -184,13 +184,16 @@ Melt's system settings once Android stops prompting). Desktop never shows it.
 
 ## Android — printers and control
 
-Android offers only what it has qualified. The Cameras, Smart plugs, and Files
-views are absent, printers are added by address without a network scan, and
-the control view has no camera, printer files, smart plugs, or firmware.
+Android offers only what it has qualified. The Cameras and Smart plugs views
+are absent, printers are added by address without a network scan, and
+the control view has no camera, smart plugs, or firmware. The file library is
+one private folder, so it has no folder picker.
 
 ![Printers view on Android with an Add a printer button and no discovery](../screenshots/android-printers.png)
 
-![Printer control view on Android without camera, files, or smart plugs](../screenshots/android-printer-control.png)
+![Printer control view on Android with printer files but no camera or smart plugs](../screenshots/android-printer-control.png)
+
+![File library on Android without the folder picker](../screenshots/android-file-library.png)
 
 ## Reproducing the captures
 

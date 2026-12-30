@@ -9,6 +9,7 @@ export type Features = {
   firmware: boolean
   slicers: boolean
   systemNotifications: boolean
+  libraryFolder: boolean
 }
 
 /** Desktop, and backends that predate feature reporting. */
@@ -20,6 +21,7 @@ export const allFeatures: Features = {
   firmware: true,
   slicers: true,
   systemNotifications: true,
+  libraryFolder: true,
 }
 
 export const featuresKey: InjectionKey<ComputedRef<Features>> = Symbol('features')

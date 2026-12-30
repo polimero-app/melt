@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-30T21:45:36+00:00",
+  "capturedAt": "2026-12-30T22:03:37+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "b5e6211146d90b86039b972f43c111ed9f5b9fdf",
-  "frontendSourceSha256": "941fe9bfba7f3f14385dafe3bb15380c2b28033696835c18d85e69b34db2e687",
+  "sourceCommit": "2750ad4a3cbff794d859fa0c3c9c191c7fb563d1",
+  "frontendSourceSha256": "4fd94c5669036878cc05d80438dabff8efbd9b904e4843f46cc9ebe39592a1bb",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
@@ -230,7 +230,7 @@
         3200,
         2200
       ],
-      "sha256": "060cdc7720c134cda14f4e4d89ecc3694ec42a018c6b28b0957e921a262aa4fc",
+      "sha256": "f801712288cc027f646dd8c9667f6b08dd2c94eec994b2843dbc8e925b3fa0c9",
       "playback": []
     },
     {
@@ -240,7 +240,17 @@
         3200,
         3296
       ],
-      "sha256": "13d474be2d65ca2ea69e0cded73f8922f2da4a0089c0c0daab3db92d03ee330e",
+      "sha256": "76fca7a083f0cec52971cae0b4b549ee70be6b4f3bb6a309fefa992accaaf08b",
+      "playback": []
+    },
+    {
+      "file": "android-file-library.png",
+      "view": "android-files",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "2cb473a145e0d14db2d6e9f9f86cc5ef07b0c2ac4d1f76211bf3385efa52901e",
       "playback": []
     }
   ]

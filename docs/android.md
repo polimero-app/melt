@@ -10,7 +10,7 @@ printers on the local network while it is on screen. Still missing:
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, and printer controls. Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
-  `features`, and the interface hides discovery, cameras, smart plugs, files,
+  `features`, and the interface hides discovery, cameras, smart plugs,
   firmware, and slicers. Printers are added by address.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
@@ -90,6 +90,28 @@ also serve as the authenticated data. Files are written atomically with mode
 `0600` in a `0700` directory. If the Keystore is unavailable, saving or
 reading a secret fails with `keychainFailed`; there is no plaintext or
 in-memory fallback.
+
+## File library
+
+The library is one app-private folder, `Library` in the app's data directory,
+and Melt asks for no storage permission. Every library path the interface
+sends back is resolved (including `..` and symlinks) and refused unless it is
+inside that folder, so listing, navigation, deletion, previews, print checks,
+and printing cannot reach anything else. The folder picker is hidden.
+
+- **Import** uses the system document picker. Kotlin copies the picked
+  document into a hidden `.staging` file through Android's `ContentResolver`,
+  and Rust publishes it under the provider's name only if that is a plain,
+  visible file name, numbering it (`cube (2).3mf`) rather than replacing a
+  file.
+- **Download** from a printer is written to a staging file, checked against
+  the expected size, and only then copied to the document picked in the save
+  dialog.
+- Cancelled or failed transfers delete their staging file, and anything left
+  in `.staging` after a crash is removed at the next start, so a partial file
+  never appears in the library.
+- Temporary files go to the app's cache folder; the system temp folder is not
+  writable by apps.
 
 ## Local network and lifecycle
 

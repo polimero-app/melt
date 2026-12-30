@@ -6,7 +6,7 @@ use jni::{
     EnvUnowned, JavaVM,
     errors::ThrowRuntimeExAndDefault,
     jni_mangle, jni_sig, jni_str,
-    objects::{Global, JByteArray, JClass, JObject, JValue},
+    objects::{Global, JByteArray, JClass, JObject, JString, JValue},
     sys::{jboolean, jint},
 };
 
@@ -71,6 +71,68 @@ pub(crate) fn request_local_network() {
 /// Moves Melt to the background, as Back does in other Android apps.
 pub(crate) fn leave_app() {
     call_activity(jni_str!("leaveApp"));
+}
+
+/// Copies the picked document at `uri` into `path` and returns its display name.
+pub(crate) fn import_document(uri: &str, path: &std::path::Path) -> Result<String, String> {
+    call_documents(
+        jni_str!("importDocument"),
+        uri,
+        &path.to_string_lossy(),
+        true,
+    )
+    .map(Option::unwrap_or_default)
+}
+
+/// Writes the private file at `path` to the picked document at `uri`.
+pub(crate) fn export_document(path: &std::path::Path, uri: &str) -> Result<(), String> {
+    call_documents(
+        jni_str!("exportDocument"),
+        &path.to_string_lossy(),
+        uri,
+        false,
+    )
+    .map(|_| ())
+}
+
+fn call_documents(
+    method: &'static jni::strings::JNIStr,
+    first: &str,
+    second: &str,
+    returns_name: bool,
+) -> Result<Option<String>, String> {
+    let (vm, class) = ACTIVITY.get().ok_or("Melt is not running")?;
+    vm.attach_current_thread(|env| -> jni::errors::Result<Option<String>> {
+        let first = env.new_string(first)?;
+        let second = env.new_string(second)?;
+        let arguments = [JValue::from(&first), JValue::from(&second)];
+        let result = if returns_name {
+            env.call_static_method(
+                class,
+                method,
+                jni_sig!((java.lang.String, java.lang.String) -> java.lang.String),
+                &arguments,
+            )
+        } else {
+            env.call_static_method(
+                class,
+                method,
+                jni_sig!((java.lang.String, java.lang.String) -> void),
+                &arguments,
+            )
+        };
+        // An IOException from the provider stays pending until cleared.
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        let result = result?;
+        if !returns_name {
+            return Ok(None);
+        }
+        let name = env.cast_local::<JString>(result.l()?)?;
+        name.try_to_string(env).map(Some)
+    })
+    .map_err(|error| format!("document transfer failed: {error}"))
 }
 
 /// Calls a no-argument static method of `MainActivity`.

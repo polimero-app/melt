@@ -89,7 +89,7 @@ it('explains only a permission problem and retries through Android', async () =>
   expect(invoke).toHaveBeenCalledWith('request_network_access')
 })
 
-const androidFeatures = { discovery: false, cameras: false, plugs: false, files: false, firmware: false, slicers: false, systemNotifications: false }
+const androidFeatures = { discovery: false, cameras: false, plugs: false, files: false, firmware: false, slicers: false, systemNotifications: false, libraryFolder: false }
 
 it('hides features Android has not qualified and loads none of them', async () => {
   const { shell } = await app()

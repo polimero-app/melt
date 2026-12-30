@@ -9,8 +9,11 @@ import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 
 /**
@@ -106,6 +109,32 @@ class MainActivity : TauriActivity() {
     fun requestLocalNetwork() {
       val activity = current.get() ?: return
       activity.runOnUiThread { activity.askAgain() }
+    }
+
+    /**
+     * Copies a picked document into Melt's private staging file at `path` and
+     * returns the provider's display name, which Rust treats as untrusted.
+     */
+    @JvmStatic
+    fun importDocument(uri: String, path: String): String {
+      val resolver = (current.get() ?: error("Melt is not running")).contentResolver
+      val document = Uri.parse(uri)
+      (resolver.openInputStream(document) ?: error("document is unreadable")).use { input ->
+        FileOutputStream(path).use { output -> input.copyTo(output) }
+      }
+      val name = resolver.query(document, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+      }
+      return name ?: document.lastPathSegment ?: ""
+    }
+
+    /** Writes a finished private file to the document the user picked, replacing its contents. */
+    @JvmStatic
+    fun exportDocument(path: String, uri: String) {
+      val resolver = (current.get() ?: error("Melt is not running")).contentResolver
+      (resolver.openOutputStream(Uri.parse(uri), "wt") ?: error("document is unwritable")).use { output ->
+        FileInputStream(path).use { input -> input.copyTo(output) }
+      }
     }
 
     /** Back with nothing left to close: background Melt as other apps do, rather than finishing it. */

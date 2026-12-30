@@ -11,6 +11,7 @@ import { badgeDotClasses } from '../presentation'
 import { canOpenInSlicer, canPrint, naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
 import SlideOver from '../components/SlideOver.vue'
+import { useFeatures } from '../features'
 import Button from '../components/Button.vue'
 import IconButton from '../components/IconButton.vue'
 import MiddleEllipsis from '../components/MiddleEllipsis.vue'
@@ -65,6 +66,7 @@ const {
   isReachable: (badge: PrinterBadge) => boolean
   refreshMonitoring: () => Promise<void>
 }>()
+const features = useFeatures()
 
 const libraryFiles = defineModel<FileEntry[]>('libraryFiles', { required: true })
 
@@ -330,7 +332,7 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
         <p class="mt-2 max-w-4xl text-sm text-gray-500 dark:text-gray-400">{{ t('filesView.description') }}</p>
       </div>
       <div class="mt-5 flex gap-2 lg:mt-0 lg:ml-4 max-lg:w-full">
-        <Button class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="chooseLibraryFolder"><PhFolderOpen class="size-4" aria-hidden="true" /> {{ t('filesView.changeFolder') }}</Button>
+        <Button v-if="features.libraryFolder" class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="chooseLibraryFolder"><PhFolderOpen class="size-4" aria-hidden="true" /> {{ t('filesView.changeFolder') }}</Button>
         <Button class="max-lg:flex-1" :disabled="uploadBusy || !libraryPath" @click="uploadFile"><PhUploadSimple class="size-4" :class="uploadBusy && 'animate-pulse'" aria-hidden="true" /> {{ t('filesView.upload') }}</Button>
         <Button class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="loadLibraryFiles(libraryPath)"><PhArrowsClockwise class="size-4" :class="libraryFilesLoading && 'animate-spin'" aria-hidden="true" /> {{ t('dashboard.refresh') }}</Button>
       </div>
