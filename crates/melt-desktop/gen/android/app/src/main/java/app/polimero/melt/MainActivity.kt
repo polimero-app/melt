@@ -149,11 +149,19 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    /** Deletes a picked document that never received its contents, so no empty file is left behind. */
+    /**
+     * Deletes a picked document that never received its contents, so no empty
+     * file is left behind. Anything with contents, or of unknown size, is the
+     * user's and stays: the save dialog may have picked an existing file.
+     */
     @JvmStatic
     fun discardDocument(uri: String) {
       val resolver = (current.get() ?: error("Melt is not running")).contentResolver
-      DocumentsContract.deleteDocument(resolver, pickedDocument(uri))
+      val document = pickedDocument(uri)
+      val size = resolver.query(document, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+      }
+      if (size == 0L) DocumentsContract.deleteDocument(resolver, document)
     }
 
     /** Back with nothing left to close: background Melt as other apps do, rather than finishing it. */
