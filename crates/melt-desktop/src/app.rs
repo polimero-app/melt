@@ -4196,18 +4196,25 @@ pub fn run() {
         .manage(Arc::new(melt_core::plugs::manager::PlugManager::default()))
         .manage(plugs::SharedSchedule::default())
         .setup(|app| {
-            let state = app.state::<MonitorState>().inner().clone();
-            let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
-            let presence = app.state::<PresenceState>().inner().clone();
-            start_monitor_worker(app.handle().clone(), state, presence.clone());
-            start_firmware_update_worker(app.handle().clone(), firmware_state);
-            start_presence_worker(app.handle().clone(), presence);
-            let plug_manager = app
-                .state::<Arc<melt_core::plugs::manager::PlugManager>>()
-                .inner()
-                .clone();
-            let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
-            plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
+            // Android LAN access waits for the lifecycle controller (foreground and
+            // local-network permission); until then mobile starts no workers.
+            #[cfg(mobile)]
+            let _ = app;
+            #[cfg(desktop)]
+            {
+                let state = app.state::<MonitorState>().inner().clone();
+                let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
+                let presence = app.state::<PresenceState>().inner().clone();
+                start_monitor_worker(app.handle().clone(), state, presence.clone());
+                start_firmware_update_worker(app.handle().clone(), firmware_state);
+                start_presence_worker(app.handle().clone(), presence);
+                let plug_manager = app
+                    .state::<Arc<melt_core::plugs::manager::PlugManager>>()
+                    .inner()
+                    .clone();
+                let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
+                plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
+            }
             Ok(())
         })
         .manage(PreferencesState::default())
