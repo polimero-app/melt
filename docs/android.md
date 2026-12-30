@@ -3,14 +3,12 @@
 Last-updated: 2026-12-30
 
 Melt builds a native `arm64-v8a` debug APK for sideloading onto a Galaxy Tab
-S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. This is
-phase 1 of the Android port. The APK starts the bundled UI, but it is not
-usable for printers yet:
+S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phase 2
+of the port is in: the APK stores profiles and secrets privately and monitors
+printers on the local network while it is on screen. Still missing:
 
-- No background network workers start on Android. Monitoring, firmware,
-  presence, and plug pollers wait for a lifecycle controller that gates them
-  on foreground state and local-network permission.
-- Credentials have no Android Keystore backend yet.
+- Only the monitor runs on Android. Firmware, presence, and plug pollers
+  stay off until they are qualified there.
 - Slicer commands are not registered over Android IPC.
 - Discovery, cameras, file transfer, and system notifications are
   unqualified.
@@ -69,3 +67,62 @@ rewrites any committed file.
   gated yet.
 - **The desktop-only parts** (the `melt-cli` dependency, Tauri's `tray-icon`
   feature, and the CLI entry point) are built for desktop targets only.
+
+## Storage and secrets
+
+Setup points Melt at Tauri's app-private config directory (on Android, the
+app's data root, `/data/user/0/app.polimero.melt`) before anything loads a
+profile, and at `app_cache_dir()/thumbnails` for preview thumbnails.
+`MELT_CONFIG_DIR` still wins when set.
+
+The `keyring` crate's Android build only keeps secrets in memory, so Android
+does not use it. Access codes, TLS fingerprints, and camera and plug
+credentials are sealed instead with an AES-256-GCM key that never leaves
+Android Keystore (alias `melt-secrets`, Kotlin `SecretBox`). Each secret is
+one file under `secrets/`, named by a hash of its service and account, which
+also serve as the authenticated data. Files are written atomically with mode
+`0600` in a `0700` directory. If the Keystore is unavailable, saving or
+reading a secret fails with `keychainFailed`; there is no plaintext or
+in-memory fallback.
+
+## Local network and lifecycle
+
+The manifest declares `INTERNET`, `ACCESS_NETWORK_STATE`, and Android 17's
+`ACCESS_LOCAL_NETWORK`. Below SDK 37 the permission counts as granted.
+
+`MainActivity` reports to Rust whether the app is visible (between `onStart`
+and `onStop`) and the permission state, on every start, resume, stop, and
+permission result. It asks for the permission on the first resume. Melt uses
+the network only while it is visible **and** holds the permission:
+
+- While blocked, the monitor loop idles and IPC refuses every printer command
+  with `networkUnavailable`. Local commands still work: listing and removing
+  profiles, preferences, the library, and cached readings
+  (`OFFLINE_COMMANDS` in `app.rs`).
+- Losing access drops every pooled printer session, which ends Bambu MQTT,
+  and discards results from the ended session. Readings stay on screen
+  marked stale until a new observation succeeds; readings saved by an earlier
+  run start stale too.
+- Regaining access (resume, grant, or Android reporting the default network
+  available again) starts a new session whose first poll skips the UI cache
+  and the retry backoff.
+- If the permission is missing while Melt is on screen, a banner explains why
+  printers do not update. Its button asks again, or opens Melt's system
+  settings once Android stops prompting.
+
+These were checked on the tablet (Android 17) against a fake Moonraker:
+the prompt on first launch, grant, denial and retry, the settings fallback,
+revocation, background and resume (including rapid repeats), screen lock,
+and Wi-Fi recovery. No requests went out before permission, while it was
+denied, while backgrounded, or while locked, and a single polling loop ran
+throughout.
+
+A self-signed HTTPS Moonraker is refused before any request is sent, and is
+reached only when the profile opts out with `insecure`.
+
+With two Bambu printers on the LAN, each profile held one MQTT connection.
+Backgrounding closed both and none reopened while hidden; resuming, even four
+times in quick succession, reopened exactly two. After Wi-Fi was off for 15
+seconds, both were live again about 10 seconds after it returned. A profile
+pointed at the other printer's address was refused for its whole run and kept
+its original pin, connecting again once its address was restored.
