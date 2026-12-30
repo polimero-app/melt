@@ -33,6 +33,7 @@ use openssl::rand::rand_bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
+#[cfg(desktop)]
 use tauri_plugin_notification::NotificationExt;
 
 use crate::{
@@ -1797,8 +1798,76 @@ const OFFLINE_COMMANDS: &[&str] = &[
     "request_network_access",
 ];
 
-fn allowed_now(command: &str, access: Access) -> bool {
-    access.active || OFFLINE_COMMANDS.contains(&command)
+/// Commands qualified on Android: deny by default, so a new desktop command
+/// stays unreachable there until it is tested on the tablet. Discovery and
+/// camera streaming wait for phase 5; slicers are desktop-only.
+const MOBILE_COMMANDS: &[&str] = &[
+    "app_info",
+    "get_preferences",
+    "update_notification_preferences",
+    "update_firmware_catalogue_preferences",
+    "configured_printers",
+    "registered_drivers",
+    "printer_capabilities",
+    "monitored_printers",
+    "cached_monitoring",
+    "cached_firmware_updates",
+    "printer_firmware_updates",
+    "printer_public_firmware_catalogue",
+    "probe_keychain",
+    "printer_status",
+    "create_configured_printer",
+    "update_configured_printer",
+    "remove_configured_printer",
+    "preview_printer_tls",
+    "refresh_printer_tls",
+    "printer_files",
+    "library_files",
+    "library_delete_file",
+    "library_add_file",
+    "library_file_preview",
+    "set_library_path",
+    "print_library_file",
+    "inspect_library_print",
+    "inspect_printer_print",
+    "printer_job_action",
+    "printer_temperature_set",
+    "printer_fan_set",
+    "printer_motion_home",
+    "printer_motion_jog",
+    "printer_light_set",
+    "printer_ams_drying_set",
+    "printer_speed_set",
+    "printer_device_action",
+    "printer_file_download",
+    "cancel_file_transfer",
+    "printer_file_upload",
+    "printer_file_delete",
+    "printer_file_preview",
+    "printer_emergency_stop",
+    "camera_viewer_stop",
+    "camera_list",
+    "camera_remove",
+    "camera_link",
+    "camera_unlink",
+    "camera_select",
+    "plug_list",
+    "plug_add",
+    "plug_edit",
+    "plug_remove",
+    "plug_link",
+    "plug_unlink",
+    "plug_status",
+    "plug_set_power",
+    "plug_observations",
+    "diagnostics_report",
+    "network_access",
+    "request_network_access",
+];
+
+fn allowed_now(command: &str, access: Access, mobile: bool) -> bool {
+    (!mobile || MOBILE_COMMANDS.contains(&command))
+        && (access.active || OFFLINE_COMMANDS.contains(&command))
 }
 
 fn start_firmware_update_worker(app: tauri::AppHandle, state: FirmwareUpdateState) {
@@ -2080,6 +2149,7 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
                         printer: title.clone(),
                     },
                 );
+                #[cfg(desktop)]
                 let _ = app
                     .notification()
                     .builder()
@@ -2096,12 +2166,16 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
                     printer: name.clone(),
                 },
             );
-            let body = match kind {
-                "completion" => "Print finished.",
-                "failure" => "Print failed or was aborted.",
-                _ => "Connection lost.",
-            };
-            let _ = app.notification().builder().title(name).body(body).show();
+            // System notifications wait for a permission flow on Android (phase 5).
+            #[cfg(desktop)]
+            {
+                let body = match kind {
+                    "completion" => "Print finished.",
+                    "failure" => "Print failed or was aborted.",
+                    _ => "Connection lost.",
+                };
+                let _ = app.notification().builder().title(name).body(body).show();
+            }
         }
     }
     *previous = current;
@@ -4485,7 +4559,14 @@ pub fn run() {
             ];
             move |invoke| {
                 let command = invoke.message.command();
-                if !allowed_now(command, LIFECYCLE.access()) {
+                let mobile = cfg!(mobile);
+                if mobile && !MOBILE_COMMANDS.contains(&command) {
+                    invoke
+                        .resolver
+                        .reject(CommandError::new("unsupportedOnAndroid"));
+                    return true;
+                }
+                if !allowed_now(command, LIFECYCLE.access(), mobile) {
                     invoke
                         .resolver
                         .reject(CommandError::new("networkUnavailable"));
@@ -4963,8 +5044,47 @@ mod tests {
             ("discover_printers", false),
             ("some_future_command", false),
         ] {
-            assert_eq!(super::allowed_now(command, blocked), offline, "{command}");
-            assert!(super::allowed_now(command, active), "{command}");
+            assert_eq!(
+                super::allowed_now(command, blocked, false),
+                offline,
+                "{command}"
+            );
+            assert!(super::allowed_now(command, active, false), "{command}");
+        }
+    }
+
+    #[test]
+    fn android_refuses_unqualified_commands_even_with_network_access() {
+        let active = crate::lifecycle::Access {
+            foreground: true,
+            permission: crate::lifecycle::Permission::Granted,
+            active: true,
+        };
+        for (command, qualified) in [
+            ("printer_status", true),
+            ("printer_light_set", true),
+            ("create_configured_printer", true),
+            ("configured_printers", true),
+            ("discover_printers", false),
+            ("camera_h264_stream", false),
+            ("camera_mjpeg_stream", false),
+            ("camera_snapshot", false),
+            ("camera_webrtc_offer", false),
+            ("some_future_command", false),
+        ] {
+            assert_eq!(
+                super::allowed_now(command, active, true),
+                qualified,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_android_command_is_a_real_command() {
+        let source = [include_str!("app.rs"), include_str!("plugs.rs")].concat();
+        for command in super::MOBILE_COMMANDS {
+            assert!(source.contains(&format!("fn {command}(")), "{command}");
         }
     }
 

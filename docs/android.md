@@ -10,8 +10,12 @@ printers on the local network while it is on screen. Still missing:
 - Only the monitor runs on Android. Firmware, presence, and plug pollers
   stay off until they are qualified there.
 - Slicer commands are not registered over Android IPC.
-- Discovery, cameras, file transfer, and system notifications are
-  unqualified.
+- Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
+  in `app.rs`) and refuses the rest with `unsupportedOnAndroid`. Discovery
+  and camera streaming are not on it yet.
+- The monitor sends no system notifications on Android; in-app alerts still
+  appear.
+- File transfer is unqualified.
 - Model previews render on the CPU. Set `MELT_PREVIEW_RENDERER=gpu` only
   for Vulkan measurements.
 
