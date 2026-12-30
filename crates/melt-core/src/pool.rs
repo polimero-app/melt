@@ -648,6 +648,24 @@ impl ConnectionPool {
         drop(removed);
     }
 
+    /// Drops every pooled connection, as when the app loses the network.
+    /// Bambu MQTT servicing ends with its last client, and results from
+    /// operations admitted before this call belong to a stale generation.
+    pub fn clear(&self) {
+        let _gate = self
+            .lifecycle_gate
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.lifecycle.fetch_add(1, Ordering::AcqRel);
+        let removed = std::mem::take(&mut *sessions);
+        drop(sessions);
+        drop(removed);
+    }
+
     /// Immediately drops the pooled connection for one configured printer.
     pub fn remove(&self, name: &str) {
         let _gate = self
@@ -845,6 +863,31 @@ mod tests {
         let _moonraker_client = pool.moonraker_client("printer", &moonraker).unwrap();
         assert!(old_bambu.upgrade().is_none());
         assert_eq!(pool.sessions.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clear_releases_every_session_and_rejects_the_old_generation() {
+        let moonraker =
+            moonraker::Profile::new("http://printer.local", false, Duration::from_secs(2)).unwrap();
+        let bambu = bambu::Profile::new("bambu.local", "SN001", true).unwrap();
+        let pool = ConnectionPool::default();
+        let old_generation = pool.lifecycle_generation();
+        let moonraker_client = Arc::downgrade(&pool.moonraker_client("a", &moonraker).unwrap());
+        let bambu_client = Arc::downgrade(&pool.bambu_client("b", &bambu, Some("code"), None));
+
+        pool.clear();
+
+        assert!(pool.sessions.lock().unwrap().is_empty());
+        // Dropping the last Bambu client also ends its MQTT servicing thread.
+        assert!(moonraker_client.upgrade().is_none() && bambu_client.upgrade().is_none());
+        assert!(
+            pool.bambu_client_at(Some(old_generation), "b", &bambu, Some("code"), None)
+                .is_none()
+        );
+        assert!(
+            pool.with_current_generation(old_generation, |_| ())
+                .is_none()
+        );
     }
 
     #[test]
