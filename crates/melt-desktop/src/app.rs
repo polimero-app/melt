@@ -707,6 +707,11 @@ struct ProgressWriter<'a> {
     last_report: u64,
 }
 
+fn transfer_canceled() -> std::io::Error {
+    // Not `Interrupted`: `io::copy` and `write_all` retry that forever.
+    std::io::Error::other("transfer canceled")
+}
+
 impl std::io::Write for ProgressWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if self
@@ -716,10 +721,7 @@ impl std::io::Write for ProgressWriter<'_> {
             .map(|canceled| canceled.contains(&self.transfer_id))
             .unwrap_or(false)
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "transfer canceled",
-            ));
+            return Err(transfer_canceled());
         }
         let written = self.destination.write(bytes)?;
         self.transferred += written as u64;
@@ -5231,6 +5233,28 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn canceled_transfers_stop_copying() {
+        struct Canceled;
+        impl std::io::Write for Canceled {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(super::transfer_canceled())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(std::io::copy(&mut &b"data"[..], &mut Canceled).is_err());
+        });
+        // io::copy retries some errors forever; a cancel must not be one of them.
+        assert_eq!(
+            receiver.recv_timeout(std::time::Duration::from_secs(2)),
+            Ok(true)
+        );
     }
 
     #[test]
