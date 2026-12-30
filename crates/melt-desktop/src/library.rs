@@ -56,18 +56,16 @@ pub fn free_name(directory: &Path, name: &str) -> PathBuf {
     if !taken(&first) {
         return first;
     }
-    let path = Path::new(name);
-    let stem = path
-        .file_stem()
-        .map_or(name.into(), |stem| stem.to_string_lossy());
-    let extension = path
-        .extension()
-        .map(|extension| extension.to_string_lossy());
+    // `.gcode.3mf` is one extension: it marks a sliced Bambu file.
+    let (stem, extension) = match name.strip_suffix(".gcode.3mf") {
+        Some(stem) => (stem, ".gcode.3mf"),
+        None => match name.rfind('.') {
+            Some(dot) if dot > 0 => name.split_at(dot),
+            _ => (name, ""),
+        },
+    };
     (2..)
-        .map(|number| match &extension {
-            Some(extension) => directory.join(format!("{stem} ({number}).{extension}")),
-            None => directory.join(format!("{stem} ({number})")),
-        })
+        .map(|number| directory.join(format!("{stem} ({number}){extension}")))
         .find(|candidate| !taken(candidate))
         .expect("an unused name")
 }
@@ -169,6 +167,17 @@ mod tests {
         assert_eq!(free_name(&models, "cube.3mf"), models.join("cube (2).3mf"));
         std::fs::write(models.join("cube (2).3mf"), b"x").unwrap();
         assert_eq!(free_name(&models, "cube.3mf"), models.join("cube (3).3mf"));
+        // The number stays outside `.gcode.3mf`, which marks a sliced Bambu file.
+        std::fs::write(models.join("plate.gcode.3mf"), b"x").unwrap();
+        assert_eq!(
+            free_name(&models, "plate.gcode.3mf"),
+            models.join("plate (2).gcode.3mf")
+        );
+        std::fs::write(models.join("v1.2 part.stl"), b"x").unwrap();
+        assert_eq!(
+            free_name(&models, "v1.2 part.stl"),
+            models.join("v1.2 part (2).stl")
+        );
         std::fs::write(models.join("README"), b"x").unwrap();
         assert_eq!(free_name(&models, "README"), models.join("README (2)"));
     }
