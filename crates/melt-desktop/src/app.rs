@@ -35,7 +35,10 @@ use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::preview;
+use crate::{
+    lifecycle::{Access, Change, Lifecycle, Permission},
+    preview,
+};
 
 // Children of `app`, as they were of the old binary root, so they keep seeing its private items.
 #[path = "plugs.rs"]
@@ -388,6 +391,9 @@ struct CachedMonitor {
     started_at: Instant,
     observed_at: Option<Instant>,
     backoff: monitor::Backoff,
+    /// Set while the network was unavailable: never serve this from cache,
+    /// poll it again at once.
+    invalidated: bool,
     entry: MonitorEntry,
 }
 
@@ -1163,7 +1169,52 @@ fn monitored_printers(
 /// startup snapshot cannot be lost before the webview is ready.
 #[tauri::command(async)]
 fn cached_monitoring() -> Option<serde_json::Value> {
-    load_status_cache()
+    load_status_cache().map(stale_snapshot)
+}
+
+/// A reading from an earlier run is history, not live state: show it as
+/// reconnecting until the monitor observes the printer again.
+fn stale_snapshot(mut cached: serde_json::Value) -> serde_json::Value {
+    for entry in cached.as_array_mut().into_iter().flatten() {
+        let Some(entry) = entry.as_object_mut() else {
+            continue;
+        };
+        entry.insert("stale".into(), true.into());
+        if entry
+            .get("connectionState")
+            .and_then(|state| state.as_str())
+            == Some("live")
+        {
+            entry.insert("connectionState".into(), "recovering".into());
+        }
+    }
+    cached
+}
+
+/// The network went away (backgrounded, permission lost, or Wi-Fi dropped).
+/// Drops pooled sessions so Bambu MQTT servicing ends and late results are
+/// discarded by generation, and keeps the last readings only as stale ones
+/// that bypass the UI cache and retry backoff on the next poll. Returns the
+/// stale snapshot for the interface.
+fn suspend_monitoring(state: &MonitorState) -> Vec<MonitorEntry> {
+    state.pool.clear();
+    let now = Instant::now();
+    let Ok(mut entries) = state.entries.lock() else {
+        return Vec::new();
+    };
+    entries
+        .values_mut()
+        .map(|cached| {
+            cached.invalidated = true;
+            cached.next_poll = now;
+            cached.backoff = monitor::Backoff::new(monitor::DEFAULT_INTERVAL);
+            cached.entry.stale = true;
+            if cached.entry.connection_state == MonitorConnectionState::Live {
+                cached.entry.connection_state = MonitorConnectionState::Recovering;
+            }
+            cached.entry.clone()
+        })
+        .collect()
 }
 
 #[tauri::command(async)]
@@ -1501,7 +1552,8 @@ fn cached_ui_monitor_entry(
     }
     let entries = state.entries.lock().ok()?;
     let cached = entries.get(&name.to_ascii_lowercase())?;
-    (cached.sampled_at.elapsed() <= MAX_UI_CACHE_AGE
+    (!cached.invalidated
+        && cached.sampled_at.elapsed() <= MAX_UI_CACHE_AGE
         && state.pool.is_current_generation(generation))
     .then(|| cached.entry.clone())
 }
@@ -1619,10 +1671,21 @@ impl StatusCacheThrottle {
 fn start_monitor_worker(app: tauri::AppHandle, state: MonitorState, presence: PresenceState) {
     thread::spawn(move || {
         let mut previous_entries: Option<Vec<MonitorEntry>> = None;
+        let mut previous_session = None;
         let mut cache_throttle = StatusCacheThrottle::default();
         loop {
+            // One polling loop for the app's lifetime; on Android it idles while
+            // backgrounded or without local-network permission.
+            let session = LIFECYCLE.wait_for_session();
+            if previous_session.replace(session) != Some(session) {
+                // A new session starts from stale readings, so its first
+                // result must reach the interface even if it looks unchanged.
+                previous_entries = None;
+            }
             let cycle_started = Instant::now();
-            if let Ok(entries) = collect_monitored_printers(&state) {
+            if let Ok(entries) = collect_monitored_printers(&state)
+                && LIFECYCLE.session() == Some(session)
+            {
                 if update_presence_from_monitor(&presence, &entries) {
                     let _ = app.emit("presence-updated", ());
                 }
@@ -1636,9 +1699,106 @@ fn start_monitor_worker(app: tauri::AppHandle, state: MonitorState, presence: Pr
                     previous_entries = Some(entries);
                 }
             }
-            thread::sleep(Duration::from_secs(5).saturating_sub(cycle_started.elapsed()));
+            LIFECYCLE.sleep(
+                session,
+                Duration::from_secs(5).saturating_sub(cycle_started.elapsed()),
+            );
         }
     });
+}
+
+/// Whether Melt may use the local network: always on desktop; on Android,
+/// while in the foreground with the local-network permission.
+static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(|| {
+    if cfg!(mobile) {
+        Lifecycle::waiting()
+    } else {
+        Lifecycle::always_active()
+    }
+});
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Android reports from `MainActivity`: foreground state and the
+/// local-network permission. `None` keeps the current value.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn report_network_access(foreground: Option<bool>, permission: Option<Permission>) {
+    apply_network_change(LIFECYCLE.update(foreground, permission));
+}
+
+/// Android reports a (re)connected default network: reconnect from scratch.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn report_network_available() {
+    apply_network_change(LIFECYCLE.restart());
+}
+
+fn apply_network_change(change: Change) {
+    if change == Change::Unchanged {
+        return;
+    }
+    let Some(app) = APP.get().cloned() else {
+        return;
+    };
+    // Releasing sessions waits for admitted printer calls, which can block on
+    // a network timeout; keep that off the Android main thread.
+    thread::spawn(move || {
+        let entries = suspend_monitoring(&app.state::<MonitorState>());
+        if !entries.is_empty() {
+            let _ = app.emit("monitoring-updated", entries);
+        }
+        let _ = app.emit("network-access", LIFECYCLE.access());
+    });
+}
+
+#[tauri::command]
+fn network_access() -> Access {
+    LIFECYCLE.access()
+}
+
+/// Asks Android for the local-network permission again, or opens Melt's
+/// system settings when Android will no longer show the prompt.
+#[tauri::command]
+fn request_network_access() {
+    #[cfg(target_os = "android")]
+    crate::android::request_local_network();
+}
+
+/// Commands that never touch the network, so they keep working while Android
+/// blocks it. Everything else is refused then: deny by default.
+const OFFLINE_COMMANDS: &[&str] = &[
+    "app_info",
+    "get_preferences",
+    "update_notification_preferences",
+    "update_firmware_catalogue_preferences",
+    "configured_printers",
+    "registered_drivers",
+    "cached_monitoring",
+    "cached_firmware_updates",
+    "probe_keychain",
+    "remove_configured_printer",
+    "library_files",
+    "library_delete_file",
+    "library_add_file",
+    "library_file_preview",
+    "set_library_path",
+    "inspect_library_print",
+    "cancel_file_transfer",
+    "camera_viewer_stop",
+    "camera_list",
+    "camera_remove",
+    "camera_link",
+    "camera_unlink",
+    "camera_select",
+    "plug_list",
+    "plug_remove",
+    "plug_link",
+    "plug_unlink",
+    "plug_observations",
+    "network_access",
+    "request_network_access",
+];
+
+fn allowed_now(command: &str, access: Access) -> bool {
+    access.active || OFFLINE_COMMANDS.contains(&command)
 }
 
 fn start_firmware_update_worker(app: tauri::AppHandle, state: FirmwareUpdateState) {
@@ -1958,7 +2118,9 @@ fn cached_monitor_entry_at(
     }
     let now = Instant::now();
     if let Ok(entries) = state.entries.lock()
-        && let Some(cached) = entries.get(&name).filter(|cached| cached.next_poll > now)
+        && let Some(cached) = entries
+            .get(&name)
+            .filter(|cached| cached.next_poll > now && !cached.invalidated)
     {
         return state
             .pool
@@ -1975,6 +2137,7 @@ fn cached_monitor_entry_at(
                 started_at: now,
                 observed_at: None,
                 backoff: monitor::Backoff::new(monitor::DEFAULT_INTERVAL),
+                invalidated: false,
                 entry: MonitorEntry {
                     name: name.clone(),
                     driver: profile.driver.clone(),
@@ -2023,12 +2186,14 @@ fn cached_monitor_entry_at(
             started_at,
             observed_at,
             backoff: monitor::Backoff::new(monitor::DEFAULT_INTERVAL),
+            invalidated: false,
             entry: entry.clone(),
         });
         let delay = cached.backoff.after_result(entry.error.is_none());
         cached.next_poll = now + delay;
         cached.sampled_at = Instant::now();
         cached.observed_at = observed_at;
+        cached.invalidated = false;
         cached.entry = entry.clone();
     }
     Some(entry)
@@ -4202,8 +4367,6 @@ pub fn run() {
         .manage(Arc::new(melt_core::plugs::manager::PlugManager::default()))
         .manage(plugs::SharedSchedule::default())
         .setup(|app| {
-            // Android LAN access waits for the lifecycle controller (foreground and
-            // local-network permission); until then mobile starts no workers.
             // Before any profile or preference load. If Android cannot resolve
             // them, config access reports unreadable instead of guessing a path.
             #[cfg(mobile)]
@@ -4215,12 +4378,14 @@ pub fn run() {
                     let _ = PREVIEW_CACHE_DIR.set(dir.join("thumbnails"));
                 }
             }
+            let _ = APP.set(app.handle().clone());
+            let state = app.state::<MonitorState>().inner().clone();
+            let presence = app.state::<PresenceState>().inner().clone();
+            start_monitor_worker(app.handle().clone(), state, presence.clone());
+            // Firmware checks, discovery, and plugs are not qualified on Android.
             #[cfg(desktop)]
             {
-                let state = app.state::<MonitorState>().inner().clone();
                 let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
-                let presence = app.state::<PresenceState>().inner().clone();
-                start_monitor_worker(app.handle().clone(), state, presence.clone());
                 start_firmware_update_worker(app.handle().clone(), firmware_state);
                 start_presence_worker(app.handle().clone(), presence);
                 let plug_manager = app
@@ -4233,88 +4398,102 @@ pub fn run() {
             Ok(())
         })
         .manage(PreferencesState::default())
-        .invoke_handler(tauri::generate_handler![
-            app_info,
-            get_preferences,
-            update_notification_preferences,
-            update_firmware_catalogue_preferences,
-            #[cfg(desktop)]
-            save_slicer,
-            #[cfg(desktop)]
-            set_slicer_enabled,
-            #[cfg(desktop)]
-            remove_slicer,
-            #[cfg(desktop)]
-            detect_slicers,
-            configured_printers,
-            registered_drivers,
-            discover_printers,
-            printer_capabilities,
-            monitored_printers,
-            cached_monitoring,
-            cached_firmware_updates,
-            printer_firmware_updates,
-            printer_public_firmware_catalogue,
-            probe_keychain,
-            printer_status,
-            create_configured_printer,
-            update_configured_printer,
-            preview_printer_tls,
-            refresh_printer_tls,
-            printer_files,
-            library_files,
-            library_delete_file,
-            library_add_file,
-            library_file_preview,
-            set_library_path,
-            print_library_file,
-            inspect_library_print,
-            inspect_printer_print,
-            printer_job_action,
-            printer_temperature_set,
-            printer_fan_set,
-            printer_motion_home,
-            printer_motion_jog,
-            printer_light_set,
-            printer_ams_drying_set,
-            printer_speed_set,
-            printer_device_action,
-            printer_file_download,
-            cancel_file_transfer,
-            printer_file_upload,
-            printer_file_delete,
-            printer_file_preview,
-            #[cfg(desktop)]
-            open_file_with_slicer,
-            #[cfg(desktop)]
-            list_slicer_processes,
-            #[cfg(desktop)]
-            stop_slicer_process,
-            printer_emergency_stop,
-            camera_snapshot,
-            camera_mjpeg_stream,
-            camera_h264_stream,
-            camera_webrtc_offer,
-            camera_viewer_stop,
-            camera_list,
-            camera_add,
-            camera_edit,
-            camera_remove,
-            camera_link,
-            camera_unlink,
-            camera_select,
-            plugs::plug_list,
-            plugs::plug_add,
-            plugs::plug_edit,
-            plugs::plug_remove,
-            plugs::plug_link,
-            plugs::plug_unlink,
-            plugs::plug_status,
-            plugs::plug_set_power,
-            plugs::plug_observations,
-            diagnostics_report,
-            remove_configured_printer
-        ])
+        .invoke_handler({
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                app_info,
+                get_preferences,
+                update_notification_preferences,
+                update_firmware_catalogue_preferences,
+                #[cfg(desktop)]
+                save_slicer,
+                #[cfg(desktop)]
+                set_slicer_enabled,
+                #[cfg(desktop)]
+                remove_slicer,
+                #[cfg(desktop)]
+                detect_slicers,
+                configured_printers,
+                registered_drivers,
+                discover_printers,
+                printer_capabilities,
+                monitored_printers,
+                cached_monitoring,
+                cached_firmware_updates,
+                printer_firmware_updates,
+                printer_public_firmware_catalogue,
+                probe_keychain,
+                printer_status,
+                create_configured_printer,
+                update_configured_printer,
+                preview_printer_tls,
+                refresh_printer_tls,
+                printer_files,
+                library_files,
+                library_delete_file,
+                library_add_file,
+                library_file_preview,
+                set_library_path,
+                print_library_file,
+                inspect_library_print,
+                inspect_printer_print,
+                printer_job_action,
+                printer_temperature_set,
+                printer_fan_set,
+                printer_motion_home,
+                printer_motion_jog,
+                printer_light_set,
+                printer_ams_drying_set,
+                printer_speed_set,
+                printer_device_action,
+                printer_file_download,
+                cancel_file_transfer,
+                printer_file_upload,
+                printer_file_delete,
+                printer_file_preview,
+                #[cfg(desktop)]
+                open_file_with_slicer,
+                #[cfg(desktop)]
+                list_slicer_processes,
+                #[cfg(desktop)]
+                stop_slicer_process,
+                printer_emergency_stop,
+                camera_snapshot,
+                camera_mjpeg_stream,
+                camera_h264_stream,
+                camera_webrtc_offer,
+                camera_viewer_stop,
+                camera_list,
+                camera_add,
+                camera_edit,
+                camera_remove,
+                camera_link,
+                camera_unlink,
+                camera_select,
+                plugs::plug_list,
+                plugs::plug_add,
+                plugs::plug_edit,
+                plugs::plug_remove,
+                plugs::plug_link,
+                plugs::plug_unlink,
+                plugs::plug_status,
+                plugs::plug_set_power,
+                plugs::plug_observations,
+                diagnostics_report,
+                remove_configured_printer,
+                network_access,
+                request_network_access
+            ];
+            move |invoke| {
+                let command = invoke.message.command();
+                if !allowed_now(command, LIFECYCLE.access()) {
+                    invoke
+                        .resolver
+                        .reject(CommandError::new("networkUnavailable"));
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Melt");
 }
@@ -4385,7 +4564,7 @@ mod tests {
         current_firmware_entry, ensure_state, extract_3mf_thumbnail, h264_codec, h264_frame_header,
         invalidate_firmware_updates, load_status_cache_from, monitor_connection_state,
         operation_error, profile_with_observed_model, retain_firmware_update_failure,
-        save_status_cache_to, store_firmware_update,
+        save_status_cache_to, stale_snapshot, store_firmware_update, suspend_monitoring,
     };
 
     const TOKEN: &str = "/stream/0123456789abcdef0123456789abcdef";
@@ -4742,6 +4921,7 @@ mod tests {
                 started_at: now,
                 observed_at: None,
                 backoff: melt_core::monitor::Backoff::new(Duration::from_secs(5)),
+                invalidated: false,
                 entry: MonitorEntry {
                     name: "printer".into(),
                     driver: "moonraker".into(),
@@ -4758,6 +4938,95 @@ mod tests {
 
         assert!(cached_ui_monitor_entry(&state, "printer", generation).is_none());
         assert!(state.entries.lock().unwrap().contains_key("printer"));
+    }
+
+    #[test]
+    fn blocked_network_refuses_printer_commands_but_keeps_local_ones() {
+        use crate::lifecycle::{Access, Permission};
+        let blocked = Access {
+            foreground: true,
+            permission: Permission::Denied,
+            active: false,
+        };
+        let active = Access {
+            active: true,
+            permission: Permission::Granted,
+            ..blocked
+        };
+        for (command, offline) in [
+            ("configured_printers", true),
+            ("remove_configured_printer", true),
+            ("request_network_access", true),
+            ("printer_capabilities", false),
+            ("printer_light_set", false),
+            ("create_configured_printer", false),
+            ("discover_printers", false),
+            ("some_future_command", false),
+        ] {
+            assert_eq!(super::allowed_now(command, blocked), offline, "{command}");
+            assert!(super::allowed_now(command, active), "{command}");
+        }
+    }
+
+    #[test]
+    fn suspending_keeps_readings_as_stale_and_forces_a_fresh_poll() {
+        let state = MonitorState::default();
+        let generation = state.pool.lifecycle_generation();
+        let now = Instant::now();
+        state.entries.lock().unwrap().insert(
+            "printer".into(),
+            CachedMonitor {
+                next_poll: now + Duration::from_secs(60),
+                sampled_at: now,
+                started_at: now,
+                observed_at: Some(now),
+                backoff: melt_core::monitor::Backoff::new(Duration::from_secs(5)),
+                invalidated: false,
+                entry: MonitorEntry {
+                    name: "printer".into(),
+                    driver: "moonraker".into(),
+                    status: None,
+                    error: None,
+                    stale: false,
+                    connection_state: MonitorConnectionState::Live,
+                    observed_at: Some("2026-12-30T12:00:00Z".into()),
+                },
+            },
+        );
+
+        let snapshot = suspend_monitoring(&state);
+
+        assert!(!state.pool.is_current_generation(generation));
+        let current = state.pool.lifecycle_generation();
+        assert!(cached_ui_monitor_entry(&state, "printer", current).is_none());
+        let entries = state.entries.lock().unwrap();
+        let cached = &entries["printer"];
+        assert!(cached.invalidated && cached.entry.stale);
+        assert!(cached.next_poll <= Instant::now());
+        assert_eq!(
+            cached.entry.connection_state,
+            MonitorConnectionState::Recovering
+        );
+        assert_eq!(
+            cached.entry.observed_at.as_deref(),
+            Some("2026-12-30T12:00:00Z")
+        );
+        assert!(snapshot == vec![cached.entry.clone()]);
+    }
+
+    #[test]
+    fn persisted_readings_replay_as_stale_until_a_new_observation() {
+        let cached = serde_json::json!([
+            {"name": "a", "status": {"state": "idle"}, "stale": false, "connectionState": "live"},
+            {"name": "b", "stale": true, "connectionState": "offline"}
+        ]);
+        assert_eq!(
+            stale_snapshot(cached),
+            serde_json::json!([
+                {"name": "a", "status": {"state": "idle"}, "stale": true, "connectionState": "recovering"},
+                {"name": "b", "stale": true, "connectionState": "offline"}
+            ])
+        );
     }
 
     #[test]

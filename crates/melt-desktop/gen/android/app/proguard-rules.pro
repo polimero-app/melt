@@ -25,3 +25,4 @@
 
 # Called only through JNI from src/android.rs.
 -keep class app.polimero.melt.SecretBox { *; }
+-keep class app.polimero.melt.MainActivity { *; }

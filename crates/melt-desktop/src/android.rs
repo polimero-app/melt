@@ -1,11 +1,19 @@
 //! JNI entry points `MainActivity` calls. Each one runs on the Android main thread.
 
+use std::sync::OnceLock;
+
 use jni::{
     EnvUnowned, JavaVM,
     errors::ThrowRuntimeExAndDefault,
     jni_mangle, jni_sig, jni_str,
     objects::{Global, JByteArray, JClass, JObject, JValue},
+    sys::{jboolean, jint},
 };
+
+use crate::{app, lifecycle::Permission};
+
+/// `MainActivity`'s class, for calls back into it from Rust threads.
+static ACTIVITY: OnceLock<(JavaVM, Global<JClass<'static>>)> = OnceLock::new();
 
 /// Runs in `MainActivity.onCreate` before Tauri starts any worker. It gives
 /// reqwest's platform verifier the application context so HTTPS is checked by
@@ -24,9 +32,54 @@ pub fn init_native<'caller>(
             vm: env.get_java_vm()?,
             class: env.new_global_ref(class)?,
         }));
+        let activity = env.find_class(jni_str!("app/polimero/melt/MainActivity"))?;
+        let _ = ACTIVITY.set((env.get_java_vm()?, env.new_global_ref(activity)?));
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Foreground state and local-network permission, reported on start, stop,
+/// resume, and permission results. `permission` is 0 unknown, 1 granted,
+/// 2 denied.
+#[jni_mangle("app.polimero.melt.MainActivity")]
+pub fn report_network_access<'caller>(
+    _env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    foreground: jboolean,
+    permission: jint,
+) {
+    let permission = match permission {
+        1 => Permission::Granted,
+        2 => Permission::Denied,
+        _ => Permission::Unknown,
+    };
+    app::report_network_access(Some(foreground), Some(permission));
+}
+
+/// The default network (re)connected, as after Wi-Fi recovery.
+#[jni_mangle("app.polimero.melt.MainActivity")]
+pub fn report_network_available<'caller>(_env: EnvUnowned<'caller>, _class: JClass<'caller>) {
+    app::report_network_available();
+}
+
+/// Shows the permission prompt, or Melt's settings once Android stops showing it.
+pub(crate) fn request_local_network() {
+    let Some((vm, class)) = ACTIVITY.get() else {
+        return;
+    };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let result = env.call_static_method(
+            class,
+            jni_str!("requestLocalNetwork"),
+            jni_sig!(() -> void),
+            &[],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result.map(|_| ())
+    });
 }
 
 /// AES-GCM through `SecretBox`, whose key never leaves Android Keystore.

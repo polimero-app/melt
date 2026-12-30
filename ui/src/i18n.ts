@@ -666,6 +666,7 @@ export type MessageKey =
   | "errors.configUnwritable"
   | "errors.discoveryFailed"
   | "errors.monitorUnavailable"
+  | "errors.networkUnavailable"
   | "errors.profileNotFound"
   | "errors.profileInvalid"
   | "errors.profileExists"
@@ -1458,6 +1459,7 @@ const messages: Record<Locale, Messages> = {
     "errors.configUnwritable": "Unable to save printer configuration.",
     "errors.discoveryFailed": "Printer discovery failed.",
     "errors.monitorUnavailable": "Monitoring is unavailable.",
+    "errors.networkUnavailable": "Melt cannot reach your local network right now.",
     "errors.profileNotFound": "Printer profile not found.",
     "errors.profileInvalid": "Invalid printer profile.",
     "errors.profileExists": "A printer profile with this name already exists.",
@@ -2228,6 +2230,7 @@ const messages: Record<Locale, Messages> = {
     "errors.configUnwritable": "Não foi possível salvar a configuração da impressora.",
     "errors.discoveryFailed": "A busca por impressoras falhou.",
     "errors.monitorUnavailable": "O monitoramento está indisponível.",
+    "errors.networkUnavailable": "O Melt não consegue acessar sua rede local agora.",
     "errors.profileNotFound": "Perfil de impressora não encontrado.",
     "errors.profileInvalid": "Perfil de impressora inválido.",
     "errors.profileExists": "Já existe um perfil de impressora com este nome.",

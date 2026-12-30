@@ -3,6 +3,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod app;
+mod lifecycle;
 pub mod preview;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
