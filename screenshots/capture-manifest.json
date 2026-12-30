@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-12-29T21:33:01+00:00",
+  "capturedAt": "2026-12-30T20:53:08+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "e169dee82002c5b138b2894ccdde4fb9c894ec1e",
-  "frontendSourceSha256": "59d30b1e03dedad4c90660f0299053a30c3855a43230639e8a1f76a08f8ede7e",
-  "fixtureSha256": "71fef32f131159e02e2ae5de219124f1f899c8ccc81615f1b960f6d006fbfc0d",
+  "sourceCommit": "dc745cef7858d1342cd9bc33209651ffa41c8e96",
+  "frontendSourceSha256": "28bea3a5f3602a9314c84842f7a8d35b1320d02c33d634e033471b192da5f9eb",
+  "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
     "height": 1100,
@@ -211,6 +211,16 @@
         2200
       ],
       "sha256": "0cfa3cbdba5733a14c813a221137dac327d98eb48c6b8e844e778cf129e650b8",
+      "playback": []
+    },
+    {
+      "file": "android-network-permission.png",
+      "view": "network-permission",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "94ea8125ecd051209356fb4ecfb1e685734c5d63d8d93f50f1ab1f58984a3039",
       "playback": []
     }
   ]

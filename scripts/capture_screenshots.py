@@ -225,6 +225,7 @@ BRIDGE = r"""
         case 'update_notification_preferences':
           fixture.preferences.notifications = args.request;
           return fixture.preferences.notifications;
+        case 'network_access': return fixture.networkAccess;
         case 'camera_list': return fixture.cameras;
         case 'plug_list': return fixture.plugs;
         case 'plug_observations': return fixture.plugObservations;
@@ -391,6 +392,7 @@ def capture(args):
         ("smart-plug-power-off.png", "plugs", False, "plug-off"),
         ("printer-control-failed-job.png", "control", False, "failed-job"),
         ("print-target-failed-job.png", "files", False, "print-target"),
+        ("android-network-permission.png", "printers", False, "network-permission"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -429,6 +431,9 @@ def capture(args):
                 if kind in ("failed-job", "print-target"):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
+                if kind == "network-permission":
+                    # Android 17 before the local-network permission is granted.
+                    scenario["networkAccess"] = {"foreground": True, "permission": "denied", "active": False}
                 if kind == "print-target":
                     scenario["library"]["entries"].append({"name": "cable-organizer.gcode", "root": "local", "path": "/samples/Models/cable-organizer.gcode", "devicePath": "/samples/Models/cable-organizer.gcode", "type": "file", "mediaType": "model", "sizeBytes": 4182913, "modifiedAt": "2026-10-12T10:45:00Z"})
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
@@ -447,6 +452,10 @@ def capture(args):
                     expect(cards.get_by_role("button", name="Open control", exact=True)).to_have_count(len(state["printers"]))
                     expect(cards.get_by_role("button", name=re.compile("Firmware"))).to_have_count(0)
                     check_view_navigation(page)
+                if kind == "network-permission":
+                    banner = page.get_by_role("alert").filter(has_text="Local network access is off.")
+                    expect(banner.get_by_role("button", name="Allow local network access", exact=True)).to_be_visible()
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('printer_capabilities')")
                 if kind == "settings":
                     expect(page.get_by_text("AMS drying complete", exact=True)).to_be_visible()
                 if kind == "plate":
@@ -540,8 +549,8 @@ def capture(args):
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
-                # The failed job's own fault banner is the one alert that belongs in a capture.
-                if kind != "failed-job" and page.get_by_role("alert").count():
+                # Only the failed job's fault and the permission banner belong in a capture.
+                if kind not in ("failed-job", "network-permission") and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
                 if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "plate"):
                     # Modals fade/slide in; capture only once settled.

@@ -12,6 +12,7 @@ import type { FirmwareUpdateEntry } from './firmware-updates'
 import { parseStoredPresets, type TemperaturePreset } from './temperatures'
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
+import Button from './components/Button.vue'
 import {
   PhCaretDown,
   PhCheckCircle,
@@ -21,6 +22,7 @@ import {
   PhPlug,
   PhVideoCamera,
   PhWarningCircle,
+  PhWifiSlash,
   PhX,
 } from '@phosphor-icons/vue'
 import type {
@@ -35,6 +37,7 @@ import type {
   NotificationSetting,
   SlicerSetting,
   BackendPreferences,
+  NetworkAccess,
 } from './app-types'
 import ControlView from './views/ControlView.vue'
 import PrintersView from './views/PrintersView.vue'
@@ -56,6 +59,9 @@ const loading = ref(true)
 const refreshing = ref(false)
 const libraryFiles = ref<FileEntry[]>([])
 const loadError = ref<string>()
+const networkAccess = ref<NetworkAccess>({ foreground: true, permission: 'granted', active: true })
+/** Android withholds the local network until the user allows it; backgrounding needs no explanation. */
+const networkNeedsPermission = computed(() => !networkAccess.value.active && networkAccess.value.foreground && networkAccess.value.permission !== 'granted')
 const profileError = ref<string>()
 const pendingConfirm = ref<{ title: string; description: string; confirm: string; variant: 'primary' | 'danger'; run: () => Promise<void> }>()
 const confirming = ref(false)
@@ -63,6 +69,7 @@ const documentVisible = ref(document.visibilityState === 'visible')
 let monitorUnlisten: UnlistenFn | undefined
 let firmwareUpdatesUnlisten: UnlistenFn | undefined
 let presenceUnlisten: UnlistenFn | undefined
+let networkAccessUnlisten: UnlistenFn | undefined
 let notificationUnlisten: UnlistenFn | undefined
 let plugsUnlisten: UnlistenFn | undefined
 let selectionRequest = 0
@@ -284,6 +291,13 @@ async function load() {
   void loadPlugs()
   void loadPlugObservations()
 
+  // Before selecting a printer, so Android does not probe one it cannot reach.
+  try {
+    applyNetworkAccess(await invoke<NetworkAccess>('network_access'))
+  } catch {
+    // Older backends have no gate.
+  }
+
   const [appInfo, profiles, availableDrivers] = await Promise.allSettled([
     invoke<AppInfo>('app_info'),
     invoke<Printer[]>('configured_printers'),
@@ -308,6 +322,21 @@ async function load() {
   else loadError.value ??= message(availableDrivers.reason)
 
   loading.value = false
+}
+
+function applyNetworkAccess(access: NetworkAccess) {
+  const regained = !networkAccess.value.active && access.active
+  networkAccess.value = access
+  // Capabilities and firmware were skipped while blocked; monitoring resumes on its own.
+  if (regained && activePrinterId.value) void selectPrinter(activePrinterId.value, false, false)
+}
+
+async function requestNetworkAccess() {
+  try {
+    await invoke('request_network_access')
+  } catch (reason) {
+    showToast(message(reason), 'error')
+  }
 }
 
 function clearSelection() {
@@ -355,7 +384,7 @@ async function loadPublicFirmwareCatalogue(name: string) {
 // not a full re-probe of every configured printer. Other printers' badges
 // stay fed by the periodic `monitoring-updated` broadcast.
 async function refreshMonitoring() {
-  if (refreshing.value || !activePrinterId.value) return
+  if (refreshing.value || !activePrinterId.value || !networkAccess.value.active) return
   refreshing.value = true
   try {
     const entry = await invoke<MonitorEntry>('printer_status', { name: activePrinterId.value })
@@ -380,6 +409,7 @@ async function selectPrinter(name: string, refresh = true, focus = refresh) {
   }
   capabilities.value = undefined
   if (request !== selectionRequest || activePrinterId.value !== name) return
+  if (!networkAccess.value.active) return
   try {
     const result = await invoke<{ capabilities: Capabilities }>('printer_capabilities', { name })
     if (request !== selectionRequest || activePrinterId.value !== name) return
@@ -483,6 +513,11 @@ onMounted(() => {
       if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
     })
   })
+  void listen<NetworkAccess>('network-access', (event) => {
+    applyNetworkAccess(event.payload)
+  }).then((unlisten) => {
+    networkAccessUnlisten = unlisten
+  })
   void listen('presence-updated', () => {
     void invoke<Printer[]>('configured_printers').then((profiles) => {
       printers.value = profiles
@@ -514,6 +549,7 @@ onUnmounted(() => {
   monitorUnlisten?.()
   firmwareUpdatesUnlisten?.()
   presenceUnlisten?.()
+  networkAccessUnlisten?.()
   notificationUnlisten?.()
   plugsUnlisten?.()
   if (toastTimer !== undefined) window.clearTimeout(toastTimer)
@@ -665,6 +701,17 @@ function requestPrint(file: FileEntry, printer?: string) {
 
     <main id="main-content" tabindex="-1" class="mx-auto max-w-[1500px] py-7 outline-none sm:px-8 lg:px-10">
       <h1 class="sr-only">{{ t('app.title') }}</h1>
+      <div
+        v-if="networkNeedsPermission"
+        class="mx-4 mb-5 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-0 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200"
+        role="alert"
+      >
+        <p class="flex min-w-0 flex-1 items-start gap-2">
+          <PhWifiSlash class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span><span class="font-semibold">{{ t('network.permissionTitle') }}</span> {{ t('network.permissionDescription') }}</span>
+        </p>
+        <Button variant="secondary" @click="requestNetworkAccess">{{ t('network.allow') }}</Button>
+      </div>
       <!-- Notification -->
       <div aria-live="polite" class="pointer-events-none fixed inset-0 z-50 flex items-end px-4 py-6 sm:p-6">
         <transition-group

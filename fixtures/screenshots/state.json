@@ -1,5 +1,6 @@
 {
   "capturedAt": "2026-10-12T12:00:00Z",
+  "networkAccess": {"foreground": true, "permission": "granted", "active": true},
   "previewBenchCases": {"cable-organizer.stl": "small-mesh", "calibration-cube.xyz": "point-cloud", "spool-holder.glb": "dense-mesh"},
   "printPlates": [
     {"index": 1, "name": "Cable guides", "gcodePath": "Metadata/plate_1.gcode", "thumbnailPaths": []},

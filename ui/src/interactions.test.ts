@@ -62,3 +62,29 @@ it.each(['printer', 'publicCatalogue'] as const)('tracks only the requested firm
   expect(instance.firmwareRefreshing.value).toBe(false)
   expect(instance.firmwareError.value).toBeTruthy()
 })
+
+it('skips automatic printer requests while Android blocks the network and reloads once it returns', async () => {
+  const { shell } = await app()
+  vi.mocked(invoke).mockResolvedValue({ capabilities: { firmwareUpdateCheck: false } })
+  shell.applyNetworkAccess({ foreground: true, permission: 'denied', active: false })
+
+  await shell.selectPrinter('workshop', false, false)
+  expect(invoke).not.toHaveBeenCalledWith('printer_capabilities', expect.anything())
+  expect(shell.networkNeedsPermission.value).toBe(true)
+
+  shell.applyNetworkAccess({ foreground: true, permission: 'granted', active: true })
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('printer_capabilities', { name: 'workshop' }))
+  expect(shell.networkNeedsPermission.value).toBe(false)
+})
+
+it('explains only a permission problem and retries through Android', async () => {
+  const { shell } = await app()
+  shell.applyNetworkAccess({ foreground: false, permission: 'granted', active: false })
+  expect(shell.networkNeedsPermission.value).toBe(false)
+  shell.applyNetworkAccess({ foreground: true, permission: 'unknown', active: false })
+  expect(shell.networkNeedsPermission.value).toBe(true)
+
+  vi.mocked(invoke).mockResolvedValue(undefined)
+  await shell.requestNetworkAccess()
+  expect(invoke).toHaveBeenCalledWith('request_network_access')
+})

@@ -1,12 +1,13 @@
 # Screenshots
 
-Last-updated: 2026-12-29
+Last-updated: 2026-12-30
 
-Eighteen captures of the current production Vue interface, including the
+Nineteen captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
-whose last job failed (control view and print dialog).
+whose last job failed (control view and print dialog), plus the Android
+banner shown while the local-network permission is missing.
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -170,6 +171,15 @@ Turning off lists the printers and cameras that lose power and their activity.
 The capture never confirms; it asserts no switch command was sent.
 
 ![Turn off confirmation naming affected printers and cameras](../screenshots/smart-plug-power-off.png)
+
+## Android — local network permission
+
+On Android 17, Melt needs the local-network permission to reach printers.
+Until it is granted, saved printers stay listed but do not update, printer
+commands are refused, and this banner asks for the permission again (or opens
+Melt's system settings once Android stops prompting). Desktop never shows it.
+
+![Printers view with a banner explaining that local network access is off](../screenshots/android-network-permission.png)
 
 ## Reproducing the captures
 

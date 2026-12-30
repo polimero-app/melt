@@ -667,6 +667,9 @@ export type MessageKey =
   | "errors.discoveryFailed"
   | "errors.monitorUnavailable"
   | "errors.networkUnavailable"
+  | "network.permissionTitle"
+  | "network.permissionDescription"
+  | "network.allow"
   | "errors.profileNotFound"
   | "errors.profileInvalid"
   | "errors.profileExists"
@@ -1460,6 +1463,9 @@ const messages: Record<Locale, Messages> = {
     "errors.discoveryFailed": "Printer discovery failed.",
     "errors.monitorUnavailable": "Monitoring is unavailable.",
     "errors.networkUnavailable": "Melt cannot reach your local network right now.",
+    "network.permissionTitle": "Local network access is off.",
+    "network.permissionDescription": "Melt needs it to reach printers on your Wi-Fi. Saved printers stay listed, but they will not update until you allow it.",
+    "network.allow": "Allow local network access",
     "errors.profileNotFound": "Printer profile not found.",
     "errors.profileInvalid": "Invalid printer profile.",
     "errors.profileExists": "A printer profile with this name already exists.",
@@ -2231,6 +2237,9 @@ const messages: Record<Locale, Messages> = {
     "errors.discoveryFailed": "A busca por impressoras falhou.",
     "errors.monitorUnavailable": "O monitoramento está indisponível.",
     "errors.networkUnavailable": "O Melt não consegue acessar sua rede local agora.",
+    "network.permissionTitle": "O acesso à rede local está desativado.",
+    "network.permissionDescription": "O Melt precisa dele para alcançar as impressoras no seu Wi-Fi. As impressoras salvas continuam listadas, mas não serão atualizadas até você permitir.",
+    "network.allow": "Permitir acesso à rede local",
     "errors.profileNotFound": "Perfil de impressora não encontrado.",
     "errors.profileInvalid": "Perfil de impressora inválido.",
     "errors.profileExists": "Já existe um perfil de impressora com este nome.",
