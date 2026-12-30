@@ -10,6 +10,7 @@ import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
@@ -146,6 +147,13 @@ class MainActivity : TauriActivity() {
       (resolver.openOutputStream(pickedDocument(uri), "wt") ?: error("document is unwritable")).use { output ->
         FileInputStream(path).use { input -> input.copyTo(output) }
       }
+    }
+
+    /** Deletes a picked document that never received its contents, so no empty file is left behind. */
+    @JvmStatic
+    fun discardDocument(uri: String) {
+      val resolver = (current.get() ?: error("Melt is not running")).contentResolver
+      DocumentsContract.deleteDocument(resolver, pickedDocument(uri))
     }
 
     /** Back with nothing left to close: background Melt as other apps do, rather than finishing it. */

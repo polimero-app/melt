@@ -3243,6 +3243,10 @@ fn printer_file_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, TransferState>,
 ) -> Result<u64, CommandError> {
+    // The save dialog already created the document: remove it again unless
+    // the download completes, so a failed one leaves no empty file behind.
+    #[cfg(target_os = "android")]
+    let mut picked = PickedDocument(Some(&request.destination));
     let printer = desktop_printer(&request.name, Operation::FileDownload)?;
     let destination = std::path::Path::new(&request.destination);
     // Android's destination is a picked document: stage privately, export once complete.
@@ -3313,6 +3317,8 @@ fn printer_file_download(
             crate::android::export_document(temporary.path(), &request.destination).map_err(
                 |_| CommandError::of("fileDestinationUnwritable", Operation::FileDownload),
             )?;
+            #[cfg(target_os = "android")]
+            picked.0.take();
             #[cfg(not(target_os = "android"))]
             temporary.persist(destination).map_err(|_| {
                 CommandError::of("fileDestinationUnwritable", Operation::FileDownload)
@@ -3334,6 +3340,18 @@ fn printer_file_download(
             Ok(bytes)
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(target_os = "android")]
+struct PickedDocument<'a>(Option<&'a str>);
+
+#[cfg(target_os = "android")]
+impl Drop for PickedDocument<'_> {
+    fn drop(&mut self) {
+        if let Some(uri) = self.0 {
+            crate::android::discard_document(uri);
+        }
     }
 }
 

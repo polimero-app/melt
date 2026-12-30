@@ -95,6 +95,29 @@ pub(crate) fn export_document(path: &std::path::Path, uri: &str) -> Result<(), S
     .map(|_| ())
 }
 
+/// Deletes the picked document at `uri`, which the save dialog created empty.
+pub(crate) fn discard_document(uri: &str) {
+    if !crate::library::document_uri(uri) {
+        return;
+    }
+    let Some((vm, class)) = ACTIVITY.get() else {
+        return;
+    };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let uri = env.new_string(uri)?;
+        let result = env.call_static_method(
+            class,
+            jni_str!("discardDocument"),
+            jni_sig!((java.lang.String) -> void),
+            &[JValue::from(&uri)],
+        );
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result.map(|_| ())
+    });
+}
+
 fn call_documents(
     method: &'static jni::strings::JNIStr,
     first: &str,
