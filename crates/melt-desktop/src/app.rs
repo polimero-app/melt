@@ -1589,10 +1589,10 @@ fn check_firmware_updates(
         refresh,
         public_catalogue,
     ) else {
-        return Err(CommandError::new("profileNotFound"));
+        return Err(stale(&state.pool, generation));
     };
     if !state.pool.is_current_generation(generation) {
-        return Err(CommandError::new("profileNotFound"));
+        return Err(stale(&state.pool, generation));
     }
     match result {
         Ok(report) => {
@@ -4708,7 +4708,7 @@ fn ensure_state(
     operation: Operation,
 ) -> Result<(), CommandError> {
     if !state.pool.is_current_generation(generation) {
-        return Err(CommandError::new("profileNotFound"));
+        return Err(stale(&state.pool, generation));
     }
     if let Ok(entries) = state.entries.lock()
         && let Some(cached) = entries.get(&printer.name)
@@ -4731,9 +4731,19 @@ fn ensure_state(
             printer.access_code.as_deref(),
             printer.tls_fingerprint.as_deref(),
         )
-        .ok_or_else(|| CommandError::new("profileNotFound"))?
+        .ok_or_else(|| stale(&state.pool, generation))?
         .map_err(|error| operation_error(error, operation))?;
     check_allowed_state(status.state, allowed, operation)
+}
+
+/// Why an operation admitted in `generation` was refused: Melt lost the
+/// network meanwhile (Android went to the background), or the profile changed.
+fn stale(pool: &ConnectionPool, generation: u64) -> CommandError {
+    if pool.cleared_since(generation) {
+        network_unavailable()
+    } else {
+        CommandError::new("profileNotFound")
+    }
 }
 
 fn current_pool_operation<T>(
@@ -4745,7 +4755,7 @@ fn current_pool_operation<T>(
     state
         .pool
         .with_current_generation(generation, run)
-        .ok_or_else(|| CommandError::new("profileNotFound"))?
+        .ok_or_else(|| stale(&state.pool, generation))?
         .map_err(|error| operation_error(error, operation))
 }
 
@@ -5370,6 +5380,44 @@ mod tests {
             &sample(Cooling, None),
             &sample(Off, Some(120))
         ));
+    }
+
+    #[test]
+    fn a_command_ended_by_a_suspend_reports_the_network_not_the_profile() {
+        let printer = DesktopPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(
+                moonraker::Profile::new("http://127.0.0.1:1", false, Duration::from_millis(200))
+                    .unwrap(),
+            ),
+            access_code: None,
+            tls_fingerprint: None,
+        };
+        let state = MonitorState::default();
+        let admitted = state.pool.lifecycle_generation();
+        state.pool.remove("printer");
+        let edited = super::ensure_state(
+            &state,
+            admitted,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        );
+        assert_eq!(edited.unwrap_err().code, "profileNotFound");
+
+        let admitted = state.pool.lifecycle_generation();
+        state.pool.clear();
+        let suspended = super::ensure_state(
+            &state,
+            admitted,
+            &printer,
+            &super::READY_FOR_WORK,
+            Operation::JobStart,
+        );
+        assert_eq!(suspended.unwrap_err().code, "networkUnavailable");
+        let started =
+            super::current_pool_operation(&state, admitted, Operation::JobStart, |_| Ok(()));
+        assert_eq!(started.unwrap_err().code, "networkUnavailable");
     }
 
     #[test]

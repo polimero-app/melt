@@ -35,12 +35,20 @@ enum PooledSession {
 pub struct ConnectionPool {
     sessions: Mutex<HashMap<String, PooledSession>>,
     lifecycle: AtomicU64,
+    /// The generation the last [`ConnectionPool::clear`] started.
+    cleared_at: AtomicU64,
     lifecycle_gate: RwLock<()>,
 }
 
 impl ConnectionPool {
     pub fn lifecycle_generation(&self) -> u64 {
         self.lifecycle.load(Ordering::Acquire)
+    }
+
+    /// Whether a [`ConnectionPool::clear`] (losing the network), rather than
+    /// only profile changes, ended operations admitted in `generation`.
+    pub fn cleared_since(&self, generation: u64) -> bool {
+        self.cleared_at.load(Ordering::Acquire) > generation
     }
 
     pub fn is_current_generation(&self, generation: u64) -> bool {
@@ -660,7 +668,8 @@ impl ConnectionPool {
             .sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        self.lifecycle.fetch_add(1, Ordering::AcqRel);
+        let cleared = self.lifecycle.fetch_add(1, Ordering::AcqRel) + 1;
+        self.cleared_at.store(cleared, Ordering::Release);
         let removed = std::mem::take(&mut *sessions);
         drop(sessions);
         drop(removed);
@@ -888,6 +897,22 @@ mod tests {
             pool.with_current_generation(old_generation, |_| ())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_stale_operation_knows_whether_a_clear_or_a_profile_change_ended_it() {
+        let pool = ConnectionPool::default();
+        let before_remove = pool.lifecycle_generation();
+        pool.remove("a");
+        assert!(!pool.cleared_since(before_remove), "a profile change");
+        let before_clear = pool.lifecycle_generation();
+        pool.clear();
+        pool.remove("a");
+        assert!(
+            pool.cleared_since(before_clear),
+            "a clear, even if a change followed"
+        );
+        assert!(!pool.cleared_since(pool.lifecycle_generation()));
     }
 
     #[test]
