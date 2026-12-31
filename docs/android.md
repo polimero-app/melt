@@ -106,6 +106,11 @@ also serve as the authenticated data. Files are written atomically with mode
 reading a secret fails with `keychainFailed`; there is no plaintext or
 in-memory fallback.
 
+Android backup and device-to-device transfer are off (`allowBackup="false"`
+and `data_extraction_rules.xml`): sealed files are useless without their
+Keystore key, which never migrates, and a restored permission flag would stop
+Melt from asking for local-network access. A new device starts empty.
+
 ## File library
 
 The library is one app-private folder, `Library` in the app's data directory,
