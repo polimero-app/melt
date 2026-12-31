@@ -3,11 +3,11 @@
 Last-updated: 2026-12-31
 
 Melt builds a native `arm64-v8a` debug APK for sideloading onto a Galaxy Tab
-S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phases 2
-to 5 of the port are in: the APK stores profiles and secrets privately,
-monitors printers on the local network while it is on screen, keeps a
-private file library, shows cameras, and posts notifications while it is
-open. Still missing:
+S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. The
+APK stores profiles and secrets privately, monitors printers on the local
+network while it is on screen, keeps a private file library, shows cameras,
+switches smart plugs, and posts notifications while it is open. How it
+differs from desktop:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
@@ -17,7 +17,7 @@ open. Still missing:
   Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
   `features`, and the interface hides slicers and the library folder
-  picker. Printers are added by address.
+  picker.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
 - The printer monitor, smart plug poller, discovery (presence) scan, and
