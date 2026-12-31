@@ -38,14 +38,25 @@ thread_local! { static OVERRIDE: Cell<Option<RenderMode>> = const { Cell::new(No
 
 pub fn mode() -> RenderMode {
     static MODE: LazyLock<RenderMode> = LazyLock::new(|| {
-        std::env::var("MELT_PREVIEW_RENDERER")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(RenderMode::Auto)
+        default_mode(
+            std::env::var("MELT_PREVIEW_RENDERER").ok().as_deref(),
+            cfg!(target_os = "android"),
+        )
     });
     OVERRIDE
         .with(|value| value.get())
         .unwrap_or_else(|| if cfg!(test) { RenderMode::Cpu } else { *MODE })
+}
+
+/// Android previews stay on the CPU until Vulkan is measured on the tablet.
+fn default_mode(configured: Option<&str>, android: bool) -> RenderMode {
+    configured
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(if android {
+            RenderMode::Cpu
+        } else {
+            RenderMode::Auto
+        })
 }
 
 /// Diagnostic/test override scoped to a caller, without mutating process env.
@@ -144,5 +155,19 @@ mod tests {
         assert!(!gpu_candidate(RenderMode::Cpu));
         assert!(gpu_candidate(RenderMode::Auto));
         assert!(gpu_candidate(RenderMode::Gpu));
+    }
+
+    #[test]
+    fn android_defaults_to_cpu_until_vulkan_is_measured() {
+        for (configured, android, expected) in [
+            (None, false, RenderMode::Auto),
+            (None, true, RenderMode::Cpu),
+            (Some("gpu"), true, RenderMode::Gpu),
+            (Some("cpu"), false, RenderMode::Cpu),
+            (Some("bogus"), true, RenderMode::Cpu),
+            (Some("bogus"), false, RenderMode::Auto),
+        ] {
+            assert_eq!(default_mode(configured, android), expected);
+        }
     }
 }

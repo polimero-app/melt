@@ -1,3 +1,4 @@
+import type { Features } from './features'
 import type { MessageKey } from './i18n'
 import type { ConnectionState } from './monitoring'
 import type { AmsDrying } from './drying'
@@ -9,6 +10,13 @@ import type { Translate } from './errors'
 
 export type View = 'control' | 'printers' | 'cameras' | 'plugs' | 'settings' | 'files'
 
+/** Whether Melt may use the local network; always active on desktop. */
+export type NetworkAccess = {
+  foreground: boolean
+  permission: 'unknown' | 'granted' | 'denied'
+  active: boolean
+}
+
 export type ModelTone = 'cyan' | 'amber' | 'slate' | 'violet'
 
 export type AppInfo = {
@@ -16,6 +24,8 @@ export type AppInfo = {
   modes: [string, string]
   license: string
   sourceUrl: string
+  platform?: 'android' | 'desktop'
+  features?: Features
 }
 
 export type Printer = {

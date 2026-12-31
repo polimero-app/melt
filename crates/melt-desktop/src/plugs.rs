@@ -22,7 +22,7 @@ use melt_core::{
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Semaphore;
 
-use crate::CommandError;
+use crate::app::CommandError;
 
 const UPDATED_EVENT: &str = "plugs-updated";
 const POLL_CONCURRENCY: usize = 4;
@@ -128,6 +128,22 @@ pub async fn plug_status(
     result.map_err(plug_error)
 }
 
+/// Rechecked when a power change takes its slot and again immediately before
+/// the relay command is sent: a suspend or a profile edit in between stops it
+/// (a change can wait behind another operation on the same plug).
+fn send_guard(
+    dir: PathBuf,
+    expected: PlugSummary,
+    still_current: impl Fn() -> bool + Clone + Send + 'static,
+) -> impl Fn() -> Result<Option<String>, PlugError> + Clone + Send + 'static {
+    move || {
+        if !still_current() {
+            return Err(PlugError::Suspended);
+        }
+        plugs::check_current(&dir, &expected).map(|()| Some(expected.updated.clone()))
+    }
+}
+
 /// Switches once with readback; never retried.
 #[tauri::command]
 pub async fn plug_set_power(
@@ -140,10 +156,12 @@ pub async fn plug_set_power(
     let dir = dir()?;
     let key = PlugKey::try_from(&expected).map_err(plug_error)?;
     let id = expected.id.clone();
-    let revision = {
-        let (dir, expected) = (dir.clone(), expected.clone());
-        move || plugs::check_current(&dir, &expected).map(|()| Some(expected.updated.clone()))
-    };
+    let session = crate::app::network_session()
+        .ok_or(PlugError::Suspended)
+        .map_err(plug_error)?;
+    let revision = send_guard(dir.clone(), expected.clone(), move || {
+        crate::app::network_session_is(session)
+    });
     let result = manager
         .set_power(
             &key,
@@ -172,7 +190,11 @@ pub fn start_poller(app: AppHandle, manager: Arc<PlugManager>, schedule: SharedS
     tauri::async_runtime::spawn(async move {
         let permits = Arc::new(Semaphore::new(POLL_CONCURRENCY));
         loop {
-            poll(&app, &manager, &schedule, &permits).await;
+            // On Android, plugs are only read while Melt is on screen with
+            // local-network access; desktop is always active.
+            if let Some(session) = crate::app::network_session() {
+                poll(&app, &manager, &schedule, &permits, session).await;
+            }
             tokio::time::sleep(monitor::DEFAULT_INTERVAL).await;
         }
     });
@@ -186,6 +208,7 @@ async fn poll(
     manager: &Arc<PlugManager>,
     schedule: &SharedSchedule,
     permits: &Arc<Semaphore>,
+    session: u64,
 ) {
     let Ok(dir) = dir() else { return };
     let summaries = {
@@ -229,6 +252,10 @@ async fn poll(
                     let Ok(_permit) = permits.acquire_owned().await else {
                         return false;
                     };
+                    // Queued past a suspend: skip it without counting a failure.
+                    if !crate::app::network_session_is(session) {
+                        return true;
+                    }
                     manager.status(&key, true, resolve).await.is_ok()
                 }
             });
@@ -392,6 +419,7 @@ fn plug_error(error: PlugError) -> CommandError {
         E::PowerUnconfirmed { .. } => "plugPowerUnconfirmed",
         E::PowerMismatch { .. } => "plugPowerMismatch",
         E::ProfileChanged => "plugProfileChanged",
+        E::Suspended => "networkUnavailable",
         E::MissingSecret => "plugPasswordUnavailable",
         E::Secret(_) | E::RollbackFailed => "plugKeychainFailed",
         E::Config(_) => "plugConfigUnwritable",
@@ -483,6 +511,28 @@ mod tests {
         assert_eq!(
             schedule.take_due(&plugs(&[("plug", "r1")]), start),
             ["plug"]
+        );
+    }
+
+    #[test]
+    fn a_power_change_never_sends_after_its_session_ends() {
+        let expected = super::PlugSummary {
+            name: "lamp".into(),
+            id: "1".into(),
+            driver: "tapo".into(),
+            host: "192.0.2.1".into(),
+            username: "user".into(),
+            timeout: "1s".into(),
+            printers: Vec::new(),
+            cameras: Vec::new(),
+            updated: "2026-12-31T00:00:00Z".into(),
+        };
+        // No config exists here: the session is refused before the profile is read.
+        let guard = super::send_guard(std::path::PathBuf::from("/nonexistent"), expected, || false);
+        assert!(matches!(guard(), Err(PlugError::Suspended)));
+        assert_eq!(
+            super::plug_error(PlugError::Suspended).code,
+            "networkUnavailable"
         );
     }
 

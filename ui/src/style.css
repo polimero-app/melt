@@ -132,3 +132,17 @@ input[type="number"] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+
+/* Touchscreens (the Android tablet): Android asks for 48 dp touch targets.
+   A mouse keeps the compact desktop sizes. In the utilities layer and
+   important, so it also lifts controls made compact with `!min-h-0`. */
+@layer utilities {
+  @media (pointer: coarse) {
+    :is(button, select, input, a, summary, [role="switch"]):not(.sr-only, [type="checkbox"], [type="radio"]) {
+      min-height: 48px !important;
+    }
+    :is(button, [role="switch"]):not(.sr-only) {
+      min-width: 48px !important;
+    }
+  }
+}

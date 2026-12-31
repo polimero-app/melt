@@ -35,12 +35,20 @@ enum PooledSession {
 pub struct ConnectionPool {
     sessions: Mutex<HashMap<String, PooledSession>>,
     lifecycle: AtomicU64,
+    /// The generation the last [`ConnectionPool::clear`] started.
+    cleared_at: AtomicU64,
     lifecycle_gate: RwLock<()>,
 }
 
 impl ConnectionPool {
     pub fn lifecycle_generation(&self) -> u64 {
         self.lifecycle.load(Ordering::Acquire)
+    }
+
+    /// Whether a [`ConnectionPool::clear`] (losing the network), rather than
+    /// only profile changes, ended operations admitted in `generation`.
+    pub fn cleared_since(&self, generation: u64) -> bool {
+        self.cleared_at.load(Ordering::Acquire) > generation
     }
 
     pub fn is_current_generation(&self, generation: u64) -> bool {
@@ -94,22 +102,6 @@ impl ConnectionPool {
         self.is_current_generation(generation).then_some(result)
     }
 
-    pub fn bambu_runtime_capabilities(
-        &self,
-        name: &str,
-        profile: &drivers::Profile,
-        access_code: Option<&str>,
-        tls_fingerprint: Option<&str>,
-    ) -> Result<Option<bambu::RuntimeCapabilities>, drivers::DriverError> {
-        let drivers::Profile::Bambu(profile) = profile else {
-            return Ok(None);
-        };
-        self.with_bambu(name, profile, access_code, tls_fingerprint, |client| {
-            client.runtime_capabilities(access_code, tls_fingerprint)
-        })
-        .map(Some)
-    }
-
     pub fn firmware_update_status(
         &self,
         name: &str,
@@ -140,23 +132,103 @@ impl ConnectionPool {
         include_history: bool,
         include_public_catalogue: bool,
     ) -> Result<FirmwareUpdateReport, drivers::DriverError> {
-        match profile {
+        self.firmware_at(
+            None,
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+            refresh,
+            include_history,
+            include_public_catalogue,
+        )
+        .expect("an unconstrained pool operation is always current")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn firmware_update_status_if_current(
+        &self,
+        generation: u64,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+        refresh: bool,
+        include_history: bool,
+        include_public_catalogue: bool,
+    ) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
+        let result = self.firmware_at(
+            Some(generation),
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+            refresh,
+            include_history,
+            include_public_catalogue,
+        )?;
+        self.is_current_generation(generation).then_some(result)
+    }
+
+    /// Like [`Self::status_if_current`]: admitted only in `generation`, run
+    /// without holding the lifecycle gate (a check can take the whole printer
+    /// timeout), and discarded if the pool was cleared or changed meanwhile.
+    pub fn bambu_runtime_capabilities_if_current(
+        &self,
+        generation: u64,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+    ) -> Option<Result<Option<bambu::RuntimeCapabilities>, drivers::DriverError>> {
+        let drivers::Profile::Bambu(profile) = profile else {
+            return Some(Ok(None));
+        };
+        let client = self.bambu_client_at(
+            Some(generation),
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+        )?;
+        let result = client
+            .runtime_capabilities(access_code, tls_fingerprint)
+            .map(Some)
+            .map_err(drivers::DriverError::Bambu);
+        self.is_current_generation(generation).then_some(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn firmware_at(
+        &self,
+        generation: Option<u64>,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+        refresh: bool,
+        include_history: bool,
+        include_public_catalogue: bool,
+    ) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
+        Some(match profile {
             drivers::Profile::Moonraker(profile) => self
-                .moonraker_client(name, profile)?
-                .firmware_update_status(access_code, refresh)
-                .map_err(drivers::DriverError::Moonraker),
-            drivers::Profile::Bambu(profile) => {
-                self.with_bambu(name, profile, access_code, tls_fingerprint, |client| {
-                    client.firmware_update_status_with_sources(
-                        access_code,
-                        tls_fingerprint,
-                        refresh,
-                        include_history,
-                        include_public_catalogue,
-                    )
-                })
-            }
-        }
+                .moonraker_client_at(generation, name, profile)?
+                .and_then(|client| {
+                    client
+                        .firmware_update_status(access_code, refresh)
+                        .map_err(drivers::DriverError::Moonraker)
+                }),
+            drivers::Profile::Bambu(profile) => self
+                .bambu_client_at(generation, name, profile, access_code, tls_fingerprint)?
+                .firmware_update_status_with_sources(
+                    access_code,
+                    tls_fingerprint,
+                    refresh,
+                    include_history,
+                    include_public_catalogue,
+                )
+                .map_err(drivers::DriverError::Bambu),
+        })
     }
 
     fn status_at(
@@ -648,6 +720,25 @@ impl ConnectionPool {
         drop(removed);
     }
 
+    /// Drops every pooled connection, as when the app loses the network.
+    /// Bambu MQTT servicing ends with its last client, and results from
+    /// operations admitted before this call belong to a stale generation.
+    pub fn clear(&self) {
+        let _gate = self
+            .lifecycle_gate
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let cleared = self.lifecycle.fetch_add(1, Ordering::AcqRel) + 1;
+        self.cleared_at.store(cleared, Ordering::Release);
+        let removed = std::mem::take(&mut *sessions);
+        drop(sessions);
+        drop(removed);
+    }
+
     /// Immediately drops the pooled connection for one configured printer.
     pub fn remove(&self, name: &str) {
         let _gate = self
@@ -845,6 +936,86 @@ mod tests {
         let _moonraker_client = pool.moonraker_client("printer", &moonraker).unwrap();
         assert!(old_bambu.upgrade().is_none());
         assert_eq!(pool.sessions.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clear_releases_every_session_and_rejects_the_old_generation() {
+        let moonraker =
+            moonraker::Profile::new("http://printer.local", false, Duration::from_secs(2)).unwrap();
+        let bambu = bambu::Profile::new("bambu.local", "SN001", true).unwrap();
+        let pool = ConnectionPool::default();
+        let old_generation = pool.lifecycle_generation();
+        let moonraker_client = Arc::downgrade(&pool.moonraker_client("a", &moonraker).unwrap());
+        let bambu_client = Arc::downgrade(&pool.bambu_client("b", &bambu, Some("code"), None));
+
+        pool.clear();
+
+        assert!(pool.sessions.lock().unwrap().is_empty());
+        // Dropping the last Bambu client also ends its MQTT servicing thread.
+        assert!(moonraker_client.upgrade().is_none() && bambu_client.upgrade().is_none());
+        assert!(
+            pool.bambu_client_at(Some(old_generation), "b", &bambu, Some("code"), None)
+                .is_none()
+        );
+        assert!(
+            pool.with_current_generation(old_generation, |_| ())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_clear_never_waits_for_a_firmware_check_on_a_slow_printer() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (connected, accepted) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+            connected.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2)); // a printer slow to answer
+        });
+        let profile = drivers::Profile::Moonraker(
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(5))
+                .unwrap(),
+        );
+        let pool = Arc::new(ConnectionPool::default());
+        let generation = pool.lifecycle_generation();
+        let checking = {
+            let pool = pool.clone();
+            std::thread::spawn(move || {
+                pool.firmware_update_status_if_current(
+                    generation, "printer", &profile, None, None, true, true, false,
+                )
+            })
+        };
+        accepted.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let started = std::time::Instant::now();
+        pool.clear();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        // The exchange finishes in the background; its result is discarded.
+        assert!(checking.join().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_stale_operation_knows_whether_a_clear_or_a_profile_change_ended_it() {
+        let pool = ConnectionPool::default();
+        let before_remove = pool.lifecycle_generation();
+        pool.remove("a");
+        assert!(!pool.cleared_since(before_remove), "a profile change");
+        let before_clear = pool.lifecycle_generation();
+        pool.clear();
+        pool.remove("a");
+        assert!(
+            pool.cleared_since(before_clear),
+            "a clear, even if a change followed"
+        );
+        assert!(!pool.cleared_since(pool.lifecycle_generation()));
     }
 
     #[test]

@@ -1,5 +1,10 @@
 /target/
-/crates/melt-desktop/gen/
+# Generated schemas only; the Android project under gen/android is tracked
+# (its own .gitignore excludes build outputs and local SDK paths).
+/crates/melt-desktop/gen/schemas/
+# Release signing stays outside Git.
+*.jks
+*.keystore
 /ui/node_modules/
 /ui/dist/
 /ui/tsconfig.tsbuildinfo

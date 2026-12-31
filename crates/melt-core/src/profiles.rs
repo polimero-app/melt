@@ -926,46 +926,52 @@ mod tests {
 
     #[test]
     fn restores_the_previous_secret_when_config_changes_after_verification() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = Config::open(dir.path()).unwrap();
-        config.save(dir.path()).unwrap();
-        let store = MemoryStore::default();
-        store
-            .set(SERVICE, "moonraker:garage:access-code", "old-key")
-            .unwrap();
-        let (host, server) = moonraker_server(Some(dir.path().join("melt.yaml")));
+        // The Android sealed store must roll back exactly like the keychain.
+        let sealer = crate::keychain::test_support::TestSealer::default();
+        let secrets = tempfile::tempdir().unwrap();
+        let memory = MemoryStore::default();
+        let sealed = crate::keychain::SealedFileStore::new(secrets.path().to_path_buf(), &sealer);
+        for store in [&memory as &dyn SecretStore, &sealed] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::open(dir.path()).unwrap();
+            config.save(dir.path()).unwrap();
+            store
+                .set(SERVICE, "moonraker:garage:access-code", "old-key")
+                .unwrap();
+            let (host, server) = moonraker_server(Some(dir.path().join("melt.yaml")));
 
-        let error = create(
-            dir.path(),
-            &store,
-            CreateRequest {
-                name: "garage".into(),
-                driver: "moonraker".into(),
-                host,
-                serial: String::new(),
-                model: String::new(),
-                timeout: "10s".into(),
-                insecure: false,
-                access_code: "new-key".into(),
-            },
-        )
-        .unwrap_err();
-        server.join().unwrap();
+            let error = create(
+                dir.path(),
+                store,
+                CreateRequest {
+                    name: "garage".into(),
+                    driver: "moonraker".into(),
+                    host,
+                    serial: String::new(),
+                    model: String::new(),
+                    timeout: "10s".into(),
+                    insecure: false,
+                    access_code: "new-key".into(),
+                },
+            )
+            .unwrap_err();
+            server.join().unwrap();
 
-        assert!(matches!(
-            error,
-            ProfileError::Config(ConfigError::ConcurrentUpdate)
-        ));
-        assert_eq!(
-            store.get(SERVICE, "moonraker:garage:access-code").unwrap(),
-            "old-key"
-        );
-        assert!(
-            Config::open(dir.path())
-                .unwrap()
-                .get_profile("garage")
-                .is_none()
-        );
+            assert!(matches!(
+                error,
+                ProfileError::Config(ConfigError::ConcurrentUpdate)
+            ));
+            assert_eq!(
+                store.get(SERVICE, "moonraker:garage:access-code").unwrap(),
+                "old-key"
+            );
+            assert!(
+                Config::open(dir.path())
+                    .unwrap()
+                    .get_profile("garage")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

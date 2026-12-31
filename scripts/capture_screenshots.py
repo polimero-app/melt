@@ -217,14 +217,19 @@ BRIDGE = r"""
       const name = args.name || args.request?.name || 'workshop';
       switch (cmd) {
         case 'plugin:event|listen': return next++;
+        // Android Back (onBackButtonPress) in the Android scenarios.
+        case 'plugin:app|registerListener': case 'plugin:app|register_listener': return next++;
+        case 'plugin:app|remove_listener': return null;
         case 'plugin:event|unlisten': case 'camera_viewer_stop': case 'set_library_path': return null;
-        case 'app_info': return {version: '0.1.0', modes: ['gui', 'headless'], license: 'AGPL-3.0-only', sourceUrl: 'https://github.com/polimero-app/melt'};
+        case 'app_info': return {version: '0.1.0', modes: ['gui', 'headless'], license: 'AGPL-3.0-only', sourceUrl: 'https://github.com/polimero-app/melt', features: fixture.features, platform: fixture.platform};
         case 'configured_printers': return fixture.printers;
         case 'registered_drivers': return fixture.drivers;
         case 'get_preferences': return fixture.preferences;
         case 'update_notification_preferences':
           fixture.preferences.notifications = args.request;
           return fixture.preferences.notifications;
+        case 'network_access': return fixture.networkAccess;
+        case 'notification_access': return fixture.notificationAccess ?? 'granted';
         case 'camera_list': return fixture.cameras;
         case 'plug_list': return fixture.plugs;
         case 'plug_observations': return fixture.plugObservations;
@@ -391,6 +396,12 @@ def capture(args):
         ("smart-plug-power-off.png", "plugs", False, "plug-off"),
         ("printer-control-failed-job.png", "control", False, "failed-job"),
         ("print-target-failed-job.png", "files", False, "print-target"),
+        ("send-to-printer.png", "files", False, "send-target"),
+        ("android-network-permission.png", "printers", False, "network-permission"),
+        ("android-printers.png", "printers", False, "android-printers"),
+        ("android-printer-control.png", "control", False, "android-control"),
+        ("android-file-library.png", "files", False, "android-files"),
+        ("android-configuration.png", "settings", False, "android-settings"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -429,7 +440,16 @@ def capture(args):
                 if kind in ("failed-job", "print-target"):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
-                if kind == "print-target":
+                if kind in ("android-printers", "android-control", "android-files", "android-settings"):
+                    # Android offers everything but slicers and a choice of library folder.
+                    scenario["features"] = dict.fromkeys(("slicers", "libraryFolder"), False)
+                    scenario["platform"] = "android"
+                    # Before Android's notification permission is granted.
+                    scenario["notificationAccess"] = "prompt"
+                if kind == "network-permission":
+                    # Android 17 before the local-network permission is granted.
+                    scenario["networkAccess"] = {"foreground": True, "permission": "denied", "active": False}
+                if kind in ("print-target", "send-target"):
                     scenario["library"]["entries"].append({"name": "cable-organizer.gcode", "root": "local", "path": "/samples/Models/cable-organizer.gcode", "devicePath": "/samples/Models/cable-organizer.gcode", "type": "file", "mediaType": "model", "sizeBytes": 4182913, "modifiedAt": "2026-10-12T10:45:00Z"})
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
                 context.add_init_script(script)
@@ -447,6 +467,30 @@ def capture(args):
                     expect(cards.get_by_role("button", name="Open control", exact=True)).to_have_count(len(state["printers"]))
                     expect(cards.get_by_role("button", name=re.compile("Firmware"))).to_have_count(0)
                     check_view_navigation(page)
+                if kind in ("android-printers", "android-control", "android-files", "android-settings"):
+                    nav = page.get_by_role("navigation", name="Workspace navigation", exact=True)
+                    for shown in ("Files", "Cameras", "Smart plugs"):
+                        expect(nav.get_by_role("button", name=shown, exact=True)).to_have_count(1)
+                    if kind == "android-printers":
+                        expect(page.get_by_role("button", name="Discover printers", exact=True)).to_be_visible()
+                    elif kind == "android-settings":
+                        expect(page.get_by_text("Android needs your permission to show Melt's notifications.", exact=False)).to_be_visible()
+                        expect(page.get_by_role("button", name="Allow notifications", exact=True)).to_be_visible()
+                        # Slicers are desktop-only.
+                        expect(page.get_by_text("Slicer applications", exact=True)).to_have_count(0)
+                    elif kind == "android-files":
+                        page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
+                        # The library is one private folder on Android.
+                        expect(page.get_by_role("button", name="Change folder", exact=True)).to_have_count(0)
+                    else:
+                        page.get_by_role("heading", name="workshop", exact=True).wait_for()
+                    unqualified = ("detect_slicers",)
+                    used = page.evaluate("window.__SCREENSHOT_COMMANDS__")
+                    assert not set(unqualified) & set(used), set(unqualified) & set(used)
+                if kind == "network-permission":
+                    banner = page.get_by_role("alert").filter(has_text="Local network access is off.")
+                    expect(banner.get_by_role("button", name="Allow local network access", exact=True)).to_be_visible()
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('printer_capabilities')")
                 if kind == "settings":
                     expect(page.get_by_text("AMS drying complete", exact=True)).to_be_visible()
                 if kind == "plate":
@@ -518,7 +562,7 @@ def capture(args):
                     dialog = page.get_by_role("alertdialog")
                     expect(dialog).to_contain_text("Printers: workshop (drying), studio (printing). Cameras: workbench.")
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('plug_set_power')")
-                if kind in ("library", "preview", "print-target"):
+                if kind in ("library", "preview", "print-target", "send-target"):
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                     page.wait_for_function("Array.from(document.querySelectorAll('[aria-busy]')).every(e => e.getAttribute('aria-busy') !== 'true')")
                 if kind == "library":
@@ -533,17 +577,27 @@ def capture(args):
                     page.get_by_role("menuitem", name="Print", exact=True).click()
                     targets = page.get_by_role("dialog").get_by_role("button", name="Print", exact=True)
                     expect(targets).to_have_count(len(state["printers"]))
-                    # The printer whose job failed is a valid target, not an offline one.
+                    # The printer whose job failed is a valid target, not an offline one;
+                    # the one already printing is busy and cannot take another job.
                     expect(page.get_by_role("dialog").get_by_text("Offline", exact=True)).to_have_count(0)
-                    for index in range(len(state["printers"])):
-                        expect(targets.nth(index)).to_be_enabled()
+                    expect(page.get_by_role("dialog").get_by_text("Busy", exact=True)).to_have_count(1)
+                    expect(page.get_by_role("dialog").locator("li").filter(has_text="studio").get_by_role("button", name="Print", exact=True)).to_be_disabled()
+                    for printer in ("workshop", "klipper"):
+                        expect(page.get_by_role("dialog").locator("li").filter(has_text=printer).get_by_role("button", name="Print", exact=True)).to_be_enabled()
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
+                if kind == "send-target":
+                    page.locator("article").filter(has=page.locator('h3[title="cable-organizer.gcode"]')).get_by_role("button", name="More file actions", exact=True).click()
+                    page.get_by_role("menuitem", name="Send to printer", exact=True).click()
+                    # Copy only: no plate or job name, and one Send per printer.
+                    expect(page.get_by_role("dialog").get_by_role("button", name="Send", exact=True)).to_have_count(len(state["printers"]))
+                    expect(page.locator('[name="print-display-name"]')).to_have_count(0)
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('printer_file_upload')")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
-                # The failed job's own fault banner is the one alert that belongs in a capture.
-                if kind != "failed-job" and page.get_by_role("alert").count():
+                # Only the failed job's fault and the permission banner belong in a capture.
+                if kind not in ("failed-job", "network-permission") and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
-                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "plate"):
+                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "send-target", "plate"):
                     # Modals fade/slide in; capture only once settled.
                     page.wait_for_function("""() => Array.from(document.querySelectorAll('[id^="headlessui-dialog-panel-"]')).some(e => {
                         const r = e.getBoundingClientRect();

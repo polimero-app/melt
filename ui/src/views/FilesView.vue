@@ -6,11 +6,12 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type { Locale } from '../i18n'
 import type { PrinterBadge } from '../monitoring'
 import { formatSize, formatDate } from '../formatting'
-import { inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintPackage } from '../printing'
+import { acceptsPrint, inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintOptions, type PrintPackage } from '../printing'
 import { badgeDotClasses } from '../presentation'
 import { canOpenInSlicer, canPrint, naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
 import SlideOver from '../components/SlideOver.vue'
+import { useFeatures } from '../features'
 import Button from '../components/Button.vue'
 import IconButton from '../components/IconButton.vue'
 import MiddleEllipsis from '../components/MiddleEllipsis.vue'
@@ -28,6 +29,7 @@ import {
   PhFolderOpen,
   PhMagnifyingGlass,
   PhMagnifyingGlassPlus,
+  PhPaperPlaneTilt,
   PhPlay,
   PhTrash,
   PhUploadSimple,
@@ -65,11 +67,15 @@ const {
   isReachable: (badge: PrinterBadge) => boolean
   refreshMonitoring: () => Promise<void>
 }>()
+const features = useFeatures()
 
 const libraryFiles = defineModel<FileEntry[]>('libraryFiles', { required: true })
 
 // The error badge is a connected printer whose last job failed; it takes a new one.
-const canTakePrint = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
+const canTakePrint = (name: string) => acceptsPrint(badgeFor(name))
+// Copying a file is fine while the printer works on something else.
+const canTakeFile = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
+const canTarget = (name: string) => (sendOnly.value ? canTakeFile(name) : canTakePrint(name))
 
 const modelTones: Record<ModelTone, { preview: string; shape: string }> = {
   cyan: {
@@ -111,6 +117,8 @@ const printPrinters = computed(() => printTarget.value?.printer
   : printers)
 const printPreparing = ref(false)
 const printBusy = ref(false)
+// The print panel doubles as "send to printer": copy the file, start nothing.
+const sendOnly = ref(false)
 const currentPrintTargetState = computed(() => printTargetState(printPrinters.value.length, printBusy.value))
 const printStage = ref<PrintStageEvent>()
 const printPackage = ref<PrintPackage>()
@@ -220,6 +228,11 @@ function fileActionItems(file: FileEntry): ActionMenuItem[] {
       icon: PhPlay,
       disabled: !printers.length || printPreparing.value || printBusy.value,
       onSelect: () => requestPrint(file),
+    }, {
+      label: t('filesView.sendToPrinter'),
+      icon: PhPaperPlaneTilt,
+      disabled: !printers.length || printPreparing.value || printBusy.value,
+      onSelect: () => requestSend(file),
     }] : []),
     ...(canOpenInSlicer(file.name) ? enabledSlicers.value : []).map((slicer) => ({
       label: t('filesView.openWith', { name: slicer.name }),
@@ -257,8 +270,42 @@ async function openWithSlicer(file: FileEntry, slicer: string) {
   }
 }
 
+function requestSend(file: FileEntry) {
+  if (printPreparing.value || printBusy.value || printTarget.value) return
+  printPackage.value = undefined
+  sendOnly.value = true
+  printTarget.value = { ...file }
+}
+
+async function sendToPrinter(printer: string, file = printTarget.value, overwrite = false) {
+  if (!file || printBusy.value) return
+  printBusy.value = true
+  try {
+    await invoke('printer_file_upload', {
+      request: { name: printer, source: file.devicePath, devicePath: `/${file.name}`, overwrite },
+    })
+    printTarget.value = undefined
+    showToast(t('filesView.copiedToPrinter', { name: file.name, printer }))
+  } catch (reason) {
+    if (!overwrite && (reason as { code?: string })?.code === 'printerFileExists') {
+      // Close the panel first: a dialog over it would read taps as "outside".
+      printTarget.value = undefined
+      askConfirmation(
+        { title: 'filesView.replaceOnPrinterTitle', description: 'filesView.replaceOnPrinterDescription', confirm: 'filesView.replaceOnPrinterConfirm' },
+        { name: file.name, printer },
+        () => sendToPrinter(printer, file, true),
+      )
+    } else {
+      showToast(message(reason), 'error')
+    }
+  } finally {
+    printBusy.value = false
+  }
+}
+
 async function requestPrint(file: FileEntry, printer?: string) {
   if (printPreparing.value || printBusy.value || printTarget.value) return
+  sendOnly.value = false
   const target = { ...file, printer }
   printPreparing.value = true
   printPackage.value = undefined
@@ -279,21 +326,31 @@ async function requestPrint(file: FileEntry, printer?: string) {
   }
 }
 
-async function printToPrinter(name: string) {
-  const file = printTarget.value
+async function printToPrinter(
+  name: string,
+  file = printTarget.value,
+  options: PrintOptions = { plate: printPlate.value, displayName: printDisplayName.value || undefined },
+) {
   if (!file || printBusy.value) return
   printBusy.value = true
   printStage.value = { stage: 'inspect', percent: 0 }
   try {
-    await startPrintFile(file, name, {
-      plate: printPlate.value,
-      displayName: printDisplayName.value || undefined,
-    })
+    await startPrintFile(file, name, options)
     printTarget.value = undefined
     showToast(t('filesView.sentToPrinter', { name: file.name }))
     void refreshMonitoring()
   } catch (reason) {
-    showToast(message(reason), 'error')
+    if (!options.overwrite && (reason as { code?: string })?.code === 'printerFileExists') {
+      // Close the panel first: a dialog over it would read taps as "outside".
+      printTarget.value = undefined
+      askConfirmation(
+        { title: 'filesView.replaceOnPrinterTitle', description: 'filesView.replaceOnPrinterDescription', confirm: 'filesView.replaceOnPrinterConfirm' },
+        { name: file.name, printer: name },
+        () => printToPrinter(name, file, { ...options, overwrite: true }),
+      )
+    } else {
+      showToast(message(reason), 'error')
+    }
   } finally {
     printBusy.value = false
     printStage.value = undefined
@@ -330,7 +387,7 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
         <p class="mt-2 max-w-4xl text-sm text-gray-500 dark:text-gray-400">{{ t('filesView.description') }}</p>
       </div>
       <div class="mt-5 flex gap-2 lg:mt-0 lg:ml-4 max-lg:w-full">
-        <Button class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="chooseLibraryFolder"><PhFolderOpen class="size-4" aria-hidden="true" /> {{ t('filesView.changeFolder') }}</Button>
+        <Button v-if="features.libraryFolder" class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="chooseLibraryFolder"><PhFolderOpen class="size-4" aria-hidden="true" /> {{ t('filesView.changeFolder') }}</Button>
         <Button class="max-lg:flex-1" :disabled="uploadBusy || !libraryPath" @click="uploadFile"><PhUploadSimple class="size-4" :class="uploadBusy && 'animate-pulse'" aria-hidden="true" /> {{ t('filesView.upload') }}</Button>
         <Button class="max-lg:flex-1" :disabled="libraryFilesLoading" @click="loadLibraryFiles(libraryPath)"><PhArrowsClockwise class="size-4" :class="libraryFilesLoading && 'animate-spin'" aria-hidden="true" /> {{ t('dashboard.refresh') }}</Button>
       </div>
@@ -497,12 +554,12 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
             <span class="size-1.5 shrink-0 rounded-full ring-3" :class="badgeDotClasses[badgeFor(printer.name)]"></span>
             <span class="truncate text-sm text-gray-900 dark:text-white">{{ printer.name }}</span>
           </span>
-          <span v-if="!canTakePrint(printer.name)" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
+          <span v-if="!canTarget(printer.name)" class="ml-3.5 text-xs font-medium" :class="canTakeFile(printer.name) ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'">{{ canTakeFile(printer.name) ? t('status.busyLabel') : t('status.offlineLabel') }}</span>
         </span>
         <Button
-          :disabled="printBusy || !canTakePrint(printer.name)"
-          @click="printToPrinter(printer.name)"
-        >{{ t('dashboard.print') }}</Button>
+          :disabled="printBusy || !canTarget(printer.name)"
+          @click="sendOnly ? sendToPrinter(printer.name) : printToPrinter(printer.name)"
+        >{{ sendOnly ? t('filesView.send') : t('dashboard.print') }}</Button>
       </li>
     </ul>
     <div v-if="printPackage" class="mt-5 space-y-4 border-t border-gray-200 pt-4 dark:border-white/10">
@@ -522,7 +579,8 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
         </div>
       </label>
     </div>
-    <div v-if="currentPrintTargetState === 'busy'" class="mt-4 space-y-2">
+    <p v-if="currentPrintTargetState === 'busy' && sendOnly" class="mt-4 text-sm text-gray-500 dark:text-gray-400" role="status">{{ t('common.sending') }}</p>
+    <div v-else-if="currentPrintTargetState === 'busy'" class="mt-4 space-y-2">
       <div class="flex justify-between text-xs text-gray-500 dark:text-gray-400">
         <span>{{ t('common.sending') }}</span>
         <span>{{ printStage?.percent ?? 0 }}%</span>

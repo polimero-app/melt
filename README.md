@@ -132,7 +132,7 @@ and profile creation do not use the control confirmation prompt. See the
 ## Screenshots
 
 See [`docs/screenshots.md`](docs/screenshots.md) for a tour of the desktop
-application's current views. Eighteen sample-data captures include Cameras,
+application's current views. Twenty-four sample-data captures include Cameras,
 camera settings, native H.264 playback, idle/printing controls and the file
 preview dialog. `make screenshots` rebuilds the UI and reproduces the gallery;
 see the guide for its additional capture dependencies.

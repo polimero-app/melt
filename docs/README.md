@@ -1,6 +1,6 @@
 # Documentation
 
-Last-updated: 2026-11-03
+Last-updated: 2026-12-30
 
 These guides describe the checked-in Rust/Tauri implementation. The workspace,
 frontend, and Tauri package declare version `0.1.0`; nightly installer versions
@@ -26,6 +26,7 @@ implementation decisions rather than the current command reference.
 | Guide | Contents |
 | --- | --- |
 | [Development](development.md) | Prerequisites, workspace architecture, build and test targets, CI |
+| [Android](android.md) | Experimental ARM64 APK: toolchain versions, build and sideload, current limits |
 | [CLI fixtures](cli-contract-fixtures.md) | Public command inventory, JSON goldens and response compatibility |
 | [Bambu compatibility](bambu-compatibility.md) | Runtime transport, authorization, controls, print workflow |
 | [Protocol evidence policy](bambu-protocol-evidence.md) | Evidence precedence, manifests and redaction |

@@ -155,6 +155,7 @@ async fn serve(
     });
 
     let mut started = false;
+    let mut sequence = RtpSequence::default();
     while access_unit_rx.changed().await.is_ok() {
         if stop.load(Ordering::Acquire) {
             break;
@@ -179,7 +180,7 @@ async fn serve(
                 packet.header.timestamp = timestamp;
             }
         }
-        for packet in packets {
+        for mut packet in packets {
             if !started {
                 if !is_idr_start(&packet.payload) {
                     continue;
@@ -188,7 +189,7 @@ async fn serve(
                     let mut configuration = packet.clone();
                     configuration.header.marker = false;
                     configuration.header.sequence_number =
-                        packet.header.sequence_number.wrapping_sub(sequence_offset);
+                        sequence.next(packet.header.sequence_number.wrapping_sub(sequence_offset));
                     configuration.payload = parameter_set.clone().into();
                     track
                         .write_rtp(configuration)
@@ -197,6 +198,7 @@ async fn serve(
                 }
                 started = true;
             }
+            packet.header.sequence_number = sequence.next(packet.header.sequence_number);
             track
                 .write_rtp(packet)
                 .await
@@ -273,6 +275,23 @@ async fn negotiate(
     Ok((peer, track))
 }
 
+/// Ten seconds of the 90 kHz H.264 clock.
+const MAX_SOURCE_GAP: u32 = 10 * 90_000;
+
+/// Outgoing RTP sequence numbers: they continue from the first source packet
+/// and ignore the source after that, so a reopened camera session, which
+/// restarts its numbering, does not look like a jump to the browser.
+#[derive(Default)]
+struct RtpSequence(Option<u16>);
+
+impl RtpSequence {
+    fn next(&mut self, source: u16) -> u16 {
+        let next = self.0.map_or(source, |last| last.wrapping_add(1));
+        self.0 = Some(next);
+        next
+    }
+}
+
 struct RtpTimestampRepair {
     enabled: bool,
     last_source: Option<u32>,
@@ -291,13 +310,15 @@ impl RtpTimestampRepair {
     }
 
     fn timestamp(&mut self, source: u32, arrival: Instant) -> u32 {
-        if !self.enabled {
-            return source;
-        }
         let output = match (self.last_source, self.last_output, self.last_arrival) {
             (Some(last_source), Some(last_output), Some(last_arrival)) => {
                 let source_delta = source.wrapping_sub(last_source);
-                let ticks = if source_delta > 0 && source_delta < (1 << 31) {
+                // A backwards or long forward jump means the camera session was
+                // reopened with a new clock: continue from the last output.
+                // Only the quirk also repairs frozen (repeated) timestamps.
+                let continuous =
+                    source_delta < MAX_SOURCE_GAP && (source_delta > 0 || !self.enabled);
+                let ticks = if continuous {
                     source_delta
                 } else {
                     let arrival_delta = arrival.saturating_duration_since(last_arrival);
@@ -370,8 +391,20 @@ fn compatible_offer_profile(offer_sdp: &str, camera_profile: &[u8]) -> Option<(u
             (key == "profile-level-id").then_some(value)
         })?;
         let bytes = decode_profile(profile)?;
-        (bytes.len() == 3 && bytes[0] == camera_profile[0] && bytes[1] == camera_profile[1])
-            .then_some((payload_type, [bytes[0], bytes[1], bytes[2]]))
+        // Profiles, not flag bytes, must agree (RFC 6184). Constrained
+        // Baseline is profile_idc 0x42 with constraint_set1 (0x40), however
+        // the other bits are spelled. A plain High decoder (no set4/set5,
+        // 0x0c) takes any High stream; the other High flags mean nothing.
+        const CONSTRAINED_BASELINE: u8 = 0x40;
+        const CONSTRAINED_HIGH: u8 = 0x0c;
+        let constrained_baseline =
+            |profile: &[u8]| profile[0] == 0x42 && profile[1] & CONSTRAINED_BASELINE != 0;
+        let plain_high_offer = bytes[0] == 0x64 && bytes[1] & CONSTRAINED_HIGH == 0;
+        let same = bytes[0] == camera_profile[0]
+            && (bytes[1] == camera_profile[1]
+                || (constrained_baseline(&bytes) && constrained_baseline(camera_profile))
+                || plain_high_offer);
+        (bytes.len() == 3 && same).then_some((payload_type, [bytes[0], bytes[1], bytes[2]]))
     })
 }
 
@@ -428,7 +461,7 @@ mod tests {
     };
 
     use super::{
-        Packet, RtpTimestampRepair, Session, await_answer, codec_capability,
+        Packet, RtpSequence, RtpTimestampRepair, Session, await_answer, codec_capability,
         compatible_offer_profile, decode_profile, is_idr_start, negotiate, prepare_for_sender,
     };
     use webrtc::peer_connection::PeerConnection;
@@ -543,6 +576,41 @@ mod tests {
     }
 
     #[test]
+    fn high_profile_cameras_match_a_plain_high_offer_whatever_their_flags() {
+        // A Bambu H2C sends avc1.641029: High with constraint_set3, which
+        // means nothing for High. Android WebView offers plain High as 64001f.
+        let offer =
+            "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\r\n";
+        assert_eq!(
+            compatible_offer_profile(offer, &[0x64, 0x10]),
+            Some((102, [0x64, 0x00, 0x1f]))
+        );
+        // Constrained High (set4 and set5) decoders cannot take any High stream.
+        let constrained = "a=fmtp:103 packetization-mode=1;profile-level-id=640c1f\r\n";
+        assert_eq!(compatible_offer_profile(constrained, &[0x64, 0x00]), None);
+        assert_eq!(
+            compatible_offer_profile(constrained, &[0x64, 0x0c]),
+            Some((103, [0x64, 0x0c, 0x1f]))
+        );
+    }
+
+    #[test]
+    fn constrained_baseline_matches_whatever_flags_spell_it() {
+        // Android WebView offers Constrained Baseline as 42e01f; openh264 and
+        // many camera encoders write it as 42c0. Both set constraint_set1.
+        let offer =
+            "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n";
+        assert_eq!(
+            compatible_offer_profile(offer, &[0x42, 0xc0]),
+            Some((96, [0x42, 0xe0, 0x1f]))
+        );
+        // Plain Baseline may use features a Constrained Baseline decoder lacks.
+        assert_eq!(compatible_offer_profile(offer, &[0x42, 0x00]), None);
+        let main = "a=fmtp:97 packetization-mode=1;profile-level-id=4d001f\r\n";
+        assert_eq!(compatible_offer_profile(main, &[0x42, 0xc0]), None);
+    }
+
+    #[test]
     fn rejects_malformed_profile_ids() {
         assert_eq!(decode_profile("640c"), None);
         assert_eq!(decode_profile("zz0c1f"), None);
@@ -588,6 +656,44 @@ mod tests {
         let mut repair = RtpTimestampRepair::new(false);
         assert_eq!(repair.timestamp(42, now), 42);
         assert_eq!(repair.timestamp(42, now + Duration::from_millis(40)), 42);
+    }
+
+    #[test]
+    fn timestamps_continue_across_a_source_restart() {
+        // A reopened camera session starts its RTP clock at an unrelated
+        // value; passing that jump on stalls the browser's jitter buffer.
+        let now = Instant::now();
+        for quirk in [false, true] {
+            let mut forward = RtpTimestampRepair::new(quirk);
+            assert_eq!(forward.timestamp(42, now), 42);
+            assert_eq!(
+                forward.timestamp(3_042, now + Duration::from_millis(33)),
+                3_042
+            );
+            let restarted = forward.timestamp(2_000_000_000, now + Duration::from_secs(5));
+            assert_eq!(restarted, 3_042 + 90_000, "quirk {quirk}");
+            assert_eq!(
+                forward.timestamp(2_000_003_000, now + Duration::from_millis(5_033)),
+                restarted + 3_000
+            );
+            let mut backward = RtpTimestampRepair::new(quirk);
+            assert_eq!(backward.timestamp(2_000_000_000, now), 2_000_000_000);
+            assert_eq!(
+                backward.timestamp(42, now + Duration::from_millis(500)),
+                2_000_045_000,
+                "quirk {quirk}"
+            );
+        }
+    }
+
+    #[test]
+    fn sequence_numbers_stay_continuous_whatever_the_source_sends() {
+        let mut sequence = RtpSequence::default();
+        assert_eq!(sequence.next(7), 7);
+        assert_eq!(sequence.next(8), 8);
+        // The reopened source restarts its numbering.
+        assert_eq!(sequence.next(51_234), 9);
+        assert_eq!(sequence.next(u16::MAX), 10);
     }
 
     #[test]

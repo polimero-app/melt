@@ -1,12 +1,14 @@
 # Screenshots
 
-Last-updated: 2026-12-29
+Last-updated: 2026-12-31
 
-Eighteen captures of the current production Vue interface, including the
+Twenty-four captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
-whose last job failed (control view and print dialog).
+whose last job failed (control view and print dialog), plus the Android
+banner shown while the local-network permission is missing and the Printers,
+control, file library, and Configuration views as Android shows them.
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -146,9 +148,18 @@ selection, filament movement and rack controls remain locked in this state.
 
 ## Print target — after a failed job
 
-The library's print dialog lists that printer as a normal target.
+The library's print dialog lists that printer as a normal target. A printer
+already printing is marked busy and cannot take another job.
 
-![Print dialog listing three printers, including the one whose last job failed](../screenshots/print-target-failed-job.png)
+![Print dialog listing three printers: the one whose last job failed is a target, the one printing is busy](../screenshots/print-target-failed-job.png)
+
+## Send to printer
+
+**Send to printer** in a library file's menu copies the file to a printer's
+storage without starting a job, so the panel has no plate or job name. A
+file already on the printer asks before it is replaced.
+
+![Send to printer panel listing three printers, each with a Send button](../screenshots/send-to-printer.png)
 
 ## Smart plugs
 
@@ -170,6 +181,31 @@ Turning off lists the printers and cameras that lose power and their activity.
 The capture never confirms; it asserts no switch command was sent.
 
 ![Turn off confirmation naming affected printers and cameras](../screenshots/smart-plug-power-off.png)
+
+## Android — local network permission
+
+On Android 17, Melt needs the local-network permission to reach printers.
+Until it is granted, saved printers stay listed but do not update, printer
+commands are refused, and this banner asks for the permission again (or opens
+Melt's system settings once Android stops prompting). Desktop never shows it.
+
+![Printers view with a banner explaining that local network access is off](../screenshots/android-network-permission.png)
+
+## Android — printers and control
+
+Android offers everything desktop does except slicers. The file library is
+one private folder, so it has no folder picker.
+
+![Printers view on Android with printer discovery](../screenshots/android-printers.png)
+
+![Printer control view on Android with a live camera, smart plugs, and printer files](../screenshots/android-printer-control.png)
+
+![File library on Android without the folder picker](../screenshots/android-file-library.png)
+
+Configuration asks for Android's notification permission and says that
+notifications arrive only while Melt is open. Slicers are not offered.
+
+![Configuration on Android asking for notification permission](../screenshots/android-configuration.png)
 
 ## Reproducing the captures
 

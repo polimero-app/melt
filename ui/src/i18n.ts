@@ -245,6 +245,7 @@ export type MessageKey =
   | "status.reconnecting"
   | "status.offlineLabel"
   | "status.errorLabel"
+  | "status.busyLabel"
   | "control.printerActions"
   | "control.signalExcellent"
   | "control.signalGood"
@@ -434,6 +435,7 @@ export type MessageKey =
   | "camera.refresh"
   | "camera.snapshot"
   | "camera.maximize"
+  | "camera.exitFullscreen"
   | "camera.unavailable"
   | "camera.checkConnection"
   | "camera.checkCameraConnection"
@@ -629,6 +631,14 @@ export type MessageKey =
   | "filesView.openingIn"
   | "filesView.sentToPrinter"
   | "filesView.downloaded"
+  | "filesView.sendToPrinter"
+  | "filesView.send"
+  | "filesView.copiedToPrinter"
+  | "filesView.replaceOnPrinterTitle"
+  | "filesView.replaceOnPrinterDescription"
+  | "filesView.replaceOnPrinterConfirm"
+  | "filesView.cancelDownload"
+  | "filesView.downloadCanceled"
   | "filesView.downloadFile"
   | "filesView.downloadingPercent"
   | "filesView.downloadNamed"
@@ -666,6 +676,16 @@ export type MessageKey =
   | "errors.configUnwritable"
   | "errors.discoveryFailed"
   | "errors.monitorUnavailable"
+  | "errors.networkUnavailable"
+  | "errors.unsupportedOnAndroid"
+  | "network.permissionTitle"
+  | "network.permissionDescription"
+  | "network.allow"
+  | "notificationAccess.foreground"
+  | "notificationAccess.ask"
+  | "notificationAccess.allow"
+  | "notificationAccess.settings"
+  | "notificationAccess.openSettings"
   | "errors.profileNotFound"
   | "errors.profileInvalid"
   | "errors.profileExists"
@@ -692,6 +712,10 @@ export type MessageKey =
   | "errors.printerAuthorizationConflict"
   | "errors.printerTimeout"
   | "errors.printerOperationFailed"
+  | "errors.printerFileExists"
+  | "errors.fileDestinationDamaged"
+  | "errors.transferCanceled"
+  | "errors.transferFinishing"
   | "errors.printerWrongState"
   | "errors.cameraAccessCodeUnavailable"
   | "errors.cameraTlsFailed"
@@ -1018,6 +1042,7 @@ const messages: Record<Locale, Messages> = {
     "status.reconnecting": "Reconnecting",
     "status.offlineLabel": "Offline",
     "status.errorLabel": "Error",
+    "status.busyLabel": "Busy",
     "control.printerActions": "Printer actions",
     "control.signalExcellent": "Excellent signal",
     "control.signalGood": "Good signal",
@@ -1207,6 +1232,7 @@ const messages: Record<Locale, Messages> = {
     "camera.refresh": "Refresh camera",
     "camera.snapshot": "Save snapshot",
     "camera.maximize": "Maximize camera",
+    "camera.exitFullscreen": "Exit full screen",
     "camera.unavailable": "Camera unavailable",
     "camera.checkConnection": "Check the printer connection and try again.",
     "camera.checkCameraConnection": "Check the camera connection and try again.",
@@ -1421,6 +1447,14 @@ const messages: Record<Locale, Messages> = {
     "filesView.openingIn": "Opening {name} in Bambu Studio",
     "filesView.sentToPrinter": "{name} sent to printer",
     "filesView.downloaded": "{name} downloaded",
+    "filesView.sendToPrinter": "Send to printer",
+    "filesView.send": "Send",
+    "filesView.copiedToPrinter": "{name} copied to {printer}",
+    "filesView.replaceOnPrinterTitle": "Replace file on printer?",
+    "filesView.replaceOnPrinterDescription": "{name} is already on {printer}. Replacing it cannot be undone.",
+    "filesView.replaceOnPrinterConfirm": "Replace file",
+    "filesView.cancelDownload": "Cancel download of {name}",
+    "filesView.downloadCanceled": "Download of {name} cancelled",
     "filesView.downloadFile": "Download file",
     "filesView.downloadingPercent": "Downloading… {percent}%",
     "filesView.downloadNamed": "Download {name}",
@@ -1458,6 +1492,16 @@ const messages: Record<Locale, Messages> = {
     "errors.configUnwritable": "Unable to save printer configuration.",
     "errors.discoveryFailed": "Printer discovery failed.",
     "errors.monitorUnavailable": "Monitoring is unavailable.",
+    "errors.networkUnavailable": "Melt cannot reach your local network right now.",
+    "errors.unsupportedOnAndroid": "This is not available on Android yet.",
+    "network.permissionTitle": "Local network access is off.",
+    "network.permissionDescription": "Melt needs it to reach printers on your Wi-Fi. Saved printers stay listed, but they will not update until you allow it.",
+    "network.allow": "Allow local network access",
+    "notificationAccess.foreground": "Notifications arrive only while Melt is open on screen.",
+    "notificationAccess.ask": "Android needs your permission to show Melt's notifications. Alerts inside Melt appear either way.",
+    "notificationAccess.allow": "Allow notifications",
+    "notificationAccess.settings": "Notifications are off for Melt in Android settings. Alerts inside Melt still appear.",
+    "notificationAccess.openSettings": "Open Android settings",
     "errors.profileNotFound": "Printer profile not found.",
     "errors.profileInvalid": "Invalid printer profile.",
     "errors.profileExists": "A printer profile with this name already exists.",
@@ -1484,6 +1528,10 @@ const messages: Record<Locale, Messages> = {
     "errors.printerAuthorizationConflict": "Conflicting printer security evidence blocks {operation}. Refresh status and inspect Compatibility diagnostics before retrying.",
     "errors.printerTimeout": "The printer timed out while {operation}.",
     "errors.printerOperationFailed": "The printer failed while {operation}.",
+    "errors.printerFileExists": "A file with this name is already on the printer.",
+    "errors.fileDestinationDamaged": "Saving failed, and the file you chose to replace could not be put back. Its previous contents are in your library as {detail}.",
+    "errors.transferCanceled": "The download was cancelled.",
+    "errors.transferFinishing": "The download is already being saved and can no longer be cancelled.",
     "errors.printerWrongState": "The printer is {state}; it does not support {operation} right now.",
     "errors.cameraAccessCodeUnavailable": "Camera authentication is unavailable.",
     "errors.cameraTlsFailed": "Camera TLS verification failed.",
@@ -1788,6 +1836,7 @@ const messages: Record<Locale, Messages> = {
     "status.reconnecting": "Reconectando",
     "status.offlineLabel": "Offline",
     "status.errorLabel": "Erro",
+    "status.busyLabel": "Ocupada",
     "control.printerActions": "Ações da impressora",
     "control.signalExcellent": "Sinal excelente",
     "control.signalGood": "Sinal bom",
@@ -1977,6 +2026,7 @@ const messages: Record<Locale, Messages> = {
     "camera.refresh": "Atualizar câmera",
     "camera.snapshot": "Salvar captura",
     "camera.maximize": "Maximizar câmera",
+    "camera.exitFullscreen": "Sair da tela cheia",
     "camera.unavailable": "Câmera indisponível",
     "camera.checkConnection": "Verifique a conexão da impressora e tente novamente.",
     "camera.checkCameraConnection": "Verifique a conexão da câmera e tente novamente.",
@@ -2191,6 +2241,14 @@ const messages: Record<Locale, Messages> = {
     "filesView.openingIn": "Abrindo {name} no Bambu Studio",
     "filesView.sentToPrinter": "{name} enviado para a impressora",
     "filesView.downloaded": "{name} baixado",
+    "filesView.sendToPrinter": "Enviar para a impressora",
+    "filesView.send": "Enviar",
+    "filesView.copiedToPrinter": "{name} copiado para {printer}",
+    "filesView.replaceOnPrinterTitle": "Substituir arquivo na impressora?",
+    "filesView.replaceOnPrinterDescription": "{name} já está em {printer}. A substituição não pode ser desfeita.",
+    "filesView.replaceOnPrinterConfirm": "Substituir arquivo",
+    "filesView.cancelDownload": "Cancelar download de {name}",
+    "filesView.downloadCanceled": "Download de {name} cancelado",
     "filesView.downloadFile": "Baixar arquivo",
     "filesView.downloadingPercent": "Baixando… {percent}%",
     "filesView.downloadNamed": "Baixar {name}",
@@ -2228,6 +2286,16 @@ const messages: Record<Locale, Messages> = {
     "errors.configUnwritable": "Não foi possível salvar a configuração da impressora.",
     "errors.discoveryFailed": "A busca por impressoras falhou.",
     "errors.monitorUnavailable": "O monitoramento está indisponível.",
+    "errors.networkUnavailable": "O Melt não consegue acessar sua rede local agora.",
+    "errors.unsupportedOnAndroid": "Isso ainda não está disponível no Android.",
+    "network.permissionTitle": "O acesso à rede local está desativado.",
+    "network.permissionDescription": "O Melt precisa dele para alcançar as impressoras no seu Wi-Fi. As impressoras salvas continuam listadas, mas não serão atualizadas até você permitir.",
+    "network.allow": "Permitir acesso à rede local",
+    "notificationAccess.foreground": "As notificações só chegam enquanto o Melt está aberto na tela.",
+    "notificationAccess.ask": "O Android precisa da sua permissão para mostrar as notificações do Melt. Os alertas dentro do Melt aparecem de qualquer forma.",
+    "notificationAccess.allow": "Permitir notificações",
+    "notificationAccess.settings": "As notificações do Melt estão desativadas nas configurações do Android. Os alertas dentro do Melt continuam aparecendo.",
+    "notificationAccess.openSettings": "Abrir configurações do Android",
     "errors.profileNotFound": "Perfil de impressora não encontrado.",
     "errors.profileInvalid": "Perfil de impressora inválido.",
     "errors.profileExists": "Já existe um perfil de impressora com este nome.",
@@ -2254,6 +2322,10 @@ const messages: Record<Locale, Messages> = {
     "errors.printerAuthorizationConflict": "Evidências conflitantes de segurança bloqueiam {operation}. Atualize o status e verifique os diagnósticos de Compatibilidade antes de tentar novamente.",
     "errors.printerTimeout": "A impressora expirou durante {operation}.",
     "errors.printerOperationFailed": "A impressora falhou durante {operation}.",
+    "errors.printerFileExists": "Já existe um arquivo com este nome na impressora.",
+    "errors.fileDestinationDamaged": "O salvamento falhou e não foi possível restaurar o arquivo que você escolheu substituir. O conteúdo anterior está na sua biblioteca como {detail}.",
+    "errors.transferCanceled": "O download foi cancelado.",
+    "errors.transferFinishing": "O download já está sendo salvo e não pode mais ser cancelado.",
     "errors.printerWrongState": "A impressora está {state} e não suporta {operation} agora.",
     "errors.cameraAccessCodeUnavailable": "A autenticação da câmera está indisponível.",
     "errors.cameraTlsFailed": "A verificação TLS da câmera falhou.",

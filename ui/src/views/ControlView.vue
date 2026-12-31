@@ -88,6 +88,7 @@ import {
   PhWifiMedium,
   PhWifiSlash,
   PhWind,
+  PhX,
 } from '@phosphor-icons/vue'
 import type {
   Printer,
@@ -173,6 +174,8 @@ const speedProfile = ref<'silent' | 'standard' | 'sport' | 'ludicrous'>('standar
 const speedBusy = ref(false)
 const downloadingPath = ref<string>()
 const downloadProgress = ref<number>()
+const downloadTransfer = ref<string>()
+let downloadCanceled = false
 const selectedMonitor = computed(() => monitoring.find((entry) => entry.name === activePrinter?.name))
 const selectedStatus = computed(() => selectedMonitor.value?.status)
 const activeHasStatus = computed(() => isReachable(activeBadge) || activeBadge === 'reconnecting' || activeBadge === 'error')
@@ -828,16 +831,32 @@ async function downloadFile(file: FileEntry) {
   if (!destination) return
   downloadingPath.value = file.devicePath
   const transferId = crypto.randomUUID()
+  downloadTransfer.value = transferId
+  downloadCanceled = false
   try {
     await invoke('printer_file_download', {
       request: { name: activePrinter.name, devicePath: file.devicePath, destination, transferId, totalBytes: file.sizeBytes },
     })
     showToast(t('filesView.downloaded', { name: file.name }))
   } catch (reason) {
-    showToast(message(reason), 'error')
+    if (downloadCanceled) showToast(t('filesView.downloadCanceled', { name: file.name }))
+    else showToast(message(reason), 'error')
   } finally {
     downloadingPath.value = undefined
     downloadProgress.value = undefined
+    downloadTransfer.value = undefined
+  }
+}
+
+async function cancelDownload() {
+  if (!downloadTransfer.value) return
+  downloadCanceled = true
+  try {
+    await invoke('cancel_file_transfer', { transferId: downloadTransfer.value })
+  } catch (reason) {
+    downloadCanceled = false
+    // Already saving to the chosen file: it completes, and says so.
+    if ((reason as { code?: string })?.code !== 'transferFinishing') showToast(message(reason), 'error')
   }
 }
 
@@ -1447,6 +1466,12 @@ onUnmounted(() => {
                         <span v-if="downloadingPath === file.devicePath && downloadProgress !== undefined" class="font-mono text-[10px]">{{ Math.round(downloadProgress) }}%</span>
                         <PhDownloadSimple v-else class="size-4" aria-hidden="true" />
                       </IconButton>
+                      <IconButton
+                        v-if="downloadingPath === file.devicePath && (downloadProgress ?? 0) < 100"
+                        :title="t('filesView.cancelDownload', { name: file.name })"
+                        :aria-label="t('filesView.cancelDownload', { name: file.name })"
+                        @click.stop="cancelDownload"
+                      ><PhX class="size-4" aria-hidden="true" /></IconButton>
                       <IconButton
                         v-if="capabilities?.fileDelete"
                         class="text-rose-600 dark:text-rose-400"

@@ -2,16 +2,20 @@
 import { computed, onMounted, provide, onUnmounted, ref, watchEffect, type Component } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { onBackButtonPress } from '@tauri-apps/api/app'
+import { handleBack } from './back'
 import { locales, preferredLocale, translate, type Locale, type MessageKey } from './i18n'
 import { monitorBadge, type PrinterBadge } from './monitoring'
 import { badgeDotClasses } from './presentation'
 import { commandMessage } from './errors'
+import { allFeatures, featuresKey } from './features'
 import type { CameraSummary } from './cameras'
 import type { PlugObservation, PlugSummary } from './plugs'
 import type { FirmwareUpdateEntry } from './firmware-updates'
 import { parseStoredPresets, type TemperaturePreset } from './temperatures'
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
+import Button from './components/Button.vue'
 import {
   PhCaretDown,
   PhCheckCircle,
@@ -21,6 +25,7 @@ import {
   PhPlug,
   PhVideoCamera,
   PhWarningCircle,
+  PhWifiSlash,
   PhX,
 } from '@phosphor-icons/vue'
 import type {
@@ -35,6 +40,7 @@ import type {
   NotificationSetting,
   SlicerSetting,
   BackendPreferences,
+  NetworkAccess,
 } from './app-types'
 import ControlView from './views/ControlView.vue'
 import PrintersView from './views/PrintersView.vue'
@@ -44,6 +50,8 @@ import ConfigView from './views/ConfigView.vue'
 import FilesView from './views/FilesView.vue'
 
 const info = ref<AppInfo>()
+const features = computed(() => info.value?.features ?? allFeatures)
+provide(featuresKey, features)
 const printers = ref<Printer[]>([])
 const drivers = ref<Driver[]>([])
 const monitoring = ref<MonitorEntry[]>([])
@@ -56,13 +64,21 @@ const loading = ref(true)
 const refreshing = ref(false)
 const libraryFiles = ref<FileEntry[]>([])
 const loadError = ref<string>()
+const networkAccess = ref<NetworkAccess>({ foreground: true, permission: 'granted', active: true })
+/** Android withholds the local network until the user allows it; backgrounding needs no explanation. */
+const networkNeedsPermission = computed(() => !networkAccess.value.active && networkAccess.value.foreground && networkAccess.value.permission !== 'granted')
 const profileError = ref<string>()
 const pendingConfirm = ref<{ title: string; description: string; confirm: string; variant: 'primary' | 'danger'; run: () => Promise<void> }>()
 const confirming = ref(false)
 const documentVisible = ref(document.visibilityState === 'visible')
+// Android refuses printer calls until it reports network access, so cameras
+// wait for that too instead of failing on resume.
+const viewersMayRun = computed(() => documentVisible.value && networkAccess.value.active)
 let monitorUnlisten: UnlistenFn | undefined
 let firmwareUpdatesUnlisten: UnlistenFn | undefined
 let presenceUnlisten: UnlistenFn | undefined
+let networkAccessUnlisten: UnlistenFn | undefined
+let backListener: { unregister: () => Promise<void> } | undefined
 let notificationUnlisten: UnlistenFn | undefined
 let plugsUnlisten: UnlistenFn | undefined
 let selectionRequest = 0
@@ -75,11 +91,11 @@ const views: View[] = ['control', 'printers', 'cameras', 'plugs', 'settings', 'f
 const activeView = ref<View>(views.find((view) => view === localStorage.getItem('activeView')) ?? 'control')
 
 const sectionTabs = computed<{ view: View; label: string; icon: Component }[]>(() => [
-  { view: 'printers', label: t('nav.printers'), icon: PhPrinter },
-  { view: 'cameras', label: t('nav.cameras'), icon: PhVideoCamera },
-  { view: 'plugs', label: t('nav.plugs'), icon: PhPlug },
-  { view: 'settings', label: t('nav.settings'), icon: PhGearSix },
-  { view: 'files', label: t('nav.files'), icon: PhFolder },
+  { view: 'printers' as const, label: t('nav.printers'), icon: PhPrinter },
+  { view: 'cameras' as const, label: t('nav.cameras'), icon: PhVideoCamera },
+  { view: 'plugs' as const, label: t('nav.plugs'), icon: PhPlug },
+  { view: 'settings' as const, label: t('nav.settings'), icon: PhGearSix },
+  { view: 'files' as const, label: t('nav.files'), icon: PhFolder },
 ])
 
 // Below this the tab strip reads better than a dropdown; above it the strip
@@ -280,18 +296,40 @@ async function load() {
   profileError.value = undefined
   void loadPreferences()
 
+  // First, so nothing asks for a feature this platform refuses.
+  try {
+    info.value = await invoke<AppInfo>('app_info')
+  } catch (reason) {
+    loadError.value = message(reason)
+  }
+  // Without a handler Android Back finishes the activity, even with a dialog open.
+  if (info.value?.platform === 'android') {
+    void onBackButtonPress(() => handleBack(document, () => void invoke('leave_app'))).then((listener) => {
+      backListener = listener
+    })
+  }
+  // A stored view that no longer exists falls back to the control view.
+  if (!sectionTabs.value.some((tab) => tab.view === activeView.value)) activeView.value = 'control'
+  // A webview reload leaves the previous page's viewers running.
+  void invoke('camera_viewer_stop').catch(() => undefined)
   void loadCameras()
+  void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
+    if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
+  }, () => undefined)
   void loadPlugs()
   void loadPlugObservations()
 
-  const [appInfo, profiles, availableDrivers] = await Promise.allSettled([
-    invoke<AppInfo>('app_info'),
+  // Before selecting a printer, so Android does not probe one it cannot reach.
+  try {
+    applyNetworkAccess(await invoke<NetworkAccess>('network_access'))
+  } catch {
+    // Keep the default access if the backend cannot answer.
+  }
+
+  const [profiles, availableDrivers] = await Promise.allSettled([
     invoke<Printer[]>('configured_printers'),
     invoke<Driver[]>('registered_drivers'),
   ])
-
-  if (appInfo.status === 'fulfilled') info.value = appInfo.value
-  else loadError.value = message(appInfo.reason)
 
   if (profiles.status === 'fulfilled') {
     printers.value = profiles.value
@@ -308,6 +346,21 @@ async function load() {
   else loadError.value ??= message(availableDrivers.reason)
 
   loading.value = false
+}
+
+function applyNetworkAccess(access: NetworkAccess) {
+  const regained = !networkAccess.value.active && access.active
+  networkAccess.value = access
+  // Capabilities and firmware were skipped while blocked; monitoring resumes on its own.
+  if (regained && activePrinterId.value) void selectPrinter(activePrinterId.value, false, false)
+}
+
+async function requestNetworkAccess() {
+  try {
+    await invoke('request_network_access')
+  } catch (reason) {
+    showToast(message(reason), 'error')
+  }
 }
 
 function clearSelection() {
@@ -355,7 +408,7 @@ async function loadPublicFirmwareCatalogue(name: string) {
 // not a full re-probe of every configured printer. Other printers' badges
 // stay fed by the periodic `monitoring-updated` broadcast.
 async function refreshMonitoring() {
-  if (refreshing.value || !activePrinterId.value) return
+  if (refreshing.value || !activePrinterId.value || !networkAccess.value.active) return
   refreshing.value = true
   try {
     const entry = await invoke<MonitorEntry>('printer_status', { name: activePrinterId.value })
@@ -380,6 +433,7 @@ async function selectPrinter(name: string, refresh = true, focus = refresh) {
   }
   capabilities.value = undefined
   if (request !== selectionRequest || activePrinterId.value !== name) return
+  if (!networkAccess.value.active) return
   try {
     const result = await invoke<{ capabilities: Capabilities }>('printer_capabilities', { name })
     if (request !== selectionRequest || activePrinterId.value !== name) return
@@ -458,8 +512,6 @@ watchEffect(() => {
 })
 
 onMounted(() => {
-  // A webview reload leaves the previous page's viewers running.
-  void invoke('camera_viewer_stop').catch(() => undefined)
   document.addEventListener('visibilitychange', handleDocumentVisibility)
   systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
   systemPrefersDark.value = systemThemeQuery.matches
@@ -479,9 +531,11 @@ onMounted(() => {
     else firmwareUpdates.value.splice(index, 1, event.payload)
   }).then((unlisten) => {
     firmwareUpdatesUnlisten = unlisten
-    void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
-      if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
-    })
+  })
+  void listen<NetworkAccess>('network-access', (event) => {
+    applyNetworkAccess(event.payload)
+  }).then((unlisten) => {
+    networkAccessUnlisten = unlisten
   })
   void listen('presence-updated', () => {
     void invoke<Printer[]>('configured_printers').then((profiles) => {
@@ -514,6 +568,8 @@ onUnmounted(() => {
   monitorUnlisten?.()
   firmwareUpdatesUnlisten?.()
   presenceUnlisten?.()
+  networkAccessUnlisten?.()
+  void backListener?.unregister()
   notificationUnlisten?.()
   plugsUnlisten?.()
   if (toastTimer !== undefined) window.clearTimeout(toastTimer)
@@ -665,6 +721,17 @@ function requestPrint(file: FileEntry, printer?: string) {
 
     <main id="main-content" tabindex="-1" class="mx-auto max-w-[1500px] py-7 outline-none sm:px-8 lg:px-10">
       <h1 class="sr-only">{{ t('app.title') }}</h1>
+      <div
+        v-if="networkNeedsPermission"
+        class="mx-4 mb-5 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-amber-300/70 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:mx-0 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200"
+        role="alert"
+      >
+        <p class="flex min-w-0 flex-1 items-start gap-2">
+          <PhWifiSlash class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span><span class="font-semibold">{{ t('network.permissionTitle') }}</span> {{ t('network.permissionDescription') }}</span>
+        </p>
+        <Button variant="secondary" @click="requestNetworkAccess">{{ t('network.allow') }}</Button>
+      </div>
       <!-- Notification -->
       <div aria-live="polite" class="pointer-events-none fixed inset-0 z-50 flex items-end px-4 py-6 sm:p-6">
         <transition-group
@@ -716,7 +783,7 @@ function requestPrint(file: FileEntry, printer?: string) {
         :monitoring="monitoring"
         :capabilities="capabilities"
         :cameras="cameras"
-        :document-visible="documentVisible"
+        :document-visible="viewersMayRun"
         :plugs="plugs"
         :plug-observations="plugObservations"
         :plug-activity="plugActivity"
@@ -770,7 +837,7 @@ function requestPrint(file: FileEntry, printer?: string) {
         :printers="printers"
         :cameras="cameras"
         :cameras-error="camerasError"
-        :document-visible="documentVisible"
+        :document-visible="viewersMayRun"
         :plugs="plugs"
         :plug-observations="plugObservations"
         :plug-activity="plugActivity"

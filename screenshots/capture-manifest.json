@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-12-29T21:33:01+00:00",
+  "capturedAt": "2026-12-31T04:02:53+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "e169dee82002c5b138b2894ccdde4fb9c894ec1e",
-  "frontendSourceSha256": "59d30b1e03dedad4c90660f0299053a30c3855a43230639e8a1f76a08f8ede7e",
-  "fixtureSha256": "71fef32f131159e02e2ae5de219124f1f899c8ccc81615f1b960f6d006fbfc0d",
+  "sourceCommit": "3f8e848dd2a47a4d83867e66f2056b1f9006d106",
+  "frontendSourceSha256": "263398e0c6cbd1579620c95f9f7978559aa72c92525a36d621964f4f5928b8eb",
+  "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
     "height": 1100,
@@ -210,7 +210,69 @@
         3200,
         2200
       ],
-      "sha256": "0cfa3cbdba5733a14c813a221137dac327d98eb48c6b8e844e778cf129e650b8",
+      "sha256": "f70e1459472c5c91f83263cbf26365658cc73dc4e42d0c509c199d16afb6c8d7",
+      "playback": []
+    },
+    {
+      "file": "send-to-printer.png",
+      "view": "send-target",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "7ed31816283d5706c0ee7d9ee1334e753809bfb9093a34da43109279781999de",
+      "playback": []
+    },
+    {
+      "file": "android-network-permission.png",
+      "view": "network-permission",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "94ea8125ecd051209356fb4ecfb1e685734c5d63d8d93f50f1ab1f58984a3039",
+      "playback": []
+    },
+    {
+      "file": "android-printers.png",
+      "view": "android-printers",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "e655e2d5fb2d6754ce5e69cb3e4cf1c1568e95c8cd16a4ddb781f1c090f8b8d9",
+      "playback": []
+    },
+    {
+      "file": "android-printer-control.png",
+      "view": "android-control",
+      "size": [
+        3200,
+        4218
+      ],
+      "sha256": "51b308dcac68492473d6da68de466116981bf0d95aecfa4d88bb576df9a0995d",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
+    },
+    {
+      "file": "android-file-library.png",
+      "view": "android-files",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "7f5eed2fee9a543f3453206f0ee8d0323d407b0a2962b0b7b8eff54e204237a4",
+      "playback": []
+    },
+    {
+      "file": "android-configuration.png",
+      "view": "android-settings",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "417c42110632ce9919d292b9bce643d9a8c14b7804f5ea1f8b41a10f30348fe6",
       "playback": []
     }
   ]
