@@ -370,8 +370,15 @@ fn compatible_offer_profile(offer_sdp: &str, camera_profile: &[u8]) -> Option<(u
             (key == "profile-level-id").then_some(value)
         })?;
         let bytes = decode_profile(profile)?;
-        (bytes.len() == 3 && bytes[0] == camera_profile[0] && bytes[1] == camera_profile[1])
-            .then_some((payload_type, [bytes[0], bytes[1], bytes[2]]))
+        // Constrained Baseline is profile_idc 0x42 with constraint_set1
+        // (0x40); the other flag bits vary between encoders and browsers.
+        const CONSTRAINED: u8 = 0x40;
+        let constrained_baseline =
+            |profile: &[u8]| profile[0] == 0x42 && profile[1] & CONSTRAINED != 0;
+        let same = bytes[0] == camera_profile[0]
+            && (bytes[1] == camera_profile[1]
+                || (constrained_baseline(&bytes) && constrained_baseline(camera_profile)));
+        (bytes.len() == 3 && same).then_some((payload_type, [bytes[0], bytes[1], bytes[2]]))
     })
 }
 
@@ -540,6 +547,22 @@ mod tests {
             Some((127, [0x42, 0xe0, 0x1f]))
         );
         assert_eq!(compatible_offer_profile(offer, &[0x4d, 0x40]), None);
+    }
+
+    #[test]
+    fn constrained_baseline_matches_whatever_flags_spell_it() {
+        // Android WebView offers Constrained Baseline as 42e01f; openh264 and
+        // many camera encoders write it as 42c0. Both set constraint_set1.
+        let offer =
+            "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n";
+        assert_eq!(
+            compatible_offer_profile(offer, &[0x42, 0xc0]),
+            Some((96, [0x42, 0xe0, 0x1f]))
+        );
+        // Plain Baseline may use features a Constrained Baseline decoder lacks.
+        assert_eq!(compatible_offer_profile(offer, &[0x42, 0x00]), None);
+        let main = "a=fmtp:97 packetization-mode=1;profile-level-id=4d001f\r\n";
+        assert_eq!(compatible_offer_profile(main, &[0x42, 0xc0]), None);
     }
 
     #[test]
