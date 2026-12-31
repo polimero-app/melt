@@ -245,6 +245,7 @@ export type MessageKey =
   | "status.reconnecting"
   | "status.offlineLabel"
   | "status.errorLabel"
+  | "status.busyLabel"
   | "control.printerActions"
   | "control.signalExcellent"
   | "control.signalGood"
@@ -1041,6 +1042,7 @@ const messages: Record<Locale, Messages> = {
     "status.reconnecting": "Reconnecting",
     "status.offlineLabel": "Offline",
     "status.errorLabel": "Error",
+    "status.busyLabel": "Busy",
     "control.printerActions": "Printer actions",
     "control.signalExcellent": "Excellent signal",
     "control.signalGood": "Good signal",
@@ -1834,6 +1836,7 @@ const messages: Record<Locale, Messages> = {
     "status.reconnecting": "Reconectando",
     "status.offlineLabel": "Offline",
     "status.errorLabel": "Erro",
+    "status.busyLabel": "Ocupada",
     "control.printerActions": "Ações da impressora",
     "control.signalExcellent": "Sinal excelente",
     "control.signalGood": "Sinal bom",

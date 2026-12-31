@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 
+import type { PrinterBadge } from './monitoring'
+
 export type PrintFile = { devicePath: string; printer?: string }
-export type PrintOptions = { plate?: number; displayName?: string }
+export type PrintOptions = { plate?: number; displayName?: string; overwrite?: boolean }
 export type PrintPackage = {
   sourceFileName: string
   sliced: boolean
@@ -29,6 +31,9 @@ export function startPrintFile(file: PrintFile, printer: string, options: PrintO
     })
     : invoke('print_library_file', { request: { printer, path: file.devicePath, ...options } })
 }
+
+/** A new job only goes to an idle printer, or one resting after a failed job. */
+export const acceptsPrint = (badge: PrinterBadge) => badge === 'idle' || badge === 'error'
 
 export type PrintTargetState = 'empty' | 'ready' | 'busy'
 

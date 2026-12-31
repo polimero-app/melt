@@ -577,10 +577,13 @@ def capture(args):
                     page.get_by_role("menuitem", name="Print", exact=True).click()
                     targets = page.get_by_role("dialog").get_by_role("button", name="Print", exact=True)
                     expect(targets).to_have_count(len(state["printers"]))
-                    # The printer whose job failed is a valid target, not an offline one.
+                    # The printer whose job failed is a valid target, not an offline one;
+                    # the one already printing is busy and cannot take another job.
                     expect(page.get_by_role("dialog").get_by_text("Offline", exact=True)).to_have_count(0)
-                    for index in range(len(state["printers"])):
-                        expect(targets.nth(index)).to_be_enabled()
+                    expect(page.get_by_role("dialog").get_by_text("Busy", exact=True)).to_have_count(1)
+                    expect(page.get_by_role("dialog").locator("li").filter(has_text="studio").get_by_role("button", name="Print", exact=True)).to_be_disabled()
+                    for printer in ("workshop", "klipper"):
+                        expect(page.get_by_role("dialog").locator("li").filter(has_text=printer).get_by_role("button", name="Print", exact=True)).to_be_enabled()
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
                 if kind == "send-target":
                     page.locator("article").filter(has=page.locator('h3[title="cable-organizer.gcode"]')).get_by_role("button", name="More file actions", exact=True).click()

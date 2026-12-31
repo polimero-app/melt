@@ -148,9 +148,10 @@ selection, filament movement and rack controls remain locked in this state.
 
 ## Print target — after a failed job
 
-The library's print dialog lists that printer as a normal target.
+The library's print dialog lists that printer as a normal target. A printer
+already printing is marked busy and cannot take another job.
 
-![Print dialog listing three printers, including the one whose last job failed](../screenshots/print-target-failed-job.png)
+![Print dialog listing three printers: the one whose last job failed is a target, the one printing is busy](../screenshots/print-target-failed-job.png)
 
 ## Send to printer
 

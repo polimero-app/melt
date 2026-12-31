@@ -6,7 +6,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type { Locale } from '../i18n'
 import type { PrinterBadge } from '../monitoring'
 import { formatSize, formatDate } from '../formatting'
-import { inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintPackage } from '../printing'
+import { acceptsPrint, inspectPrintFile, printTargetState, startPrintFile, type PrintFile, type PrintOptions, type PrintPackage } from '../printing'
 import { badgeDotClasses } from '../presentation'
 import { canOpenInSlicer, canPrint, naturallyDescending, nextSort, shouldDeferLibraryCards, sortedBy, type FileSort, fileTypeLabel, supportsPreview } from '../library'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
@@ -72,7 +72,10 @@ const features = useFeatures()
 const libraryFiles = defineModel<FileEntry[]>('libraryFiles', { required: true })
 
 // The error badge is a connected printer whose last job failed; it takes a new one.
-const canTakePrint = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
+const canTakePrint = (name: string) => acceptsPrint(badgeFor(name))
+// Copying a file is fine while the printer works on something else.
+const canTakeFile = (name: string) => isReachable(badgeFor(name)) || badgeFor(name) === 'error'
+const canTarget = (name: string) => (sendOnly.value ? canTakeFile(name) : canTakePrint(name))
 
 const modelTones: Record<ModelTone, { preview: string; shape: string }> = {
   cyan: {
@@ -323,21 +326,31 @@ async function requestPrint(file: FileEntry, printer?: string) {
   }
 }
 
-async function printToPrinter(name: string) {
-  const file = printTarget.value
+async function printToPrinter(
+  name: string,
+  file = printTarget.value,
+  options: PrintOptions = { plate: printPlate.value, displayName: printDisplayName.value || undefined },
+) {
   if (!file || printBusy.value) return
   printBusy.value = true
   printStage.value = { stage: 'inspect', percent: 0 }
   try {
-    await startPrintFile(file, name, {
-      plate: printPlate.value,
-      displayName: printDisplayName.value || undefined,
-    })
+    await startPrintFile(file, name, options)
     printTarget.value = undefined
     showToast(t('filesView.sentToPrinter', { name: file.name }))
     void refreshMonitoring()
   } catch (reason) {
-    showToast(message(reason), 'error')
+    if (!options.overwrite && (reason as { code?: string })?.code === 'printerFileExists') {
+      // Close the panel first: a dialog over it would read taps as "outside".
+      printTarget.value = undefined
+      askConfirmation(
+        { title: 'filesView.replaceOnPrinterTitle', description: 'filesView.replaceOnPrinterDescription', confirm: 'filesView.replaceOnPrinterConfirm' },
+        { name: file.name, printer: name },
+        () => printToPrinter(name, file, { ...options, overwrite: true }),
+      )
+    } else {
+      showToast(message(reason), 'error')
+    }
   } finally {
     printBusy.value = false
     printStage.value = undefined
@@ -541,10 +554,10 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
             <span class="size-1.5 shrink-0 rounded-full ring-3" :class="badgeDotClasses[badgeFor(printer.name)]"></span>
             <span class="truncate text-sm text-gray-900 dark:text-white">{{ printer.name }}</span>
           </span>
-          <span v-if="!canTakePrint(printer.name)" class="ml-3.5 text-xs font-medium text-red-600 dark:text-red-400">{{ t('status.offlineLabel') }}</span>
+          <span v-if="!canTarget(printer.name)" class="ml-3.5 text-xs font-medium" :class="canTakeFile(printer.name) ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'">{{ canTakeFile(printer.name) ? t('status.busyLabel') : t('status.offlineLabel') }}</span>
         </span>
         <Button
-          :disabled="printBusy || !canTakePrint(printer.name)"
+          :disabled="printBusy || !canTarget(printer.name)"
           @click="sendOnly ? sendToPrinter(printer.name) : printToPrinter(printer.name)"
         >{{ sendOnly ? t('filesView.send') : t('dashboard.print') }}</Button>
       </li>

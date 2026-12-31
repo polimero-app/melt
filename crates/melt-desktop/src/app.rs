@@ -1020,6 +1020,9 @@ struct LibraryPrintRequest {
     plate: Option<u32>,
     #[serde(default)]
     display_name: Option<String>,
+    /// Replace a file of the same name on the printer; the user confirmed it.
+    #[serde(default)]
+    overwrite: bool,
 }
 
 #[derive(Deserialize)]
@@ -2985,15 +2988,14 @@ fn print_library_file(
             detail: Some(device_path.clone()),
         },
     );
-    drivers::upload_file(
-        &printer.driver,
-        printer.access_code.as_deref(),
-        printer.tls_fingerprint.as_deref(),
+    upload_print_file(
+        &state,
+        generation,
+        &printer,
         &absolute,
         &device_path,
-        true,
-    )
-    .map_err(|error| operation_error(error, Operation::FileUpload))?;
+        request.overwrite,
+    )?;
     let _ = app.emit(
         "print-stage",
         melt_core::bambu::PrintStageEvent {
@@ -3033,6 +3035,36 @@ fn print_library_file(
         );
     }
     result
+}
+
+/// Uploads a print file only to a printer ready for work, so a refused print
+/// never replaces a file on it, and replaces a file of the same name only
+/// when the user confirmed it. Starting the job checks readiness again.
+fn upload_print_file(
+    state: &MonitorState,
+    generation: u64,
+    printer: &DesktopPrinter,
+    source: &std::path::Path,
+    device_path: &str,
+    overwrite: bool,
+) -> Result<(), CommandError> {
+    ensure_state(
+        state,
+        generation,
+        printer,
+        &READY_FOR_WORK,
+        Operation::JobStart,
+    )?;
+    drivers::upload_file(
+        &printer.driver,
+        printer.access_code.as_deref(),
+        printer.tls_fingerprint.as_deref(),
+        source,
+        device_path,
+        overwrite,
+    )
+    .map(|_| ())
+    .map_err(|error| operation_error(error, Operation::FileUpload))
 }
 
 #[tauri::command(async)]
@@ -5302,6 +5334,69 @@ mod tests {
             &sample(Cooling, None),
             &sample(Off, Some(120))
         ));
+    }
+
+    #[test]
+    fn a_busy_printer_never_receives_the_print_file() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = requests.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                seen.lock().unwrap().push(first.trim().to_owned());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = r#"{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"printing"}}}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let printer = DesktopPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(
+                moonraker::Profile::new(
+                    &format!("http://{address}"),
+                    false,
+                    Duration::from_secs(2),
+                )
+                .unwrap(),
+            ),
+            access_code: None,
+            tls_fingerprint: None,
+        };
+        let source = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(source.path(), b"G28\n").unwrap();
+        let state = MonitorState::default();
+        let generation = state.pool.lifecycle_generation();
+
+        let result = super::upload_print_file(
+            &state,
+            generation,
+            &printer,
+            source.path(),
+            "/cube.gcode",
+            true,
+        );
+
+        assert_eq!(result.unwrap_err().code, "printerWrongState");
+        let requests = requests.lock().unwrap();
+        assert!(!requests.is_empty(), "the printer was asked for its state");
+        assert!(
+            requests.iter().all(|request| !request.starts_with("POST")),
+            "{requests:?}"
+        );
     }
 
     #[test]

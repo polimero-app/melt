@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 
-import { inspectPrintFile, printTargetState, startPrintFile, type PrintPackage } from './printing'
+import { acceptsPrint, inspectPrintFile, printTargetState, startPrintFile, type PrintPackage } from './printing'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 const mockedInvoke = vi.mocked(invoke)
@@ -70,5 +70,16 @@ describe('printTargetState', () => {
 
   it('reports transfer progress separately from printer availability', () => {
     expect(printTargetState(1, true)).toBe('busy')
+  })
+})
+
+describe('acceptsPrint', () => {
+  it('offers only printers ready for a new job', () => {
+    expect(acceptsPrint('idle')).toBe(true)
+    // The last job failed: the printer waits in error, ready for the next one.
+    expect(acceptsPrint('error')).toBe(true)
+    for (const badge of ['busy', 'connecting', 'synchronizing', 'reconnecting', 'offline', 'unknown'] as const) {
+      expect(acceptsPrint(badge)).toBe(false)
+    }
   })
 })
