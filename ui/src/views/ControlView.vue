@@ -857,7 +857,8 @@ async function cancelDownload() {
     await invoke('cancel_file_transfer', { transferId: downloadTransfer.value })
   } catch (reason) {
     downloadCanceled = false
-    showToast(message(reason), 'error')
+    // Already saving to the chosen file: it completes, and says so.
+    if ((reason as { code?: string })?.code !== 'transferFinishing') showToast(message(reason), 'error')
   }
 }
 
@@ -1469,7 +1470,7 @@ onUnmounted(() => {
                         <PhDownloadSimple v-else class="size-4" aria-hidden="true" />
                       </IconButton>
                       <IconButton
-                        v-if="downloadingPath === file.devicePath"
+                        v-if="downloadingPath === file.devicePath && (downloadProgress ?? 0) < 100"
                         :title="t('filesView.cancelDownload', { name: file.name })"
                         :aria-label="t('filesView.cancelDownload', { name: file.name })"
                         @click.stop="cancelDownload"

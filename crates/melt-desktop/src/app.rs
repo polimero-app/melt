@@ -3,7 +3,7 @@
 #![cfg_attr(mobile, allow(dead_code))]
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
@@ -691,9 +691,68 @@ struct TransferProgress {
     complete: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TransferPhase {
+    Active,
+    Canceled,
+    /// Exporting to the picked document: too late to cancel cleanly.
+    Committed,
+}
+
 #[derive(Clone, Default)]
 struct TransferState {
-    canceled: Arc<Mutex<HashSet<String>>>,
+    transfers: Arc<Mutex<HashMap<String, TransferPhase>>>,
+}
+
+impl TransferState {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, TransferPhase>> {
+        self.transfers
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Keeps a cancel that arrived before the transfer started.
+    fn start(&self, id: &str) {
+        self.lock()
+            .entry(id.to_owned())
+            .or_insert(TransferPhase::Active);
+    }
+
+    fn cancel(&self, id: &str) -> Result<(), CommandError> {
+        let mut transfers = self.lock();
+        if transfers.get(id) == Some(&TransferPhase::Committed) {
+            return Err(CommandError::new("transferFinishing"));
+        }
+        transfers.insert(id.to_owned(), TransferPhase::Canceled);
+        Ok(())
+    }
+
+    fn is_canceled(&self, id: &str) -> bool {
+        self.lock().get(id) == Some(&TransferPhase::Canceled)
+    }
+
+    /// Whether the transfer may be published; from here on it cannot be canceled.
+    fn commit(&self, id: &str) -> bool {
+        let mut transfers = self.lock();
+        if transfers.get(id) == Some(&TransferPhase::Canceled) {
+            return false;
+        }
+        transfers.insert(id.to_owned(), TransferPhase::Committed);
+        true
+    }
+
+    fn finish(&self, id: &str) {
+        self.lock().remove(id);
+    }
+}
+
+/// Forgets a transfer however its command ends.
+struct TransferRecord<'a>(&'a TransferState, &'a str);
+
+impl Drop for TransferRecord<'_> {
+    fn drop(&mut self) {
+        self.0.finish(self.1);
+    }
 }
 
 struct ProgressWriter<'a> {
@@ -713,13 +772,7 @@ fn transfer_canceled() -> std::io::Error {
 
 impl std::io::Write for ProgressWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self
-            .state
-            .canceled
-            .lock()
-            .map(|canceled| canceled.contains(&self.transfer_id))
-            .unwrap_or(false)
-        {
+        if self.state.is_canceled(&self.transfer_id) {
             return Err(transfer_canceled());
         }
         let written = self.destination.write(bytes)?;
@@ -3361,6 +3414,8 @@ fn printer_file_download(
     let transfer_id = request
         .transfer_id
         .unwrap_or_else(|| format!("download:{}", request.device_path));
+    state.start(&transfer_id);
+    let _record = TransferRecord(&state, &transfer_id);
     {
         use tauri::Emitter;
         let _ = app.emit(
@@ -3410,6 +3465,13 @@ fn printer_file_download(
                 .as_file_mut()
                 .sync_all()
                 .map_err(|_| CommandError::new("fileIntegrityFailed"))?;
+            // A cancel during the checks above still counts; after this it is refused.
+            if !state.commit(&transfer_id) {
+                return Err(CommandError::of(
+                    "transferCanceled",
+                    Operation::FileDownload,
+                ));
+            }
             #[cfg(target_os = "android")]
             export_picked(
                 &app,
@@ -3437,9 +3499,6 @@ fn printer_file_download(
                     complete: true,
                 },
             );
-            if let Ok(mut canceled) = state.canceled.lock() {
-                canceled.remove(&transfer_id);
-            }
             Ok(bytes)
         }
         Err(error) => Err(error),
@@ -3496,12 +3555,7 @@ fn cancel_file_transfer(
     transfer_id: String,
     state: tauri::State<'_, TransferState>,
 ) -> Result<(), CommandError> {
-    state
-        .canceled
-        .lock()
-        .map_err(|_| CommandError::new("transferUnavailable"))?
-        .insert(transfer_id);
-    Ok(())
+    state.cancel(&transfer_id)
 }
 
 #[tauri::command(async)]
@@ -5446,6 +5500,23 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn a_transfer_cannot_be_canceled_once_its_export_starts_and_leaves_no_record() {
+        let state = super::TransferState::default();
+        state.start("a");
+        assert!(state.commit("a"), "nothing canceled it");
+        assert_eq!(state.cancel("a").unwrap_err().code, "transferFinishing");
+        state.finish("a");
+
+        state.start("b");
+        state.cancel("b").unwrap();
+        assert!(state.is_canceled("b"));
+        assert!(!state.commit("b"), "canceled during the integrity checks");
+        state.finish("b");
+
+        assert!(state.transfers.lock().unwrap().is_empty());
     }
 
     #[test]
