@@ -1236,6 +1236,7 @@ fn printer_capabilities(
     name: String,
     state: tauri::State<'_, MonitorState>,
 ) -> Result<PrinterCapabilities, CommandError> {
+    let generation = state.pool.lifecycle_generation();
     let config = Config::load().map_err(|_| unreadable_config())?;
     let profile = config
         .get_profile(&name.to_ascii_lowercase())
@@ -1251,14 +1252,17 @@ fn printer_capabilities(
             })
             .ok()
             .and_then(|(access_code, fingerprint)| {
+                // Not after a suspend that cleared the pool meanwhile.
                 state
                     .pool
-                    .bambu_runtime_capabilities(
-                        &name,
-                        &driver,
-                        access_code.as_deref(),
-                        fingerprint.as_deref(),
-                    )
+                    .with_current_generation(generation, |pool| {
+                        pool.bambu_runtime_capabilities(
+                            &name,
+                            &driver,
+                            access_code.as_deref(),
+                            fingerprint.as_deref(),
+                        )
+                    })?
                     .ok()
                     .flatten()
             });
@@ -1530,6 +1534,33 @@ fn firmware_source_checks(
     }
 }
 
+/// A firmware check admitted in `generation`, refused before it connects if a
+/// suspend or profile change cleared the pool since (reading credentials can
+/// take a while); a clear waits for a check already under way.
+#[allow(clippy::too_many_arguments)]
+fn firmware_report_if_current(
+    pool: &ConnectionPool,
+    generation: u64,
+    name: &str,
+    driver: &drivers::Profile,
+    access_code: Option<&str>,
+    fingerprint: Option<&str>,
+    refresh: bool,
+    public_catalogue: bool,
+) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
+    pool.with_current_generation(generation, |pool| {
+        pool.firmware_update_status_with_sources(
+            name,
+            driver,
+            access_code,
+            fingerprint,
+            refresh,
+            true,
+            public_catalogue,
+        )
+    })
+}
+
 fn check_firmware_updates(
     state: &FirmwareUpdateState,
     app: &tauri::AppHandle,
@@ -1548,15 +1579,18 @@ fn check_firmware_updates(
             .map(|settings| settings.public_firmware_catalogue)
             .unwrap_or(false)
     });
-    let result = state.pool.firmware_update_status_with_sources(
+    let Some(result) = firmware_report_if_current(
+        &state.pool,
+        generation,
         &name,
         &driver,
         access_code.as_deref(),
         fingerprint.as_deref(),
         refresh,
-        true,
         public_catalogue,
-    );
+    ) else {
+        return Err(CommandError::new("profileNotFound"));
+    };
     if !state.pool.is_current_generation(generation) {
         return Err(CommandError::new("profileNotFound"));
     }
@@ -4482,6 +4516,7 @@ fn diagnostics_report(
     camera: tauri::State<'_, CameraManager>,
     playback: diagnostics::PlaybackRequest,
 ) -> Result<diagnostics::Report, CommandError> {
+    let generation = monitor.pool.lifecycle_generation();
     // Profile names are normalized lowercase; match the webview's keys alike.
     let lowercase = |entries: std::collections::BTreeMap<String, diagnostics::PlaybackReport>| {
         entries
@@ -4517,14 +4552,15 @@ fn diagnostics_report(
         .flatten();
         let capabilities = monitor
             .pool
-            .bambu_runtime_capabilities(
-                &named.name,
-                &driver,
-                access_code.as_deref(),
-                fingerprint.as_deref(),
-            )
-            .ok()
-            .flatten()
+            .with_current_generation(generation, |pool| {
+                pool.bambu_runtime_capabilities(
+                    &named.name,
+                    &driver,
+                    access_code.as_deref(),
+                    fingerprint.as_deref(),
+                )
+            })
+            .and_then(|result| result.ok().flatten())
             .unwrap_or_else(|| profile.default_capabilities());
         let selection = melt_core::bambu::select_camera_transport(profile.host(), &capabilities);
         let key = driver.physical_printer_key(&named.name);
@@ -5334,6 +5370,24 @@ mod tests {
             &sample(Cooling, None),
             &sample(Off, Some(120))
         ));
+    }
+
+    #[test]
+    fn a_firmware_check_admitted_before_a_suspend_never_connects() {
+        let pool = melt_core::pool::ConnectionPool::default();
+        let admitted = pool.lifecycle_generation();
+        pool.clear(); // suspended while credentials were being read
+        let driver = drivers::Profile::Moonraker(
+            moonraker::Profile::new("http://127.0.0.1:1", false, Duration::from_millis(200))
+                .unwrap(),
+        );
+        // `None`: refused before connecting, not a failed connection attempt.
+        assert!(
+            super::firmware_report_if_current(
+                &pool, admitted, "printer", &driver, None, None, false, false
+            )
+            .is_none()
+        );
     }
 
     #[test]
