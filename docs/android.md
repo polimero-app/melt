@@ -11,14 +11,16 @@ open. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
-  file library, cameras, smart plugs, and discovery. Everything else is
+  file library, cameras, smart plugs, discovery, and firmware checks.
+  Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
-  `features`, and the interface hides firmware and slicers. Printers are added by address.
+  `features`, and the interface hides slicers and the library folder
+  picker. Printers are added by address.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
-- The printer monitor, the smart plug poller, and the discovery (presence)
-  scan run on Android only while Melt has network access. The firmware
-  poller stays off until it is qualified there.
+- The printer monitor, smart plug poller, discovery (presence) scan, and
+  firmware checks run on Android only while Melt has network access; a
+  firmware check that falls due in the background waits for Melt to return.
 - System notifications need Android's notification permission, asked for in
   Configuration. They only arrive while Melt is on screen, because nothing
   monitors printers in the background; there are no screen-off alerts.
@@ -217,7 +219,9 @@ and the path to Android settings after a permanent refusal. Discovery,
 with the tablet on the printers' subnet: every scan found both A1 minis with
 their model and serial, without a Wi-Fi multicast lock; the background scan
 ran only while Melt was on screen. From another subnet a scan finds nothing,
-as on desktop.
+as on desktop. Firmware checks read alaska's installed versions over MQTT
+and fetched Bambu's public catalogue over HTTPS, verified by the Android
+certificate store through `rustls-platform-verifier`.
 
 Smart plugs: a Tapo P110 added on the tablet showed its relay and power
 draw, switched on (13 W) and back off by touch, and was read every second

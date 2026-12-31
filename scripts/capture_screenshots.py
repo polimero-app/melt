@@ -440,8 +440,8 @@ def capture(args):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
                 if kind in ("android-printers", "android-control", "android-files", "android-settings"):
-                    # Android offers only what it has qualified: no firmware updates.
-                    scenario["features"] = dict.fromkeys(("firmware", "slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True, "plugs": True, "discovery": True}
+                    # Android offers everything but slicers and a choice of library folder.
+                    scenario["features"] = dict.fromkeys(("slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True, "plugs": True, "discovery": True, "firmware": True}
                     scenario["platform"] = "android"
                     # Before Android's notification permission is granted.
                     scenario["notificationAccess"] = "prompt"
@@ -475,15 +475,15 @@ def capture(args):
                     elif kind == "android-settings":
                         expect(page.get_by_text("Android needs your permission to show Melt's notifications.", exact=False)).to_be_visible()
                         expect(page.get_by_role("button", name="Allow notifications", exact=True)).to_be_visible()
-                        # Desktop-only cards stay hidden.
-                        expect(page.get_by_text("Firmware sources", exact=True)).to_have_count(0)
+                        # Slicers are desktop-only.
+                        expect(page.get_by_text("Slicer applications", exact=True)).to_have_count(0)
                     elif kind == "android-files":
                         page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                         # The library is one private folder on Android.
                         expect(page.get_by_role("button", name="Change folder", exact=True)).to_have_count(0)
                     else:
                         page.get_by_role("heading", name="workshop", exact=True).wait_for()
-                    unqualified = ("printer_firmware_updates", "cached_firmware_updates")
+                    unqualified = ("detect_slicers",)
                     used = page.evaluate("window.__SCREENSHOT_COMMANDS__")
                     assert not set(unqualified) & set(used), set(unqualified) & set(used)
                 if kind == "network-permission":

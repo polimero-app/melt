@@ -184,8 +184,7 @@ Melt's system settings once Android stops prompting). Desktop never shows it.
 
 ## Android — printers and control
 
-Android offers only what it has qualified: the control view has no firmware
-updates. The file library is
+Android offers everything desktop does except slicers. The file library is
 one private folder, so it has no folder picker.
 
 ![Printers view on Android with printer discovery](../screenshots/android-printers.png)
@@ -195,8 +194,7 @@ one private folder, so it has no folder picker.
 ![File library on Android without the folder picker](../screenshots/android-file-library.png)
 
 Configuration asks for Android's notification permission and says that
-notifications arrive only while Melt is open. Firmware sources and slicers
-are not offered.
+notifications arrive only while Melt is open. Slicers are not offered.
 
 ![Configuration on Android asking for notification permission](../screenshots/android-configuration.png)
 

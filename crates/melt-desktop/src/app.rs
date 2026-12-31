@@ -1991,6 +1991,10 @@ const MOBILE_COMMANDS: &[&str] = &[
     "camera_webrtc_offer",
     "camera_viewer_stop",
     "discover_printers",
+    "cached_firmware_updates",
+    "printer_firmware_updates",
+    "printer_public_firmware_catalogue",
+    "update_firmware_catalogue_preferences",
     "plug_list",
     "plug_add",
     "plug_edit",
@@ -2032,6 +2036,9 @@ fn start_firmware_update_worker(app: tauri::AppHandle, state: FirmwareUpdateStat
         // slower, non-essential update checks.
         thread::sleep(Duration::from_secs(10));
         loop {
+            // On Android, a check that falls due in the background waits for
+            // Melt to be on screen with local-network access again.
+            LIFECYCLE.wait_for_session();
             let cycle_started = Instant::now();
             if let Ok(config) = Config::load() {
                 let profiles = config.sorted_profiles();
@@ -4708,12 +4715,8 @@ pub fn run() {
             let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
             plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
             start_presence_worker(app.handle().clone(), presence);
-            // Firmware checks are not qualified on Android.
-            #[cfg(desktop)]
-            {
-                let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
-                start_firmware_update_worker(app.handle().clone(), firmware_state);
-            }
+            let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
+            start_firmware_update_worker(app.handle().clone(), firmware_state);
             Ok(())
         })
         .manage(PreferencesState::default())
@@ -5318,6 +5321,10 @@ mod tests {
             ("create_configured_printer", true),
             ("configured_printers", true),
             ("discover_printers", true),
+            ("printer_firmware_updates", true),
+            ("cached_firmware_updates", true),
+            ("printer_public_firmware_catalogue", true),
+            ("update_firmware_catalogue_preferences", true),
             ("camera_h264_stream", true),
             ("camera_mjpeg_stream", true),
             ("camera_snapshot", true),
@@ -5383,7 +5390,12 @@ mod tests {
                 android[feature],
                 matches!(
                     feature,
-                    "files" | "cameras" | "systemNotifications" | "plugs" | "discovery"
+                    "files"
+                        | "cameras"
+                        | "systemNotifications"
+                        | "plugs"
+                        | "discovery"
+                        | "firmware"
                 ),
                 "{feature}"
             );
@@ -5394,7 +5406,7 @@ mod tests {
             active: true,
         };
         // Uploads only happen inside print_library_file, from the confined library.
-        for command in ["printer_file_upload", "printer_firmware_updates"] {
+        for command in ["printer_file_upload", "detect_slicers"] {
             assert!(!super::allowed_now(command, active, true), "{command}");
         }
     }
