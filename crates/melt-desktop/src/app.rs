@@ -3411,11 +3411,17 @@ fn printer_file_download(
                 .sync_all()
                 .map_err(|_| CommandError::new("fileIntegrityFailed"))?;
             #[cfg(target_os = "android")]
-            crate::android::export_document(temporary.path(), &request.destination).map_err(
-                |_| CommandError::of("fileDestinationUnwritable", Operation::FileDownload),
+            export_picked(
+                &app,
+                &mut picked,
+                temporary.path(),
+                request
+                    .device_path
+                    .rsplit(['/', ':'])
+                    .next()
+                    .unwrap_or_default(),
+                Operation::FileDownload,
             )?;
-            #[cfg(target_os = "android")]
-            picked.0.take();
             #[cfg(not(target_os = "android"))]
             temporary.persist(destination).map_err(|_| {
                 CommandError::of("fileDestinationUnwritable", Operation::FileDownload)
@@ -3442,6 +3448,39 @@ fn printer_file_download(
 
 #[cfg(target_os = "android")]
 struct PickedDocument<'a>(Option<&'a str>);
+
+/// Exports `source` to the picked document. The guard is disarmed first:
+/// once the export starts Kotlin owns cleanup, and discarding by size could
+/// delete an existing document it emptied but failed to restore. That
+/// document's previous contents are then published to the library and named
+/// in the error.
+#[cfg(target_os = "android")]
+fn export_picked(
+    app: &tauri::AppHandle,
+    picked: &mut PickedDocument<'_>,
+    source: &std::path::Path,
+    name: &str,
+    operation: Operation,
+) -> Result<(), CommandError> {
+    let unwritable = || CommandError::of("fileDestinationUnwritable", operation);
+    let destination = picked.0.take().ok_or_else(unwritable)?;
+    let root = mobile_library_root(app)?;
+    let staging = root.join(".staging");
+    std::fs::create_dir_all(&staging).map_err(|_| unwritable())?;
+    let backup = tempfile::Builder::new()
+        .prefix("export-")
+        .tempfile_in(&staging)
+        .map_err(|_| unwritable())?
+        .into_temp_path();
+    crate::android::export_document(source, destination, &backup).map_err(|_| {
+        match crate::library::recover_backup(&backup, &root, name) {
+            Some(recovered) => {
+                CommandError::of("fileDestinationDamaged", operation).with_detail(recovered)
+            }
+            None => unwritable(),
+        }
+    })
+}
 
 #[cfg(target_os = "android")]
 impl Drop for PickedDocument<'_> {
@@ -3885,6 +3924,7 @@ fn camera_snapshot(
     source: CameraSource,
     quality: Option<StreamQuality>,
     destination: Option<String>,
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))] app: tauri::AppHandle,
     manager: tauri::State<'_, CameraManager>,
 ) -> Result<CameraSnapshot, CommandError> {
     let subscription = subscribe_source(
@@ -3917,10 +3957,13 @@ fn camera_snapshot(
             let mut picked = PickedDocument(Some(&destination));
             let temporary = tempfile::NamedTempFile::new().map_err(unwritable)?;
             std::fs::write(temporary.path(), image.as_ref()).map_err(unwritable)?;
-            crate::android::export_document(temporary.path(), &destination).map_err(|_| {
-                CommandError::of("fileDestinationUnwritable", Operation::CameraSnapshot)
-            })?;
-            picked.0.take();
+            export_picked(
+                &app,
+                &mut picked,
+                temporary.path(),
+                "snapshot.jpg",
+                Operation::CameraSnapshot,
+            )?;
         }
         #[cfg(not(target_os = "android"))]
         std::fs::write(&destination, image.as_ref()).map_err(unwritable)?;

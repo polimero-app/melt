@@ -141,9 +141,14 @@ class MainActivity : TauriActivity() {
       return name ?: document.lastPathSegment ?: ""
     }
 
-    /** Writes a finished private file to the document the user picked, replacing its contents. */
+    /**
+     * Writes a finished private file to the document the user picked,
+     * replacing its contents. Cleanup of a failed export happens here: the
+     * caller must not discard the document afterwards. If an existing
+     * document could not be restored, its previous contents stay at `backup`.
+     */
     @JvmStatic
-    fun exportDocument(path: String, uri: String) {
+    fun exportDocument(path: String, uri: String, backup: String) {
       val activity = current.get() ?: error("Melt is not running")
       val resolver = activity.contentResolver
       val document = pickedDocument(uri)
@@ -156,7 +161,7 @@ class MainActivity : TauriActivity() {
           { resolver.openInputStream(document) },
           { resolver.openOutputStream(document, "wt") },
           { DocumentsContract.deleteDocument(resolver, document) },
-          File.createTempFile("export", ".backup", activity.cacheDir),
+          File(backup),
         )
       }
     }

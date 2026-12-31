@@ -85,14 +85,39 @@ pub(crate) fn import_document(uri: &str, path: &std::path::Path) -> Result<Strin
 }
 
 /// Writes the private file at `path` to the picked document at `uri`.
-pub(crate) fn export_document(path: &std::path::Path, uri: &str) -> Result<(), String> {
-    call_documents(
-        jni_str!("exportDocument"),
-        &path.to_string_lossy(),
-        uri,
-        false,
-    )
-    .map(|_| ())
+/// Copies `path` to the picked document at `uri`. Kotlin cleans up a failed
+/// export itself; if it could not restore an existing document, that
+/// document's previous contents are left in `backup`.
+pub(crate) fn export_document(
+    path: &std::path::Path,
+    uri: &str,
+    backup: &std::path::Path,
+) -> Result<(), String> {
+    if !crate::library::document_uri(uri) {
+        return Err("not a picked document".into());
+    }
+    let (vm, class) = ACTIVITY.get().ok_or("Melt is not running")?;
+    vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let path = env.new_string(path.to_string_lossy())?;
+        let uri = env.new_string(uri)?;
+        let backup = env.new_string(backup.to_string_lossy())?;
+        let result = env.call_static_method(
+            class,
+            jni_str!("exportDocument"),
+            jni_sig!((java.lang.String, java.lang.String, java.lang.String) -> void),
+            &[
+                JValue::from(&path),
+                JValue::from(&uri),
+                JValue::from(&backup),
+            ],
+        );
+        // An IOException from the provider stays pending until cleared.
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        result.map(|_| ())
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Deletes the picked document at `uri`, which the save dialog created empty.

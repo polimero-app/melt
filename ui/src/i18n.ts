@@ -712,6 +712,7 @@ export type MessageKey =
   | "errors.printerTimeout"
   | "errors.printerOperationFailed"
   | "errors.printerFileExists"
+  | "errors.fileDestinationDamaged"
   | "errors.printerWrongState"
   | "errors.cameraAccessCodeUnavailable"
   | "errors.cameraTlsFailed"
@@ -1524,6 +1525,7 @@ const messages: Record<Locale, Messages> = {
     "errors.printerTimeout": "The printer timed out while {operation}.",
     "errors.printerOperationFailed": "The printer failed while {operation}.",
     "errors.printerFileExists": "A file with this name is already on the printer.",
+    "errors.fileDestinationDamaged": "Saving failed, and the file you chose to replace could not be put back. Its previous contents are in your library as {detail}.",
     "errors.printerWrongState": "The printer is {state}; it does not support {operation} right now.",
     "errors.cameraAccessCodeUnavailable": "Camera authentication is unavailable.",
     "errors.cameraTlsFailed": "Camera TLS verification failed.",
@@ -2314,6 +2316,7 @@ const messages: Record<Locale, Messages> = {
     "errors.printerTimeout": "A impressora expirou durante {operation}.",
     "errors.printerOperationFailed": "A impressora falhou durante {operation}.",
     "errors.printerFileExists": "Já existe um arquivo com este nome na impressora.",
+    "errors.fileDestinationDamaged": "O salvamento falhou e não foi possível restaurar o arquivo que você escolheu substituir. O conteúdo anterior está na sua biblioteca como {detail}.",
     "errors.printerWrongState": "A impressora está {state} e não suporta {operation} agora.",
     "errors.cameraAccessCodeUnavailable": "A autenticação da câmera está indisponível.",
     "errors.cameraTlsFailed": "A verificação TLS da câmera falhou.",

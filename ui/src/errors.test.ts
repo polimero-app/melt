@@ -13,6 +13,12 @@ describe('commandMessage', () => {
     )
   })
 
+  it('passes a structured detail to the message, such as a recovered file name', () => {
+    const values = vi.fn((_key: MessageKey, _values?: Record<string, string | number>) => '')
+    commandMessage({ code: 'fileDestinationDamaged', detail: 'plate (2).gcode.3mf' }, values)
+    expect(values).toHaveBeenCalledWith('errors.fileDestinationDamaged', expect.objectContaining({ detail: 'plate (2).gcode.3mf' }))
+  })
+
   it('hides unexpected exception details from the user-facing message', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 

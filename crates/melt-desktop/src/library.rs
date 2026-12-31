@@ -70,8 +70,60 @@ pub fn free_name(directory: &Path, name: &str) -> PathBuf {
         .expect("an unused name")
 }
 
+/// When an export fails and the existing document could not be restored,
+/// Kotlin leaves its previous contents in `backup`. Publishes them in the
+/// library under a free name, which the error then names, and returns it.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn recover_backup(backup: &Path, library: &Path, name: &str) -> Option<String> {
+    if backup.metadata().ok()?.len() == 0 {
+        let _ = std::fs::remove_file(backup);
+        return None;
+    }
+    let target = free_name(library, file_name(name).unwrap_or("recovered file"));
+    std::fs::rename(backup, &target).ok()?;
+    target.file_name()?.to_str().map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_kept_export_backup_is_published_to_the_library_under_a_free_name() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join(".staging");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(root.path().join("plate.gcode.3mf"), b"already here").unwrap();
+        let backup = staging.join("export.backup");
+
+        // Kotlin deleted it: nothing to recover.
+        assert_eq!(
+            super::recover_backup(&backup, root.path(), "plate.gcode.3mf"),
+            None
+        );
+        // An empty file recovers nothing either.
+        std::fs::write(&backup, b"").unwrap();
+        assert_eq!(
+            super::recover_backup(&backup, root.path(), "plate.gcode.3mf"),
+            None
+        );
+
+        std::fs::write(&backup, b"previous contents").unwrap();
+        assert_eq!(
+            super::recover_backup(&backup, root.path(), "plate.gcode.3mf").as_deref(),
+            Some("plate (2).gcode.3mf")
+        );
+        assert_eq!(
+            std::fs::read(root.path().join("plate (2).gcode.3mf")).unwrap(),
+            b"previous contents"
+        );
+        assert!(!backup.exists());
+        // A provider name that is not a plain file name gets a fixed one.
+        std::fs::write(&backup, b"previous contents").unwrap();
+        assert_eq!(
+            super::recover_backup(&backup, root.path(), "../escape").as_deref(),
+            Some("recovered file")
+        );
+    }
+
     use super::*;
 
     fn library() -> (tempfile::TempDir, PathBuf) {

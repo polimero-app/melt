@@ -19,6 +19,7 @@ export function commandMessage(reason: unknown, translate: Translate): string {
   return translate(`errors.${error.code}` as MessageKey, {
     operation: translate(`operations.${error.operation ?? 'operation'}` as MessageKey),
     state: translate(`printerState.${error.state ?? 'unknown'}` as MessageKey),
+    detail: error.detail ?? '',
   })
 }
 
