@@ -1928,19 +1928,28 @@ fn network_unavailable() -> CommandError {
 /// local-network permission. `None` keeps the current value.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn report_network_access(foreground: Option<bool>, permission: Option<Permission>) {
-    apply_network_change(LIFECYCLE.update(foreground, permission));
+    if LIFECYCLE.update(foreground, permission) != Change::Unchanged {
+        apply_network_change(false);
+    }
 }
 
-/// Android reports a (re)connected default network: reconnect from scratch.
+/// Android reports a different default network: reconnect from scratch.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn report_network_available() {
-    apply_network_change(LIFECYCLE.restart());
+    apply_network_change(true);
 }
 
-fn apply_network_change(change: Change) {
-    if change == Change::Unchanged {
-        return;
-    }
+/// Replaces an active session after a network change, clearing the pool
+/// first so nothing the new session admits is discarded by a late clear.
+/// Returns the stale snapshot, or `None` without an active session.
+fn restart_monitoring(lifecycle: &Lifecycle, state: &MonitorState) -> Option<Vec<MonitorEntry>> {
+    lifecycle.session()?;
+    let entries = suspend_monitoring(state);
+    lifecycle.restart();
+    Some(entries)
+}
+
+fn apply_network_change(restart: bool) {
     let Some(app) = APP.get().cloned() else {
         return;
     };
@@ -1951,12 +1960,21 @@ fn apply_network_change(change: Change) {
         // the newest state even when Android reports changes in quick bursts.
         static APPLYING: Mutex<()> = Mutex::new(());
         let _applying = APPLYING.lock().unwrap_or_else(|error| error.into_inner());
-        // Release every camera viewer, and with it the camera connection; the
-        // interface starts them again once access returns.
-        if !LIFECYCLE.access().active {
+        let state = app.state::<MonitorState>();
+        let entries = if restart {
+            restart_monitoring(&LIFECYCLE, &state).unwrap_or_default()
+        } else if LIFECYCLE.session().is_none() {
+            // ponytail: a resume landing between this check and the clear
+            // loses its first poll; the next one comes within 5 s.
+            // Release every camera viewer, and with it the camera connection;
+            // the interface starts them again once access returns.
             app.state::<CameraViewers>().stop(None);
-        }
-        let entries = suspend_monitoring(&app.state::<MonitorState>());
+            suspend_monitoring(&state)
+        } else {
+            // Resumed: the stop already cleared the pool, and clearing now
+            // would discard the new session's first poll.
+            Vec::new()
+        };
         if !entries.is_empty() {
             let _ = app.emit("monitoring-updated", entries);
         }
@@ -5380,6 +5398,29 @@ mod tests {
             &sample(Cooling, None),
             &sample(Off, Some(120))
         ));
+    }
+
+    #[test]
+    fn a_network_restart_clears_the_pool_before_the_new_session_starts() {
+        let lifecycle = crate::lifecycle::Lifecycle::waiting();
+        let state = MonitorState::default();
+        let idle = state.pool.lifecycle_generation();
+        assert!(super::restart_monitoring(&lifecycle, &state).is_none());
+        assert_eq!(
+            state.pool.lifecycle_generation(),
+            idle,
+            "no session, nothing to restart"
+        );
+
+        lifecycle.update(Some(true), Some(crate::lifecycle::Permission::Granted));
+        let old = lifecycle.session().unwrap();
+        assert!(super::restart_monitoring(&lifecycle, &state).is_some());
+        let new = lifecycle.session().unwrap();
+        assert_ne!(new, old);
+        // Work the new session admits now is never discarded by a late clear.
+        let admitted = state.pool.lifecycle_generation();
+        assert!(!state.pool.cleared_since(admitted));
+        assert_ne!(admitted, idle);
     }
 
     #[test]

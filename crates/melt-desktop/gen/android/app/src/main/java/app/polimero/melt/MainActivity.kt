@@ -27,8 +27,18 @@ import java.lang.ref.WeakReference
  */
 class MainActivity : TauriActivity() {
   private var started = false
+  /** The last default network seen; kept across stops so re-registering is quiet. */
+  @Volatile private var network: Network? = null
+
   private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-    override fun onAvailable(network: Network) = reportNetworkAvailable()
+    // Registering reports the current network at once: reconnect only when it
+    // differs from the last one (a reconnected Wi-Fi is a new Network). The
+    // first network after launch needs no restart: the session just began.
+    override fun onAvailable(network: Network) {
+      val previous = this@MainActivity.network
+      this@MainActivity.network = network
+      if (previous != null && previous != network) reportNetworkAvailable()
+    }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
