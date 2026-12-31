@@ -7,6 +7,8 @@ import java.io.OutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -15,7 +17,9 @@ class DocumentExportTest {
   /** A document provider holding one document, whose next write can fail after `failAfter` bytes. */
   private class Provider(var contents: ByteArray?) {
     var failAfter: Int? = null
+    var refuseOpens = 0 // the next opens fail before truncating anything
     fun open(): OutputStream {
+      if (refuseOpens > 0) { refuseOpens--; throw IOException("provider refused") }
       val limit = failAfter.also { failAfter = null }
       contents = ByteArray(0) // "wt" truncates before anything is written
       return object : OutputStream() {
@@ -49,6 +53,30 @@ class DocumentExportTest {
     assertThrows(IOException::class.java) { export(provider, wasEmpty = false) }
     assertArrayEquals(original, provider.contents)
     assertFalse(backup.exists())
+  }
+
+  @Test
+  fun aDocumentThatCannotBeOpenedIsLeftAlone() {
+    val original = "the user's file".toByteArray()
+    val provider = Provider(original).apply { refuseOpens = 2 }
+    assertThrows(IOException::class.java) { export(provider, wasEmpty = false) }
+    assertArrayEquals(original, provider.contents)
+    assertFalse(backup.exists())
+  }
+
+  @Test
+  fun aFailedRestoreKeepsTheDocumentAndTheBackup() {
+    val original = "the user's file".toByteArray()
+    val provider = Provider(original).apply { failAfter = 1000 }
+    val failure = assertThrows(IOException::class.java) {
+      replaceDocument(ByteArrayInputStream(source), false, provider::read, {
+        provider.open().also { provider.refuseOpens = 1 }
+      }, provider::delete, backup)
+    }
+    assertNotNull("never deleted", provider.contents)
+    assertArrayEquals(original, backup.readBytes())
+    assertTrue(failure.suppressed.any { backup.path in it.message.orEmpty() })
+    backup.delete()
   }
 
   @Test

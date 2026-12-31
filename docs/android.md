@@ -125,7 +125,10 @@ and printing cannot reach anything else. The folder picker is hidden.
 - **Export** writing can fail partway (a provider error, a full disk). A new
   document is then deleted; an existing one the user chose to replace gets
   its previous contents back from a copy kept in the cache, so a failed
-  export never leaves a truncated file that looks complete. The JVM tests
+  export never leaves a truncated file that looks complete. A document that
+  never opened is left alone, and an existing one is never deleted: if even
+  the restore fails, the copy stays in the cache folder and its path is in
+  the error. The JVM tests
   for this run with `./gradlew :app:testUniversalDebugUnitTest` from
   `crates/melt-desktop/gen/android`.
 - Cancelled or failed transfers delete their staging file, and anything left
