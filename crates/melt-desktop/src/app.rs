@@ -4504,6 +4504,9 @@ fn ensure_state(
     }
     if let Ok(entries) = state.entries.lock()
         && let Some(cached) = entries.get(&printer.name)
+        // A reading from before a suspend says nothing about the printer now.
+        && !cached.invalidated
+        && !cached.entry.stale
         && cached.sampled_at.elapsed() <= Duration::from_secs(5)
         && let Some(status) = cached.entry.status.as_ref()
         && cached.entry.error.is_none()
@@ -5428,6 +5431,76 @@ mod tests {
         for command in super::MOBILE_COMMANDS {
             assert!(source.contains(&format!("fn {command}(")), "{command}");
         }
+    }
+
+    #[test]
+    fn readings_from_before_a_suspend_never_authorize_a_command() {
+        let state = MonitorState::default();
+        let now = Instant::now();
+        let idle = moonraker::Status {
+            state: moonraker::PrinterState::Idle,
+            job_completed: false,
+            temperatures: None,
+            job: None,
+            progress: None,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            fans: Default::default(),
+            time_estimates: None,
+            speed_level: None,
+            wifi: None,
+            lights: Default::default(),
+            controls: Default::default(),
+            print_meta: None,
+            stage: None,
+            stage_code: None,
+            timelapse: None,
+            gcode_position: None,
+            firmware_version: None,
+            extensions: Default::default(),
+        };
+        state.entries.lock().unwrap().insert(
+            "printer".into(),
+            CachedMonitor {
+                next_poll: now,
+                sampled_at: now,
+                started_at: now,
+                observed_at: Some(now),
+                backoff: melt_core::monitor::Backoff::new(Duration::from_secs(5)),
+                invalidated: false,
+                entry: MonitorEntry {
+                    name: "printer".into(),
+                    driver: "moonraker".into(),
+                    status: Some(idle),
+                    error: None,
+                    stale: false,
+                    connection_state: MonitorConnectionState::Live,
+                    observed_at: None,
+                },
+            },
+        );
+        suspend_monitoring(&state);
+        // Nothing listens here: only the stale cache could say "idle".
+        let printer = DesktopPrinter {
+            name: "printer".into(),
+            driver: drivers::Profile::Moonraker(
+                moonraker::Profile::new("http://127.0.0.1:1", false, Duration::from_millis(200))
+                    .unwrap(),
+            ),
+            access_code: None,
+            tls_fingerprint: None,
+        };
+        let generation = state.pool.lifecycle_generation();
+        assert!(
+            ensure_state(
+                &state,
+                generation,
+                &printer,
+                &[moonraker::PrinterState::Idle],
+                Operation::JobStart,
+            )
+            .is_err()
+        );
     }
 
     #[test]
