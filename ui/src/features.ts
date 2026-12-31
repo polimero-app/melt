@@ -6,7 +6,7 @@ export type Features = {
   libraryFolder: boolean
 }
 
-/** Desktop, and backends that predate feature reporting. */
+/** Desktop, and the default before `app_info` answers. */
 export const allFeatures: Features = {
   slicers: true,
   libraryFolder: true,

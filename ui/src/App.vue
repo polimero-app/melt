@@ -308,7 +308,7 @@ async function load() {
       backListener = listener
     })
   }
-  // A stored view this platform hides falls back to the control view.
+  // A stored view that no longer exists falls back to the control view.
   if (!sectionTabs.value.some((tab) => tab.view === activeView.value)) activeView.value = 'control'
   // A webview reload leaves the previous page's viewers running.
   void invoke('camera_viewer_stop').catch(() => undefined)
@@ -323,7 +323,7 @@ async function load() {
   try {
     applyNetworkAccess(await invoke<NetworkAccess>('network_access'))
   } catch {
-    // Older backends have no gate.
+    // Keep the default access if the backend cannot answer.
   }
 
   const [profiles, availableDrivers] = await Promise.allSettled([
