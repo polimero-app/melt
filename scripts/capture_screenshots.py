@@ -217,8 +217,11 @@ BRIDGE = r"""
       const name = args.name || args.request?.name || 'workshop';
       switch (cmd) {
         case 'plugin:event|listen': return next++;
+        // Android Back (onBackButtonPress) in the Android scenarios.
+        case 'plugin:app|registerListener': case 'plugin:app|register_listener': return next++;
+        case 'plugin:app|remove_listener': return null;
         case 'plugin:event|unlisten': case 'camera_viewer_stop': case 'set_library_path': return null;
-        case 'app_info': return {version: '0.1.0', modes: ['gui', 'headless'], license: 'AGPL-3.0-only', sourceUrl: 'https://github.com/polimero-app/melt', features: fixture.features};
+        case 'app_info': return {version: '0.1.0', modes: ['gui', 'headless'], license: 'AGPL-3.0-only', sourceUrl: 'https://github.com/polimero-app/melt', features: fixture.features, platform: fixture.platform};
         case 'configured_printers': return fixture.printers;
         case 'registered_drivers': return fixture.drivers;
         case 'get_preferences': return fixture.preferences;
@@ -226,6 +229,7 @@ BRIDGE = r"""
           fixture.preferences.notifications = args.request;
           return fixture.preferences.notifications;
         case 'network_access': return fixture.networkAccess;
+        case 'notification_access': return fixture.notificationAccess ?? 'granted';
         case 'camera_list': return fixture.cameras;
         case 'plug_list': return fixture.plugs;
         case 'plug_observations': return fixture.plugObservations;
@@ -396,6 +400,7 @@ def capture(args):
         ("android-printers.png", "printers", False, "android-printers"),
         ("android-printer-control.png", "control", False, "android-control"),
         ("android-file-library.png", "files", False, "android-files"),
+        ("android-configuration.png", "settings", False, "android-settings"),
     ]
     app_types = (ROOT / "ui/src/app-types.ts").read_text()
     views = set(re.findall(r"'(\w+)'", re.search(r"export type View = (.+)", app_types).group(1)))
@@ -434,9 +439,12 @@ def capture(args):
                 if kind in ("failed-job", "print-target"):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
-                if kind in ("android-printers", "android-control", "android-files"):
+                if kind in ("android-printers", "android-control", "android-files", "android-settings"):
                     # Android offers only what it has qualified: no discovery, plugs, or firmware.
-                    scenario["features"] = dict.fromkeys(("discovery", "plugs", "firmware", "slicers", "systemNotifications", "libraryFolder"), False) | {"files": True, "cameras": True}
+                    scenario["features"] = dict.fromkeys(("discovery", "plugs", "firmware", "slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True}
+                    scenario["platform"] = "android"
+                    # Before Android's notification permission is granted.
+                    scenario["notificationAccess"] = "prompt"
                 if kind == "network-permission":
                     # Android 17 before the local-network permission is granted.
                     scenario["networkAccess"] = {"foreground": True, "permission": "denied", "active": False}
@@ -458,7 +466,7 @@ def capture(args):
                     expect(cards.get_by_role("button", name="Open control", exact=True)).to_have_count(len(state["printers"]))
                     expect(cards.get_by_role("button", name=re.compile("Firmware"))).to_have_count(0)
                     check_view_navigation(page)
-                if kind in ("android-printers", "android-control", "android-files"):
+                if kind in ("android-printers", "android-control", "android-files", "android-settings"):
                     nav = page.get_by_role("navigation", name="Workspace navigation", exact=True)
                     for hidden in ("Smart plugs",):
                         expect(nav.get_by_role("button", name=hidden, exact=True)).to_have_count(0)
@@ -466,6 +474,11 @@ def capture(args):
                         expect(nav.get_by_role("button", name=shown, exact=True)).to_have_count(1)
                     if kind == "android-printers":
                         expect(page.get_by_role("button", name="Add a printer", exact=True)).to_be_visible()
+                    elif kind == "android-settings":
+                        expect(page.get_by_text("Android needs your permission to show Melt's notifications.", exact=False)).to_be_visible()
+                        expect(page.get_by_role("button", name="Allow notifications", exact=True)).to_be_visible()
+                        # Desktop-only cards stay hidden.
+                        expect(page.get_by_text("Firmware sources", exact=True)).to_have_count(0)
                     elif kind == "android-files":
                         page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                         # The library is one private folder on Android.

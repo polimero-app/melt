@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { useFeatures } from '../features'
+import { notificationNotice, type NotificationAccess } from '../notification-access'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import type { Locale } from '../i18n'
@@ -50,6 +51,24 @@ const features = useFeatures()
 const theme = defineModel<'light' | 'dark' | 'system'>('theme', { required: true })
 const locale = defineModel<Locale>('locale', { required: true })
 const notifications = defineModel<NotificationSetting[]>('notifications', { required: true })
+const notificationAccess = ref<NotificationAccess>('granted')
+const notice = computed(() => notificationNotice(info?.platform, notificationAccess.value))
+
+async function checkNotificationAccess() {
+  notificationAccess.value = await invoke<NotificationAccess>('notification_access').catch(() => 'granted' as const)
+}
+
+async function requestNotificationAccess() {
+  notificationAccess.value = await invoke<NotificationAccess>('request_notification_access').catch(() => notificationAccess.value)
+}
+
+// Permission can change in Android settings while Melt is in the background.
+const onVisible = () => { if (document.visibilityState === 'visible') void checkNotificationAccess() }
+onMounted(() => {
+  void checkNotificationAccess()
+  document.addEventListener('visibilitychange', onVisible)
+})
+onScopeDispose(() => document.removeEventListener?.('visibilitychange', onVisible))
 const slicers = defineModel<SlicerSetting[]>('slicers', { required: true })
 const publicFirmwareCatalogue = defineModel<boolean>('publicFirmwareCatalogue', { required: true })
 const temperaturePresets = defineModel<TemperaturePreset[]>('temperaturePresets', { required: true })
@@ -257,6 +276,10 @@ async function runDiagnostics() {
     <div class="grid max-w-[1500px] items-start gap-5 lg:grid-cols-2 xl:grid-cols-3">
       <Card as="section" class="overflow-hidden">
         <CardHeader :title="t('settingsView.notifications')" :icon="PhBellRinging" />
+        <div v-if="notice !== 'none'" class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-4 sm:px-6 dark:border-white/10" :role="notice === 'foreground' ? undefined : 'status'">
+          <p class="text-sm text-gray-600 dark:text-gray-400">{{ t(notice === 'foreground' ? 'notificationAccess.foreground' : notice === 'ask' ? 'notificationAccess.ask' : 'notificationAccess.settings') }}</p>
+          <Button v-if="notice !== 'foreground'" @click="requestNotificationAccess">{{ t(notice === 'ask' ? 'notificationAccess.allow' : 'notificationAccess.openSettings') }}</Button>
+        </div>
         <div class="divide-y divide-gray-200 dark:divide-white/10">
           <label v-for="notification in notifications" :key="notification.id" :for="`notification-${notification.id}`" class="flex cursor-pointer items-center justify-between gap-3 px-4 py-5 hover:bg-gray-50 sm:px-6 dark:hover:bg-white/5">
             <span class="flex grow flex-col">

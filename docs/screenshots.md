@@ -2,13 +2,13 @@
 
 Last-updated: 2026-12-30
 
-Twenty-two captures of the current production Vue interface, including the
+Twenty-three captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
 whose last job failed (control view and print dialog), plus the Android
 banner shown while the local-network permission is missing and the Printers,
-control, and file library views as Android shows them.
+control, file library, and Configuration views as Android shows them.
 
 These screenshots use sanitized sample printer/camera status, filenames,
 documentation-network addresses and illustrated media. The camera scene is
@@ -194,6 +194,12 @@ one private folder, so it has no folder picker.
 ![Printer control view on Android with a live camera and printer files but no smart plugs](../screenshots/android-printer-control.png)
 
 ![File library on Android without the folder picker](../screenshots/android-file-library.png)
+
+Configuration asks for Android's notification permission and says that
+notifications arrive only while Melt is open. Firmware sources and slicers
+are not offered.
+
+![Configuration on Android asking for notification permission](../screenshots/android-configuration.png)
 
 ## Reproducing the captures
 

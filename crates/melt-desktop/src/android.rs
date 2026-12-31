@@ -162,6 +162,11 @@ fn call_documents(
     .map_err(|error| format!("document transfer failed: {error}"))
 }
 
+/// Opens Android's notification settings for Melt.
+pub(crate) fn open_notification_settings() {
+    call_activity(jni_str!("openNotificationSettings"));
+}
+
 /// Calls a no-argument static method of `MainActivity`.
 fn call_activity(method: &'static jni::strings::JNIStr) {
     let Some((vm, class)) = ACTIVITY.get() else {

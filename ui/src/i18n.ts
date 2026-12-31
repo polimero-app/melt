@@ -671,6 +671,11 @@ export type MessageKey =
   | "network.permissionTitle"
   | "network.permissionDescription"
   | "network.allow"
+  | "notificationAccess.foreground"
+  | "notificationAccess.ask"
+  | "notificationAccess.allow"
+  | "notificationAccess.settings"
+  | "notificationAccess.openSettings"
   | "errors.profileNotFound"
   | "errors.profileInvalid"
   | "errors.profileExists"
@@ -1468,6 +1473,11 @@ const messages: Record<Locale, Messages> = {
     "network.permissionTitle": "Local network access is off.",
     "network.permissionDescription": "Melt needs it to reach printers on your Wi-Fi. Saved printers stay listed, but they will not update until you allow it.",
     "network.allow": "Allow local network access",
+    "notificationAccess.foreground": "Notifications arrive only while Melt is open on screen.",
+    "notificationAccess.ask": "Android needs your permission to show Melt's notifications. Alerts inside Melt appear either way.",
+    "notificationAccess.allow": "Allow notifications",
+    "notificationAccess.settings": "Notifications are off for Melt in Android settings. Alerts inside Melt still appear.",
+    "notificationAccess.openSettings": "Open Android settings",
     "errors.profileNotFound": "Printer profile not found.",
     "errors.profileInvalid": "Invalid printer profile.",
     "errors.profileExists": "A printer profile with this name already exists.",
@@ -2243,6 +2253,11 @@ const messages: Record<Locale, Messages> = {
     "network.permissionTitle": "O acesso à rede local está desativado.",
     "network.permissionDescription": "O Melt precisa dele para alcançar as impressoras no seu Wi-Fi. As impressoras salvas continuam listadas, mas não serão atualizadas até você permitir.",
     "network.allow": "Permitir acesso à rede local",
+    "notificationAccess.foreground": "As notificações só chegam enquanto o Melt está aberto na tela.",
+    "notificationAccess.ask": "O Android precisa da sua permissão para mostrar as notificações do Melt. Os alertas dentro do Melt aparecem de qualquer forma.",
+    "notificationAccess.allow": "Permitir notificações",
+    "notificationAccess.settings": "As notificações do Melt estão desativadas nas configurações do Android. Os alertas dentro do Melt continuam aparecendo.",
+    "notificationAccess.openSettings": "Abrir configurações do Android",
     "errors.profileNotFound": "Perfil de impressora não encontrado.",
     "errors.profileInvalid": "Perfil de impressora inválido.",
     "errors.profileExists": "Já existe um perfil de impressora com este nome.",

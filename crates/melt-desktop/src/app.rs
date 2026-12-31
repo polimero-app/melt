@@ -33,7 +33,6 @@ use openssl::rand::rand_bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
-#[cfg(desktop)]
 use tauri_plugin_notification::NotificationExt;
 
 use crate::{
@@ -79,7 +78,7 @@ fn features(mobile: bool) -> Features {
         files: on("library_files"),
         firmware: on("printer_firmware_updates"),
         slicers: on("detect_slicers"),
-        system_notifications: !mobile,
+        system_notifications: true,
         library_folder: !mobile,
     }
 }
@@ -1862,6 +1861,42 @@ fn request_network_access() {
     crate::android::request_local_network();
 }
 
+/// Whether system notifications may be shown: `granted`, `denied`, or
+/// `prompt`. Desktop needs no permission.
+#[tauri::command]
+fn notification_access(app: tauri::AppHandle) -> &'static str {
+    permission_name(app.notification().permission_state().ok())
+}
+
+/// Shows Android's notification prompt, or Melt's notification settings once
+/// Android no longer shows the prompt after a refusal.
+#[tauri::command(async)]
+fn request_notification_access(app: tauri::AppHandle) -> &'static str {
+    if notification_access(app.clone()) == "denied" {
+        #[cfg(target_os = "android")]
+        crate::android::open_notification_settings();
+        return "denied";
+    }
+    permission_name(app.notification().request_permission().ok())
+}
+
+fn permission_name(state: Option<tauri::plugin::PermissionState>) -> &'static str {
+    use tauri::plugin::PermissionState;
+    match state {
+        Some(PermissionState::Granted) => "granted",
+        Some(PermissionState::Denied) => "denied",
+        _ => "prompt",
+    }
+}
+
+/// Posts a system notification. On Android only with permission, which may
+/// be withdrawn at any time; in-app alerts are emitted regardless.
+fn show_system_notification(app: &tauri::AppHandle, title: String, body: &str) {
+    if notification_access(app.clone()) == "granted" {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
 /// Android Back with nothing left to close in the interface.
 #[tauri::command]
 fn leave_app() {
@@ -1903,6 +1938,8 @@ const OFFLINE_COMMANDS: &[&str] = &[
     "network_access",
     "request_network_access",
     "leave_app",
+    "notification_access",
+    "request_notification_access",
 ];
 
 /// Commands qualified on Android: deny by default, so a new desktop command
@@ -1965,6 +2002,8 @@ const MOBILE_COMMANDS: &[&str] = &[
     "network_access",
     "request_network_access",
     "leave_app",
+    "notification_access",
+    "request_notification_access",
 ];
 
 fn allowed_now(command: &str, access: Access, mobile: bool) -> bool {
@@ -2251,13 +2290,7 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
                         printer: title.clone(),
                     },
                 );
-                #[cfg(desktop)]
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title(title)
-                    .body("Filament drying finished.")
-                    .show();
+                show_system_notification(app, title, "Filament drying finished.");
             }
         }
         if let Some(kind) = notification_kind(&preferences, old, entry) {
@@ -2268,16 +2301,12 @@ fn emit_status_notifications(app: &tauri::AppHandle, state: &MonitorState) {
                     printer: name.clone(),
                 },
             );
-            // System notifications wait for a permission flow on Android (phase 5).
-            #[cfg(desktop)]
-            {
-                let body = match kind {
-                    "completion" => "Print finished.",
-                    "failure" => "Print failed or was aborted.",
-                    _ => "Connection lost.",
-                };
-                let _ = app.notification().builder().title(name).body(body).show();
-            }
+            let body = match kind {
+                "completion" => "Print finished.",
+                "failure" => "Print failed or was aborted.",
+                _ => "Connection lost.",
+            };
+            show_system_notification(app, name.clone(), body);
         }
     }
     *previous = current;
@@ -4755,7 +4784,9 @@ pub fn run() {
                 remove_configured_printer,
                 network_access,
                 request_network_access,
-                leave_app
+                leave_app,
+                notification_access,
+                request_notification_access
             ];
             move |invoke| {
                 let command = invoke.message.command();
@@ -5239,6 +5270,8 @@ mod tests {
             ("remove_configured_printer", true),
             ("request_network_access", true),
             ("leave_app", true),
+            ("notification_access", true),
+            ("request_notification_access", true),
             ("printer_capabilities", false),
             ("printer_light_set", false),
             ("create_configured_printer", false),
@@ -5273,6 +5306,8 @@ mod tests {
             ("camera_snapshot", true),
             ("camera_webrtc_offer", true),
             ("plug_set_power", false),
+            ("notification_access", true),
+            ("request_notification_access", true),
             ("some_future_command", false),
         ] {
             assert_eq!(
@@ -5324,10 +5359,10 @@ mod tests {
             "libraryFolder",
         ] {
             assert_eq!(desktop[feature], true, "{feature}");
-            // Phase 4 qualifies files, phase 5 cameras.
+            // Phase 4 qualifies files, phase 5 cameras and notifications.
             assert_eq!(
                 android[feature],
-                matches!(feature, "files" | "cameras"),
+                matches!(feature, "files" | "cameras" | "systemNotifications"),
                 "{feature}"
             );
         }

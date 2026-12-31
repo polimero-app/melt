@@ -164,6 +164,16 @@ class MainActivity : TauriActivity() {
       if (size == 0L) DocumentsContract.deleteDocument(resolver, document)
     }
 
+    @JvmStatic
+    fun openNotificationSettings() {
+      val activity = current.get() ?: return
+      activity.runOnUiThread {
+        activity.startActivity(
+          Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+        )
+      }
+    }
+
     /** Back with nothing left to close: background Melt as other apps do, rather than finishing it. */
     @JvmStatic
     fun leaveApp() {

@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-31T01:45:07+00:00",
+  "capturedAt": "2026-12-31T01:53:47+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "41b6d6b76eac9cb4147d859dc9dec118ffae7374",
-  "frontendSourceSha256": "f5fbe8edca72077d32754a7aa74524b7604939b356bc6f63f683d2c8535cd142",
+  "sourceCommit": "c7ece53cae8015fbd668f6b64360e08c6ba90355",
+  "frontendSourceSha256": "28560fa36662d7c7b51affecfff6455fb651c9afceddf698fd2b8ed554604870",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
@@ -253,6 +253,16 @@
         2200
       ],
       "sha256": "d2485185f8952f9842bc33d406c8e0bc10240c5c748a97d0ef2ebc37339a2431",
+      "playback": []
+    },
+    {
+      "file": "android-configuration.png",
+      "view": "android-settings",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "1375ce19fc7fd2d1d3489952ee85419c8dda4e88ca81d43b58734b690a32c7ba",
       "playback": []
     }
   ]

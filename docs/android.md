@@ -4,9 +4,10 @@ Last-updated: 2026-12-30
 
 Melt builds a native `arm64-v8a` debug APK for sideloading onto a Galaxy Tab
 S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phases 2
-to 4 of the port are in: the APK stores profiles and secrets privately,
-monitors printers on the local network while it is on screen, and keeps a
-private file library. Still missing:
+to 5 of the port are in: the APK stores profiles and secrets privately,
+monitors printers on the local network while it is on screen, keeps a
+private file library, shows cameras, and posts notifications while it is
+open. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
@@ -18,8 +19,14 @@ private file library. Still missing:
   moves Melt to the background (`leave_app`) instead of finishing it.
 - Only the monitor runs on Android. Firmware, presence, and plug pollers
   stay off until they are qualified there.
-- The monitor sends no system notifications on Android; in-app alerts still
-  appear.
+- System notifications need Android's notification permission, asked for in
+  Configuration. They only arrive while Melt is on screen, because nothing
+  monitors printers in the background; there are no screen-off alerts.
+  In-app alerts and printer controls work without the permission. Once the
+  prompt has been refused, the button opens Melt's notification settings.
+- Discovery stays off: Bambu printers announce themselves by broadcast,
+  which does not cross subnets, and it could not be qualified from the
+  tablet's network (the printers sit on another subnet).
 - Model previews render on the CPU. Set `MELT_PREVIEW_RENDERER=gpu` only
   for Vulkan measurements.
 
