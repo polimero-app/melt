@@ -204,6 +204,19 @@ matching), a download cancelled at 1.2 MB, and one killed mid-transfer. Crafted
 paths outside the library and `file://` or Melt-owned URIs were refused.
 Starting a print from the tablet was not part of the checks.
 
+Phase 5 checks: an A1 mini's built-in camera played over MJPEG, and an H.264
+RTSP camera (a GStreamer test server with Digest auth, standing in for the
+offline Tapo C510W) over WebRTC and WebCodecs. Both kept playing through
+rotation, returned within seconds of resuming from the background (their
+connections closed while in it), and WebRTC video resumed within about five
+seconds of the camera itself restarting. Snapshots saved through the save
+dialog were valid JPEGs. Notifications: the permission prompt, a system
+notification when a printer disconnected, no system notification but an
+in-app alert after revoking the permission, printer controls still usable,
+and the path to Android settings after a permanent refusal. Discovery was
+not qualified: a desktop on the tablet's subnet hears no announcements from
+the printers either.
+
 The interface was checked in landscape and portrait, including rotating while
 editing a profile (the draft survives, the activity is not recreated), the
 soft keyboard (the focused field stays visible), scrolling, dialogs, and
