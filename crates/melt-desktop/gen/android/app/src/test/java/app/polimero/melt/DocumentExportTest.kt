@@ -80,6 +80,27 @@ class DocumentExportTest {
   }
 
   @Test
+  fun aBackupThatFailsPartwayIsRemovedAndTheDocumentLeftAlone() {
+    val original = ByteArray(40_000) { 7 }
+    val provider = Provider(original)
+    val failingRead = {
+      object : java.io.InputStream() {
+        var read = 0
+        override fun read(): Int {
+          if (read == 20_000) throw IOException("provider failed")
+          read++
+          return 7
+        }
+      }
+    }
+    assertThrows(IOException::class.java) {
+      replaceDocument(ByteArrayInputStream(source), false, failingRead, provider::open, provider::delete, backup)
+    }
+    assertArrayEquals(original, provider.contents)
+    assertFalse("no partial backup left", backup.exists())
+  }
+
+  @Test
   fun aCompleteExportReplacesTheContents() {
     val provider = Provider("old".toByteArray())
     export(provider, wasEmpty = false)

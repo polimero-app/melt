@@ -22,8 +22,14 @@ fun replaceDocument(
   backup: File,
 ) {
   if (!wasEmpty) {
-    (readExisting() ?: error("document is unreadable")).use { input ->
-      backup.outputStream().use { input.copyTo(it) }
+    try {
+      (readExisting() ?: error("document is unreadable")).use { input ->
+        backup.outputStream().use { input.copyTo(it) }
+      }
+    } catch (failure: Throwable) {
+      // An incomplete copy recovers nothing; the document is untouched.
+      backup.delete()
+      throw failure
     }
   }
   var truncated = false
