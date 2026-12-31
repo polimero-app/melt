@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-31T03:41:58+00:00",
+  "capturedAt": "2026-12-31T04:02:53+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "1032ef0164cd35d67559f6eeb2b38c2fcca3465d",
-  "frontendSourceSha256": "a52e13558fa7b9b478683ae446e20c430d85e78c950ce8d54823e154b4df269b",
+  "sourceCommit": "3f8e848dd2a47a4d83867e66f2056b1f9006d106",
+  "frontendSourceSha256": "263398e0c6cbd1579620c95f9f7978559aa72c92525a36d621964f4f5928b8eb",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,

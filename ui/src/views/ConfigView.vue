@@ -290,7 +290,7 @@ async function runDiagnostics() {
           </label>
         </div>
       </Card>
-      <Card v-if="features.firmware" as="section" class="overflow-hidden">
+      <Card as="section" class="overflow-hidden">
         <CardHeader :title="t('settingsView.firmwareSources')" :icon="PhGitBranch" />
         <label for="public-firmware-catalogue" class="flex cursor-pointer items-center justify-between gap-3 px-4 py-5 hover:bg-gray-50 sm:px-6 dark:hover:bg-white/5">
           <span class="flex grow flex-col">

@@ -91,12 +91,12 @@ const views: View[] = ['control', 'printers', 'cameras', 'plugs', 'settings', 'f
 const activeView = ref<View>(views.find((view) => view === localStorage.getItem('activeView')) ?? 'control')
 
 const sectionTabs = computed<{ view: View; label: string; icon: Component }[]>(() => [
-  { view: 'printers' as const, label: t('nav.printers'), icon: PhPrinter, shown: true },
-  { view: 'cameras' as const, label: t('nav.cameras'), icon: PhVideoCamera, shown: features.value.cameras },
-  { view: 'plugs' as const, label: t('nav.plugs'), icon: PhPlug, shown: features.value.plugs },
-  { view: 'settings' as const, label: t('nav.settings'), icon: PhGearSix, shown: true },
-  { view: 'files' as const, label: t('nav.files'), icon: PhFolder, shown: features.value.files },
-].filter((tab) => tab.shown))
+  { view: 'printers' as const, label: t('nav.printers'), icon: PhPrinter },
+  { view: 'cameras' as const, label: t('nav.cameras'), icon: PhVideoCamera },
+  { view: 'plugs' as const, label: t('nav.plugs'), icon: PhPlug },
+  { view: 'settings' as const, label: t('nav.settings'), icon: PhGearSix },
+  { view: 'files' as const, label: t('nav.files'), icon: PhFolder },
+])
 
 // Below this the tab strip reads better than a dropdown; above it the strip
 // starts scrolling and the active printer can end up off-screen.
@@ -310,20 +310,14 @@ async function load() {
   }
   // A stored view this platform hides falls back to the control view.
   if (!sectionTabs.value.some((tab) => tab.view === activeView.value)) activeView.value = 'control'
-  if (features.value.cameras) {
-    // A webview reload leaves the previous page's viewers running.
-    void invoke('camera_viewer_stop').catch(() => undefined)
-    void loadCameras()
-  }
-  if (features.value.firmware) {
-    void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
-      if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
-    }, () => undefined)
-  }
-  if (features.value.plugs) {
-    void loadPlugs()
-    void loadPlugObservations()
-  }
+  // A webview reload leaves the previous page's viewers running.
+  void invoke('camera_viewer_stop').catch(() => undefined)
+  void loadCameras()
+  void invoke<FirmwareUpdateEntry[]>('cached_firmware_updates').then((cached) => {
+    if (firmwareUpdates.value.length === 0) firmwareUpdates.value = cached
+  }, () => undefined)
+  void loadPlugs()
+  void loadPlugObservations()
 
   // Before selecting a printer, so Android does not probe one it cannot reach.
   try {
@@ -444,7 +438,7 @@ async function selectPrinter(name: string, refresh = true, focus = refresh) {
     const result = await invoke<{ capabilities: Capabilities }>('printer_capabilities', { name })
     if (request !== selectionRequest || activePrinterId.value !== name) return
     capabilities.value = result.capabilities
-    if (result.capabilities.firmwareUpdateCheck && features.value.firmware) void loadFirmwareUpdates(name)
+    if (result.capabilities.firmwareUpdateCheck) void loadFirmwareUpdates(name)
   } catch (reason) {
     showToast(message(reason), 'error')
   }

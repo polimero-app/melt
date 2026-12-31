@@ -21,7 +21,6 @@ import {
 } from '../firmware-updates'
 import StatusBadge from '../components/StatusBadge.vue'
 import ActionMenu, { type ActionMenuItem } from '../components/ActionMenu.vue'
-import { useFeatures } from '../features'
 import SlideOver from '../components/SlideOver.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import TimeoutField from '../components/TimeoutField.vue'
@@ -110,7 +109,6 @@ const firmwarePrinterId = defineModel<string | undefined>('firmwarePrinterId', {
 const adding = ref(false)
 const additionOpen = ref(false)
 const additionError = ref<string>()
-const features = useFeatures()
 const discovered = ref<DiscoveredPrinter[]>([])
 
 // Display only. The model is resolved from the printer, so the panel shows
@@ -302,8 +300,7 @@ function openAddition() {
   additionBaseline.value = { ...draft.value }
   resetAdditionPanelState()
   additionOpen.value = true
-  // Android has not qualified discovery yet; the form takes a manual address.
-  if (features.value.discovery) void discoverPrinters()
+  void discoverPrinters()
 }
 
 function closeAdditionImmediately() {
@@ -386,7 +383,7 @@ async function addPrinter() {
 function printerActionItems(printer: Printer): ActionMenuItem[] {
   return [
     { label: t('printersView.editPrinter'), icon: PhPencilSimple, onSelect: () => openEdit(printer) },
-    ...(features.value.firmware ? [{ label: t('printersView.firmware'), icon: PhCpu, onSelect: () => openFirmwareManagement(printer) }] : []),
+    { label: t('printersView.firmware'), icon: PhCpu, onSelect: () => openFirmwareManagement(printer) },
     {
       label: t('printersView.refreshCertificate'),
       icon: PhArrowsClockwise,
@@ -603,7 +600,7 @@ defineExpose({ openEdit })
         <p class="mt-2 max-w-4xl text-sm text-gray-500 dark:text-gray-400">{{ t('printersView.description') }}</p>
       </div>
       <div class="mt-5 flex lg:mt-0 lg:ml-4 max-lg:w-full">
-        <Button variant="primary" class="max-lg:w-full" :disabled="!drivers.length" @click="openAddition"><PhBroadcast v-if="features.discovery" class="size-4" aria-hidden="true" /><PhPlus v-else class="size-4" aria-hidden="true" /> {{ features.discovery ? t('printersView.discover') : t('addition.title') }}</Button>
+        <Button variant="primary" class="max-lg:w-full" :disabled="!drivers.length" @click="openAddition"><PhBroadcast class="size-4" aria-hidden="true" /> {{ t('printersView.discover') }}</Button>
       </div>
     </div>
 
@@ -631,7 +628,7 @@ defineExpose({ openEdit })
       <PhPrinter class="mx-auto size-12 text-gray-500 dark:text-gray-400" aria-hidden="true" />
       <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">{{ t('printersView.emptyTitle') }}</h3>
       <p class="mt-1 max-w-sm text-sm text-gray-500 dark:text-gray-400">{{ t('printersView.emptyDescription') }}</p>
-      <Button class="mt-6" variant="primary" :disabled="!drivers.length" @click="openAddition"><PhBroadcast v-if="features.discovery" class="size-4" aria-hidden="true" /><PhPlus v-else class="size-4" aria-hidden="true" /> {{ features.discovery ? t('printersView.scan') : t('addition.title') }}</Button>
+      <Button class="mt-6" variant="primary" :disabled="!drivers.length" @click="openAddition"><PhBroadcast class="size-4" aria-hidden="true" /> {{ t('printersView.scan') }}</Button>
     </div>
 
     <div v-else class="grid gap-5 grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
@@ -725,17 +722,15 @@ defineExpose({ openEdit })
 
   <SlideOver :open="additionOpen" :title="editingPrinter ? t('printersView.editPrinter') : t('addition.title')" :description="t('addition.description')" :close-label="t('common.closePanel')" @close="closeAddition">
     <form id="add-printer-form" @submit.prevent="addPrinter">
-      <template v-if="features.discovery">
-        <Button class="w-full" :disabled="discovering" @click="discoverPrinters"><PhBroadcast class="size-4" :class="discovering && 'animate-pulse'" aria-hidden="true" /> {{ discovering ? t('printersView.scanning') : t('printersView.discover') }}</Button>
-        <p v-if="discoveryError" class="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">{{ discoveryError }}</p>
-        <ul v-if="discovered.length" class="mt-3 divide-y divide-gray-200 rounded-md border border-gray-200 dark:divide-white/10 dark:border-white/10">
-          <li v-for="printer in discovered" :key="`${printer.serial}:${printer.host}`" class="flex items-center justify-between gap-2 px-3 py-2">
-            <span class="min-w-0 truncate text-sm text-gray-900 dark:text-white">{{ printer.name || printer.displayModel || printer.host }} · <span class="text-xs text-gray-500 dark:text-gray-400">{{ printer.displayModel || t('printersView.unknownModel') }}</span> · <span class="font-mono text-xs text-gray-500 dark:text-gray-400">{{ printer.host }}</span></span>
-            <Button @click="useDiscoveredPrinter(printer)">{{ t('addition.useDiscovery') }}</Button>
-          </li>
-        </ul>
-      </template>
-      <div class="space-y-4" :class="{ 'mt-6': features.discovery }">
+      <Button class="w-full" :disabled="discovering" @click="discoverPrinters"><PhBroadcast class="size-4" :class="discovering && 'animate-pulse'" aria-hidden="true" /> {{ discovering ? t('printersView.scanning') : t('printersView.discover') }}</Button>
+      <p v-if="discoveryError" class="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">{{ discoveryError }}</p>
+      <ul v-if="discovered.length" class="mt-3 divide-y divide-gray-200 rounded-md border border-gray-200 dark:divide-white/10 dark:border-white/10">
+        <li v-for="printer in discovered" :key="`${printer.serial}:${printer.host}`" class="flex items-center justify-between gap-2 px-3 py-2">
+          <span class="min-w-0 truncate text-sm text-gray-900 dark:text-white">{{ printer.name || printer.displayModel || printer.host }} · <span class="text-xs text-gray-500 dark:text-gray-400">{{ printer.displayModel || t('printersView.unknownModel') }}</span> · <span class="font-mono text-xs text-gray-500 dark:text-gray-400">{{ printer.host }}</span></span>
+          <Button @click="useDiscoveredPrinter(printer)">{{ t('addition.useDiscovery') }}</Button>
+        </li>
+      </ul>
+      <div class="mt-6 space-y-4">
         <div>
           <label for="printer-name" class="block text-sm/6 font-medium text-gray-900 dark:text-white">{{ t('addition.name') }}</label>
           <input id="printer-name" name="printer-name" v-model="draft.name" required maxlength="64" autocomplete="off" class="mt-2 block w-full rounded-md bg-white px-3 py-1.5 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-600 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10" />

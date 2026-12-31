@@ -58,13 +58,7 @@ struct AppInfoResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Features {
-    discovery: bool,
-    cameras: bool,
-    plugs: bool,
-    files: bool,
-    firmware: bool,
     slicers: bool,
-    system_notifications: bool,
     /// Android's library is one private folder; desktop can point it anywhere.
     library_folder: bool,
 }
@@ -72,13 +66,7 @@ struct Features {
 fn features(mobile: bool) -> Features {
     let on = |command: &str| !mobile || MOBILE_COMMANDS.contains(&command);
     Features {
-        discovery: on("discover_printers"),
-        cameras: on("camera_list"),
-        plugs: on("plug_list"),
-        files: on("library_files"),
-        firmware: on("printer_firmware_updates"),
         slicers: on("detect_slicers"),
-        system_notifications: true,
         library_folder: !mobile,
     }
 }
@@ -2077,10 +2065,8 @@ const OFFLINE_COMMANDS: &[&str] = &[
 ];
 
 /// Commands qualified on Android: deny by default, so a new desktop command
-/// stays unreachable there until it is tested on the tablet. Phase 3 covers
-/// profiles, status, and printer controls; files wait for phase 4, discovery
-/// and cameras for phase 5, and slicers are desktop-only. `features` derives
-/// what the interface shows from this list.
+/// stays unreachable there until it is tested on the tablet. Slicers are
+/// desktop-only; `features` derives what the interface shows from this list.
 const MOBILE_COMMANDS: &[&str] = &[
     "app_info",
     "get_preferences",
@@ -5787,31 +5773,9 @@ mod tests {
         );
         let desktop = serde_json::to_value(super::features(false)).unwrap();
         let android = serde_json::to_value(super::features(true)).unwrap();
-        for feature in [
-            "discovery",
-            "cameras",
-            "plugs",
-            "files",
-            "firmware",
-            "slicers",
-            "systemNotifications",
-            "libraryFolder",
-        ] {
+        for feature in ["slicers", "libraryFolder"] {
             assert_eq!(desktop[feature], true, "{feature}");
-            // Phase 4 qualifies files; phase 5 cameras, notifications, and plugs.
-            assert_eq!(
-                android[feature],
-                matches!(
-                    feature,
-                    "files"
-                        | "cameras"
-                        | "systemNotifications"
-                        | "plugs"
-                        | "discovery"
-                        | "firmware"
-                ),
-                "{feature}"
-            );
+            assert_eq!(android[feature], false, "{feature}");
         }
         let active = crate::lifecycle::Access {
             foreground: true,

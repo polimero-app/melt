@@ -442,7 +442,7 @@ def capture(args):
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
                 if kind in ("android-printers", "android-control", "android-files", "android-settings"):
                     # Android offers everything but slicers and a choice of library folder.
-                    scenario["features"] = dict.fromkeys(("slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True, "plugs": True, "discovery": True, "firmware": True}
+                    scenario["features"] = dict.fromkeys(("slicers", "libraryFolder"), False)
                     scenario["platform"] = "android"
                     # Before Android's notification permission is granted.
                     scenario["notificationAccess"] = "prompt"

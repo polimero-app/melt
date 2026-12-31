@@ -89,30 +89,3 @@ it('explains only a permission problem and retries through Android', async () =>
   expect(invoke).toHaveBeenCalledWith('request_network_access')
 })
 
-const androidFeatures = { discovery: false, cameras: false, plugs: false, files: false, firmware: false, slicers: false, systemNotifications: false, libraryFolder: false }
-
-it('hides features Android has not qualified and loads none of them', async () => {
-  const { shell } = await app()
-  vi.mocked(invoke).mockImplementation(async (command: string) => {
-    if (command === 'app_info') return { version: '0.1.0', modes: ['cli', 'gui'], license: 'AGPL-3.0-only', sourceUrl: '', features: androidFeatures }
-    if (command === 'network_access') return { foreground: true, permission: 'granted', active: true }
-    if (command === 'configured_printers') return [{ name: 'workshop', driver: 'bambu-lan', host: '10.0.0.2' }]
-    if (command === 'printer_capabilities') return { capabilities: { firmwareUpdateCheck: true } }
-    return []
-  })
-  await shell.load()
-  expect(shell.sectionTabs.value.map((tab: { view: string }) => tab.view)).toEqual(['printers', 'settings'])
-  for (const command of ['camera_list', 'plug_list', 'plug_observations', 'printer_firmware_updates']) {
-    expect(invoke).not.toHaveBeenCalledWith(command, expect.anything())
-    expect(invoke).not.toHaveBeenCalledWith(command)
-  }
-})
-
-it('opens manual entry on Android without scanning', async () => {
-  const { shell, printers } = await app()
-  shell.info.value = { version: '0.1.0', modes: ['cli', 'gui'], license: '', sourceUrl: '', features: androidFeatures }
-  vi.mocked(invoke).mockResolvedValue([])
-  printers.openAddition()
-  expect(invoke).not.toHaveBeenCalledWith('discover_printers')
-  expect(printers.printerActionItems({ name: 'workshop' }).map((item: { label: string }) => item.label)).not.toContain('Firmware')
-})
