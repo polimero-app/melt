@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-31T02:20:26+00:00",
+  "capturedAt": "2026-12-31T03:19:06+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "62b46d4c2fa4d2a466b1361a496d8297377c3f95",
-  "frontendSourceSha256": "28560fa36662d7c7b51affecfff6455fb651c9afceddf698fd2b8ed554604870",
+  "sourceCommit": "e58f3ff4ff8c2c9418d89155029001b72b9fa24c",
+  "frontendSourceSha256": "56ae347d35c82c5f9ae7bb62b78a94f2a9157848b36ae4c9efa56eff41879b9a",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
@@ -211,6 +211,16 @@
         2200
       ],
       "sha256": "0cfa3cbdba5733a14c813a221137dac327d98eb48c6b8e844e778cf129e650b8",
+      "playback": []
+    },
+    {
+      "file": "send-to-printer.png",
+      "view": "send-target",
+      "size": [
+        3200,
+        2200
+      ],
+      "sha256": "7ed31816283d5706c0ee7d9ee1334e753809bfb9093a34da43109279781999de",
       "playback": []
     },
     {

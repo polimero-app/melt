@@ -4667,6 +4667,10 @@ fn operation_error(error: DriverError, operation: Operation) -> CommandError {
         DriverError::Moonraker(melt_core::moonraker::Error::UpdateRefreshRejected) => {
             "firmwareRefreshRejected"
         }
+        DriverError::Moonraker(melt_core::moonraker::Error::FileAlreadyExists)
+        | DriverError::Bambu(melt_core::bambu::TransportError::FileAlreadyExists) => {
+            "printerFileExists"
+        }
         DriverError::Camera(melt_core::bambu::CameraError::MissingAccessCode) => {
             "cameraAccessCodeUnavailable"
         }
@@ -5473,6 +5477,19 @@ mod tests {
         let source = [include_str!("app.rs"), include_str!("plugs.rs")].concat();
         for command in super::MOBILE_COMMANDS {
             assert!(source.contains(&format!("fn {command}(")), "{command}");
+        }
+    }
+
+    #[test]
+    fn an_existing_printer_file_has_its_own_code_so_the_interface_can_offer_to_replace_it() {
+        for error in [
+            drivers::DriverError::Moonraker(moonraker::Error::FileAlreadyExists),
+            drivers::DriverError::Bambu(melt_core::bambu::TransportError::FileAlreadyExists),
+        ] {
+            assert_eq!(
+                super::operation_error(error, Operation::FileUpload).code,
+                "printerFileExists"
+            );
         }
     }
 

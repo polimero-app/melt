@@ -630,6 +630,14 @@ export type MessageKey =
   | "filesView.openingIn"
   | "filesView.sentToPrinter"
   | "filesView.downloaded"
+  | "filesView.sendToPrinter"
+  | "filesView.send"
+  | "filesView.copiedToPrinter"
+  | "filesView.replaceOnPrinterTitle"
+  | "filesView.replaceOnPrinterDescription"
+  | "filesView.replaceOnPrinterConfirm"
+  | "filesView.cancelDownload"
+  | "filesView.downloadCanceled"
   | "filesView.downloadFile"
   | "filesView.downloadingPercent"
   | "filesView.downloadNamed"
@@ -703,6 +711,7 @@ export type MessageKey =
   | "errors.printerAuthorizationConflict"
   | "errors.printerTimeout"
   | "errors.printerOperationFailed"
+  | "errors.printerFileExists"
   | "errors.printerWrongState"
   | "errors.cameraAccessCodeUnavailable"
   | "errors.cameraTlsFailed"
@@ -1433,6 +1442,14 @@ const messages: Record<Locale, Messages> = {
     "filesView.openingIn": "Opening {name} in Bambu Studio",
     "filesView.sentToPrinter": "{name} sent to printer",
     "filesView.downloaded": "{name} downloaded",
+    "filesView.sendToPrinter": "Send to printer",
+    "filesView.send": "Send",
+    "filesView.copiedToPrinter": "{name} copied to {printer}",
+    "filesView.replaceOnPrinterTitle": "Replace file on printer?",
+    "filesView.replaceOnPrinterDescription": "{name} is already on {printer}. Replacing it cannot be undone.",
+    "filesView.replaceOnPrinterConfirm": "Replace file",
+    "filesView.cancelDownload": "Cancel download of {name}",
+    "filesView.downloadCanceled": "Download of {name} cancelled",
     "filesView.downloadFile": "Download file",
     "filesView.downloadingPercent": "Downloading… {percent}%",
     "filesView.downloadNamed": "Download {name}",
@@ -1506,6 +1523,7 @@ const messages: Record<Locale, Messages> = {
     "errors.printerAuthorizationConflict": "Conflicting printer security evidence blocks {operation}. Refresh status and inspect Compatibility diagnostics before retrying.",
     "errors.printerTimeout": "The printer timed out while {operation}.",
     "errors.printerOperationFailed": "The printer failed while {operation}.",
+    "errors.printerFileExists": "A file with this name is already on the printer.",
     "errors.printerWrongState": "The printer is {state}; it does not support {operation} right now.",
     "errors.cameraAccessCodeUnavailable": "Camera authentication is unavailable.",
     "errors.cameraTlsFailed": "Camera TLS verification failed.",
@@ -2214,6 +2232,14 @@ const messages: Record<Locale, Messages> = {
     "filesView.openingIn": "Abrindo {name} no Bambu Studio",
     "filesView.sentToPrinter": "{name} enviado para a impressora",
     "filesView.downloaded": "{name} baixado",
+    "filesView.sendToPrinter": "Enviar para a impressora",
+    "filesView.send": "Enviar",
+    "filesView.copiedToPrinter": "{name} copiado para {printer}",
+    "filesView.replaceOnPrinterTitle": "Substituir arquivo na impressora?",
+    "filesView.replaceOnPrinterDescription": "{name} já está em {printer}. A substituição não pode ser desfeita.",
+    "filesView.replaceOnPrinterConfirm": "Substituir arquivo",
+    "filesView.cancelDownload": "Cancelar download de {name}",
+    "filesView.downloadCanceled": "Download de {name} cancelado",
     "filesView.downloadFile": "Baixar arquivo",
     "filesView.downloadingPercent": "Baixando… {percent}%",
     "filesView.downloadNamed": "Baixar {name}",
@@ -2287,6 +2313,7 @@ const messages: Record<Locale, Messages> = {
     "errors.printerAuthorizationConflict": "Evidências conflitantes de segurança bloqueiam {operation}. Atualize o status e verifique os diagnósticos de Compatibilidade antes de tentar novamente.",
     "errors.printerTimeout": "A impressora expirou durante {operation}.",
     "errors.printerOperationFailed": "A impressora falhou durante {operation}.",
+    "errors.printerFileExists": "Já existe um arquivo com este nome na impressora.",
     "errors.printerWrongState": "A impressora está {state} e não suporta {operation} agora.",
     "errors.cameraAccessCodeUnavailable": "A autenticação da câmera está indisponível.",
     "errors.cameraTlsFailed": "A verificação TLS da câmera falhou.",

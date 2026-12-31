@@ -396,6 +396,7 @@ def capture(args):
         ("smart-plug-power-off.png", "plugs", False, "plug-off"),
         ("printer-control-failed-job.png", "control", False, "failed-job"),
         ("print-target-failed-job.png", "files", False, "print-target"),
+        ("send-to-printer.png", "files", False, "send-target"),
         ("android-network-permission.png", "printers", False, "network-permission"),
         ("android-printers.png", "printers", False, "android-printers"),
         ("android-printer-control.png", "control", False, "android-control"),
@@ -448,7 +449,7 @@ def capture(args):
                 if kind == "network-permission":
                     # Android 17 before the local-network permission is granted.
                     scenario["networkAccess"] = {"foreground": True, "permission": "denied", "active": False}
-                if kind == "print-target":
+                if kind in ("print-target", "send-target"):
                     scenario["library"]["entries"].append({"name": "cable-organizer.gcode", "root": "local", "path": "/samples/Models/cable-organizer.gcode", "devicePath": "/samples/Models/cable-organizer.gcode", "type": "file", "mediaType": "model", "sizeBytes": 4182913, "modifiedAt": "2026-10-12T10:45:00Z"})
                 script = BRIDGE.replace("__STATE__", json.dumps(scenario)).replace("__BASE__", json.dumps(base)).replace("__VIEW__", json.dumps(view)).replace("__CODEC__", json.dumps(media[printing][2]))
                 context.add_init_script(script)
@@ -561,7 +562,7 @@ def capture(args):
                     dialog = page.get_by_role("alertdialog")
                     expect(dialog).to_contain_text("Printers: workshop (drying), studio (printing). Cameras: workbench.")
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('plug_set_power')")
-                if kind in ("library", "preview", "print-target"):
+                if kind in ("library", "preview", "print-target", "send-target"):
                     page.get_by_role("button", name="Preview cable-organizer.stl", exact=True).wait_for()
                     page.wait_for_function("Array.from(document.querySelectorAll('[aria-busy]')).every(e => e.getAttribute('aria-busy') !== 'true')")
                 if kind == "library":
@@ -581,12 +582,19 @@ def capture(args):
                     for index in range(len(state["printers"])):
                         expect(targets.nth(index)).to_be_enabled()
                     assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('print_library_file')")
+                if kind == "send-target":
+                    page.locator("article").filter(has=page.locator('h3[title="cable-organizer.gcode"]')).get_by_role("button", name="More file actions", exact=True).click()
+                    page.get_by_role("menuitem", name="Send to printer", exact=True).click()
+                    # Copy only: no plate or job name, and one Send per printer.
+                    expect(page.get_by_role("dialog").get_by_role("button", name="Send", exact=True)).to_have_count(len(state["printers"]))
+                    expect(page.locator('[name="print-display-name"]')).to_have_count(0)
+                    assert page.evaluate("!window.__SCREENSHOT_COMMANDS__.includes('printer_file_upload')")
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(1590, 1090)
                 # Only the failed job's fault and the permission banner belong in a capture.
                 if kind not in ("failed-job", "network-permission") and page.get_by_role("alert").count():
                     problems.extend(page.get_by_role("alert").all_text_contents())
-                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "plate"):
+                if kind in ("camera-settings", "plug-settings", "plug-off", "preview", "print-target", "send-target", "plate"):
                     # Modals fade/slide in; capture only once settled.
                     page.wait_for_function("""() => Array.from(document.querySelectorAll('[id^="headlessui-dialog-panel-"]')).some(e => {
                         const r = e.getBoundingClientRect();

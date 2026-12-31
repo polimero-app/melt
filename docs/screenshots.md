@@ -1,8 +1,8 @@
 # Screenshots
 
-Last-updated: 2026-12-30
+Last-updated: 2026-12-31
 
-Twenty-three captures of the current production Vue interface, including the
+Twenty-four captures of the current production Vue interface, including the
 **Printers** label, **Cameras** view, **Camera feed** selector, playback badges,
 camera settings, large file preview, **Smart plugs** (list, settings, power-off
 confirmation and the offline printer view with plug controls) and a printer
@@ -151,6 +151,14 @@ selection, filament movement and rack controls remain locked in this state.
 The library's print dialog lists that printer as a normal target.
 
 ![Print dialog listing three printers, including the one whose last job failed](../screenshots/print-target-failed-job.png)
+
+## Send to printer
+
+**Send to printer** in a library file's menu copies the file to a printer's
+storage without starting a job, so the panel has no plate or job name. A
+file already on the printer asks before it is replaced.
+
+![Send to printer panel listing three printers, each with a Send button](../screenshots/send-to-printer.png)
 
 ## Smart plugs
 

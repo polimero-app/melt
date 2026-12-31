@@ -131,6 +131,9 @@ and printing cannot reach anything else. The folder picker is hidden.
   the error. The JVM tests
   for this run with `./gradlew :app:testUniversalDebugUnitTest` from
   `crates/melt-desktop/gen/android`.
+- **Send to printer** in a library file's menu copies it to a printer's
+  storage without printing, asking before it replaces a file already there.
+  A download in progress has a Cancel button next to its progress.
 - Cancelled or failed transfers delete their staging file, and anything left
   in `.staging` after a crash is removed at the next start, so a partial file
   never appears in the library. If Melt is killed mid-download, the empty

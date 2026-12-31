@@ -29,6 +29,7 @@ import {
   PhFolderOpen,
   PhMagnifyingGlass,
   PhMagnifyingGlassPlus,
+  PhPaperPlaneTilt,
   PhPlay,
   PhTrash,
   PhUploadSimple,
@@ -113,6 +114,8 @@ const printPrinters = computed(() => printTarget.value?.printer
   : printers)
 const printPreparing = ref(false)
 const printBusy = ref(false)
+// The print panel doubles as "send to printer": copy the file, start nothing.
+const sendOnly = ref(false)
 const currentPrintTargetState = computed(() => printTargetState(printPrinters.value.length, printBusy.value))
 const printStage = ref<PrintStageEvent>()
 const printPackage = ref<PrintPackage>()
@@ -222,6 +225,11 @@ function fileActionItems(file: FileEntry): ActionMenuItem[] {
       icon: PhPlay,
       disabled: !printers.length || printPreparing.value || printBusy.value,
       onSelect: () => requestPrint(file),
+    }, {
+      label: t('filesView.sendToPrinter'),
+      icon: PhPaperPlaneTilt,
+      disabled: !printers.length || printPreparing.value || printBusy.value,
+      onSelect: () => requestSend(file),
     }] : []),
     ...(canOpenInSlicer(file.name) ? enabledSlicers.value : []).map((slicer) => ({
       label: t('filesView.openWith', { name: slicer.name }),
@@ -259,8 +267,42 @@ async function openWithSlicer(file: FileEntry, slicer: string) {
   }
 }
 
+function requestSend(file: FileEntry) {
+  if (printPreparing.value || printBusy.value || printTarget.value) return
+  printPackage.value = undefined
+  sendOnly.value = true
+  printTarget.value = { ...file }
+}
+
+async function sendToPrinter(printer: string, file = printTarget.value, overwrite = false) {
+  if (!file || printBusy.value) return
+  printBusy.value = true
+  try {
+    await invoke('printer_file_upload', {
+      request: { name: printer, source: file.devicePath, devicePath: `/${file.name}`, overwrite },
+    })
+    printTarget.value = undefined
+    showToast(t('filesView.copiedToPrinter', { name: file.name, printer }))
+  } catch (reason) {
+    if (!overwrite && (reason as { code?: string })?.code === 'printerFileExists') {
+      // Close the panel first: a dialog over it would read taps as "outside".
+      printTarget.value = undefined
+      askConfirmation(
+        { title: 'filesView.replaceOnPrinterTitle', description: 'filesView.replaceOnPrinterDescription', confirm: 'filesView.replaceOnPrinterConfirm' },
+        { name: file.name, printer },
+        () => sendToPrinter(printer, file, true),
+      )
+    } else {
+      showToast(message(reason), 'error')
+    }
+  } finally {
+    printBusy.value = false
+  }
+}
+
 async function requestPrint(file: FileEntry, printer?: string) {
   if (printPreparing.value || printBusy.value || printTarget.value) return
+  sendOnly.value = false
   const target = { ...file, printer }
   printPreparing.value = true
   printPackage.value = undefined
@@ -503,8 +545,8 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
         </span>
         <Button
           :disabled="printBusy || !canTakePrint(printer.name)"
-          @click="printToPrinter(printer.name)"
-        >{{ t('dashboard.print') }}</Button>
+          @click="sendOnly ? sendToPrinter(printer.name) : printToPrinter(printer.name)"
+        >{{ sendOnly ? t('filesView.send') : t('dashboard.print') }}</Button>
       </li>
     </ul>
     <div v-if="printPackage" class="mt-5 space-y-4 border-t border-gray-200 pt-4 dark:border-white/10">
@@ -524,7 +566,8 @@ defineExpose({ refresh: () => loadLibraryFiles(libraryPath.value), requestPrint,
         </div>
       </label>
     </div>
-    <div v-if="currentPrintTargetState === 'busy'" class="mt-4 space-y-2">
+    <p v-if="currentPrintTargetState === 'busy' && sendOnly" class="mt-4 text-sm text-gray-500 dark:text-gray-400" role="status">{{ t('common.sending') }}</p>
+    <div v-else-if="currentPrintTargetState === 'busy'" class="mt-4 space-y-2">
       <div class="flex justify-between text-xs text-gray-500 dark:text-gray-400">
         <span>{{ t('common.sending') }}</span>
         <span>{{ printStage?.percent ?? 0 }}%</span>
