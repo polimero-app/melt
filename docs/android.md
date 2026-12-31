@@ -11,14 +11,14 @@ open. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
-  file library, and cameras. Everything else is
+  file library, cameras, and smart plugs. Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
-  `features`, and the interface hides discovery, smart plugs, firmware,
-  and slicers. Printers are added by address.
+  `features`, and the interface hides discovery, firmware, and slicers. Printers are added by address.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
-- Only the monitor runs on Android. Firmware, presence, and plug pollers
-  stay off until they are qualified there.
+- Only the printer monitor and the smart plug poller run on Android, and
+  only while Melt has network access. Firmware and presence pollers stay off
+  until they are qualified there.
 - System notifications need Android's notification permission, asked for in
   Configuration. They only arrive while Melt is on screen, because nothing
   monitors printers in the background; there are no screen-off alerts.
@@ -216,6 +216,10 @@ in-app alert after revoking the permission, printer controls still usable,
 and the path to Android settings after a permanent refusal. Discovery was
 not qualified: a desktop on the tablet's subnet hears no announcements from
 the printers either.
+
+Smart plugs: a Tapo P110 added on the tablet showed its relay and power
+draw, switched on (13 W) and back off by touch, and was read every second
+while Melt was on screen, with no traffic in the background.
 
 The interface was checked in landscape and portrait, including rotating while
 editing a profile (the draft survives, the activity is not recreated), the

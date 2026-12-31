@@ -1,7 +1,7 @@
 {
-  "capturedAt": "2026-12-31T01:53:47+00:00",
+  "capturedAt": "2026-12-31T02:04:56+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "c7ece53cae8015fbd668f6b64360e08c6ba90355",
+  "sourceCommit": "3dca4de8a3c62aa615de5f208e0acdec107fa933",
   "frontendSourceSha256": "28560fa36662d7c7b51affecfff6455fb651c9afceddf698fd2b8ed554604870",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
@@ -230,7 +230,7 @@
         3200,
         2200
       ],
-      "sha256": "b9907703ec364163db1dd93bb58a03919caaac5073ebea70348869c0bac17332",
+      "sha256": "5f0078349851f0b098aa4a56ca599e723cd5101b3c204ded980fb927e801fc10",
       "playback": []
     },
     {
@@ -238,9 +238,9 @@
       "view": "android-control",
       "size": [
         3200,
-        4002
+        4218
       ],
-      "sha256": "19c5c83801ed2f7eef57ae53ece654e57ca65c3e347a2d4ef423ea2c330a1f77",
+      "sha256": "51b308dcac68492473d6da68de466116981bf0d95aecfa4d88bb576df9a0995d",
       "playback": [
         "LIVE \u00b7 H.264"
       ]
@@ -252,7 +252,7 @@
         3200,
         2200
       ],
-      "sha256": "d2485185f8952f9842bc33d406c8e0bc10240c5c748a97d0ef2ebc37339a2431",
+      "sha256": "7f5eed2fee9a543f3453206f0ee8d0323d407b0a2962b0b7b8eff54e204237a4",
       "playback": []
     },
     {
@@ -262,7 +262,7 @@
         3200,
         2200
       ],
-      "sha256": "1375ce19fc7fd2d1d3489952ee85419c8dda4e88ca81d43b58734b690a32c7ba",
+      "sha256": "a8ea63930a62f9907e17b61d218cf46de837d9dbf894ecc662d928f1365adfb2",
       "playback": []
     }
   ]

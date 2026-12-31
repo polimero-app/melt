@@ -1808,6 +1808,11 @@ static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(|| {
 });
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
+/// Whether background work may use the network right now.
+pub(crate) fn network_active() -> bool {
+    LIFECYCLE.session().is_some()
+}
+
 /// Android reports from `MainActivity`: foreground state and the
 /// local-network permission. `None` keeps the current value.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -1985,6 +1990,15 @@ const MOBILE_COMMANDS: &[&str] = &[
     "camera_h264_stream",
     "camera_webrtc_offer",
     "camera_viewer_stop",
+    "plug_list",
+    "plug_add",
+    "plug_edit",
+    "plug_remove",
+    "plug_link",
+    "plug_unlink",
+    "plug_status",
+    "plug_set_power",
+    "plug_observations",
     "printer_files",
     "printer_file_download",
     "printer_file_delete",
@@ -4684,18 +4698,18 @@ pub fn run() {
             let state = app.state::<MonitorState>().inner().clone();
             let presence = app.state::<PresenceState>().inner().clone();
             start_monitor_worker(app.handle().clone(), state, presence.clone());
-            // Firmware checks, discovery, and plugs are not qualified on Android.
+            let plug_manager = app
+                .state::<Arc<melt_core::plugs::manager::PlugManager>>()
+                .inner()
+                .clone();
+            let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
+            plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
+            // Firmware checks and discovery are not qualified on Android.
             #[cfg(desktop)]
             {
                 let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
                 start_firmware_update_worker(app.handle().clone(), firmware_state);
                 start_presence_worker(app.handle().clone(), presence);
-                let plug_manager = app
-                    .state::<Arc<melt_core::plugs::manager::PlugManager>>()
-                    .inner()
-                    .clone();
-                let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
-                plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
             }
             Ok(())
         })
@@ -5305,7 +5319,9 @@ mod tests {
             ("camera_mjpeg_stream", true),
             ("camera_snapshot", true),
             ("camera_webrtc_offer", true),
-            ("plug_set_power", false),
+            ("plug_set_power", true),
+            ("plug_status", true),
+            ("plug_add", true),
             ("notification_access", true),
             ("request_notification_access", true),
             ("some_future_command", false),
@@ -5359,10 +5375,13 @@ mod tests {
             "libraryFolder",
         ] {
             assert_eq!(desktop[feature], true, "{feature}");
-            // Phase 4 qualifies files, phase 5 cameras and notifications.
+            // Phase 4 qualifies files; phase 5 cameras, notifications, and plugs.
             assert_eq!(
                 android[feature],
-                matches!(feature, "files" | "cameras" | "systemNotifications"),
+                matches!(
+                    feature,
+                    "files" | "cameras" | "systemNotifications" | "plugs"
+                ),
                 "{feature}"
             );
         }
@@ -5373,7 +5392,6 @@ mod tests {
         };
         // Uploads only happen inside print_library_file, from the confined library.
         for command in [
-            "plug_set_power",
             "printer_file_upload",
             "printer_firmware_updates",
             "discover_printers",

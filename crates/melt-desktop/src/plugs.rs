@@ -172,7 +172,11 @@ pub fn start_poller(app: AppHandle, manager: Arc<PlugManager>, schedule: SharedS
     tauri::async_runtime::spawn(async move {
         let permits = Arc::new(Semaphore::new(POLL_CONCURRENCY));
         loop {
-            poll(&app, &manager, &schedule, &permits).await;
+            // On Android, plugs are only read while Melt is on screen with
+            // local-network access; desktop is always active.
+            if crate::app::network_active() {
+                poll(&app, &manager, &schedule, &permits).await;
+            }
             tokio::time::sleep(monitor::DEFAULT_INTERVAL).await;
         }
     });
