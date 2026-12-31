@@ -26,3 +26,9 @@ it('leaves full screen before closing overlays or the app', () => {
   expect(dialog.dispatchEvent).not.toHaveBeenCalled()
   expect(leave).not.toHaveBeenCalled()
 })
+
+it('closes an open listbox such as the printer dropdown', () => {
+  const doc = { querySelectorAll: vi.fn(() => []) } as unknown as Document
+  handleBack(doc, vi.fn())
+  expect(doc.querySelectorAll).toHaveBeenCalledWith(expect.stringContaining('[role=listbox]'))
+})
