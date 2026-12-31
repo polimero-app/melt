@@ -11,22 +11,22 @@ open. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
-  file library, cameras, and smart plugs. Everything else is
+  file library, cameras, smart plugs, and discovery. Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
-  `features`, and the interface hides discovery, firmware, and slicers. Printers are added by address.
+  `features`, and the interface hides firmware and slicers. Printers are added by address.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
-- Only the printer monitor and the smart plug poller run on Android, and
-  only while Melt has network access. Firmware and presence pollers stay off
-  until they are qualified there.
+- The printer monitor, the smart plug poller, and the discovery (presence)
+  scan run on Android only while Melt has network access. The firmware
+  poller stays off until it is qualified there.
 - System notifications need Android's notification permission, asked for in
   Configuration. They only arrive while Melt is on screen, because nothing
   monitors printers in the background; there are no screen-off alerts.
   In-app alerts and printer controls work without the permission. Once the
   prompt has been refused, the button opens Melt's notification settings.
-- Discovery stays off: Bambu printers announce themselves by broadcast,
-  which does not cross subnets, and it could not be qualified from the
-  tablet's network (the printers sit on another subnet).
+- Discovery finds Bambu printers on the tablet's own subnet only: they
+  announce themselves by broadcast, which does not cross subnets. On another
+  subnet, add printers by address.
 - Model previews render on the CPU. Set `MELT_PREVIEW_RENDERER=gpu` only
   for Vulkan measurements.
 
@@ -213,9 +213,11 @@ seconds of the camera itself restarting. Snapshots saved through the save
 dialog were valid JPEGs. Notifications: the permission prompt, a system
 notification when a printer disconnected, no system notification but an
 in-app alert after revoking the permission, printer controls still usable,
-and the path to Android settings after a permanent refusal. Discovery was
-not qualified: a desktop on the tablet's subnet hears no announcements from
-the printers either.
+and the path to Android settings after a permanent refusal. Discovery,
+with the tablet on the printers' subnet: every scan found both A1 minis with
+their model and serial, without a Wi-Fi multicast lock; the background scan
+ran only while Melt was on screen. From another subnet a scan finds nothing,
+as on desktop.
 
 Smart plugs: a Tapo P110 added on the tablet showed its relay and power
 draw, switched on (13 W) and back off by touch, and was read every second

@@ -440,8 +440,8 @@ def capture(args):
                     # The last job failed: the printer rests in `error` and is ready for the next one.
                     scenario["monitoring"][0]["status"].update(state="error", errors=[{"code": "printer_error", "message": "The AMS failed to change filament.", "rawCode": "03004008"}])
                 if kind in ("android-printers", "android-control", "android-files", "android-settings"):
-                    # Android offers only what it has qualified: no discovery or firmware.
-                    scenario["features"] = dict.fromkeys(("discovery", "firmware", "slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True, "plugs": True}
+                    # Android offers only what it has qualified: no firmware updates.
+                    scenario["features"] = dict.fromkeys(("firmware", "slicers", "libraryFolder"), False) | {"files": True, "cameras": True, "systemNotifications": True, "plugs": True, "discovery": True}
                     scenario["platform"] = "android"
                     # Before Android's notification permission is granted.
                     scenario["notificationAccess"] = "prompt"
@@ -471,7 +471,7 @@ def capture(args):
                     for shown in ("Files", "Cameras", "Smart plugs"):
                         expect(nav.get_by_role("button", name=shown, exact=True)).to_have_count(1)
                     if kind == "android-printers":
-                        expect(page.get_by_role("button", name="Add a printer", exact=True)).to_be_visible()
+                        expect(page.get_by_role("button", name="Discover printers", exact=True)).to_be_visible()
                     elif kind == "android-settings":
                         expect(page.get_by_text("Android needs your permission to show Melt's notifications.", exact=False)).to_be_visible()
                         expect(page.get_by_role("button", name="Allow notifications", exact=True)).to_be_visible()
@@ -483,7 +483,7 @@ def capture(args):
                         expect(page.get_by_role("button", name="Change folder", exact=True)).to_have_count(0)
                     else:
                         page.get_by_role("heading", name="workshop", exact=True).wait_for()
-                    unqualified = ("printer_firmware_updates", "cached_firmware_updates", "discover_printers")
+                    unqualified = ("printer_firmware_updates", "cached_firmware_updates")
                     used = page.evaluate("window.__SCREENSHOT_COMMANDS__")
                     assert not set(unqualified) & set(used), set(unqualified) & set(used)
                 if kind == "network-permission":

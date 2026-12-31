@@ -1990,6 +1990,7 @@ const MOBILE_COMMANDS: &[&str] = &[
     "camera_h264_stream",
     "camera_webrtc_offer",
     "camera_viewer_stop",
+    "discover_printers",
     "plug_list",
     "plug_add",
     "plug_edit",
@@ -2141,6 +2142,8 @@ fn start_presence_worker(app: tauri::AppHandle, state: PresenceState) {
     const RETENTION: Duration = Duration::from_secs(60);
     thread::spawn(move || {
         loop {
+            // On Android, scan only while Melt has local-network access.
+            let session = LIFECYCLE.wait_for_session();
             let cycle_started = Instant::now();
             let discovered = state
                 .scan_lock
@@ -2151,7 +2154,7 @@ fn start_presence_worker(app: tauri::AppHandle, state: PresenceState) {
                 update_presence_cache(&state, &discovered, RETENTION);
                 let _ = app.emit("presence-updated", ());
             }
-            thread::sleep(CYCLE.saturating_sub(cycle_started.elapsed()));
+            LIFECYCLE.sleep(session, CYCLE.saturating_sub(cycle_started.elapsed()));
         }
     });
 }
@@ -4704,12 +4707,12 @@ pub fn run() {
                 .clone();
             let plug_schedule = app.state::<plugs::SharedSchedule>().inner().clone();
             plugs::start_poller(app.handle().clone(), plug_manager, plug_schedule);
-            // Firmware checks and discovery are not qualified on Android.
+            start_presence_worker(app.handle().clone(), presence);
+            // Firmware checks are not qualified on Android.
             #[cfg(desktop)]
             {
                 let firmware_state = app.state::<FirmwareUpdateState>().inner().clone();
                 start_firmware_update_worker(app.handle().clone(), firmware_state);
-                start_presence_worker(app.handle().clone(), presence);
             }
             Ok(())
         })
@@ -5314,7 +5317,7 @@ mod tests {
             ("leave_app", true),
             ("create_configured_printer", true),
             ("configured_printers", true),
-            ("discover_printers", false),
+            ("discover_printers", true),
             ("camera_h264_stream", true),
             ("camera_mjpeg_stream", true),
             ("camera_snapshot", true),
@@ -5380,7 +5383,7 @@ mod tests {
                 android[feature],
                 matches!(
                     feature,
-                    "files" | "cameras" | "systemNotifications" | "plugs"
+                    "files" | "cameras" | "systemNotifications" | "plugs" | "discovery"
                 ),
                 "{feature}"
             );
@@ -5391,11 +5394,7 @@ mod tests {
             active: true,
         };
         // Uploads only happen inside print_library_file, from the confined library.
-        for command in [
-            "printer_file_upload",
-            "printer_firmware_updates",
-            "discover_printers",
-        ] {
+        for command in ["printer_file_upload", "printer_firmware_updates"] {
             assert!(!super::allowed_now(command, active, true), "{command}");
         }
     }
