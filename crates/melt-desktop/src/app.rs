@@ -1836,6 +1836,11 @@ fn apply_network_change(change: Change) {
         // the newest state even when Android reports changes in quick bursts.
         static APPLYING: Mutex<()> = Mutex::new(());
         let _applying = APPLYING.lock().unwrap_or_else(|error| error.into_inner());
+        // Release every camera viewer, and with it the camera connection; the
+        // interface starts them again once access returns.
+        if !LIFECYCLE.access().active {
+            app.state::<CameraViewers>().stop(None);
+        }
         let entries = suspend_monitoring(&app.state::<MonitorState>());
         if !entries.is_empty() {
             let _ = app.emit("monitoring-updated", entries);
@@ -1931,6 +1936,18 @@ const MOBILE_COMMANDS: &[&str] = &[
     "printer_speed_set",
     "printer_device_action",
     "printer_emergency_stop",
+    "camera_list",
+    "camera_add",
+    "camera_edit",
+    "camera_remove",
+    "camera_link",
+    "camera_unlink",
+    "camera_select",
+    "camera_snapshot",
+    "camera_mjpeg_stream",
+    "camera_h264_stream",
+    "camera_webrtc_offer",
+    "camera_viewer_stop",
     "printer_files",
     "printer_file_download",
     "printer_file_delete",
@@ -3803,9 +3820,21 @@ fn camera_snapshot(
         }
     };
     if let Some(destination) = destination {
-        std::fs::write(&destination, image.as_ref()).map_err(|_| {
-            CommandError::of("fileDestinationUnwritable", Operation::CameraSnapshot)
-        })?;
+        let unwritable =
+            |_| CommandError::of("fileDestinationUnwritable", Operation::CameraSnapshot);
+        // Android's destination is a picked document: write privately, then copy it there.
+        #[cfg(target_os = "android")]
+        {
+            let mut picked = PickedDocument(Some(&destination));
+            let temporary = tempfile::NamedTempFile::new().map_err(unwritable)?;
+            std::fs::write(temporary.path(), image.as_ref()).map_err(unwritable)?;
+            crate::android::export_document(temporary.path(), &destination).map_err(|_| {
+                CommandError::of("fileDestinationUnwritable", Operation::CameraSnapshot)
+            })?;
+            picked.0.take();
+        }
+        #[cfg(not(target_os = "android"))]
+        std::fs::write(&destination, image.as_ref()).map_err(unwritable)?;
     }
     Ok(CameraSnapshot {
         data_url: format!("data:image/jpeg;base64,{}", STANDARD.encode(image.as_ref())),
@@ -5239,10 +5268,11 @@ mod tests {
             ("create_configured_printer", true),
             ("configured_printers", true),
             ("discover_printers", false),
-            ("camera_h264_stream", false),
-            ("camera_mjpeg_stream", false),
-            ("camera_snapshot", false),
-            ("camera_webrtc_offer", false),
+            ("camera_h264_stream", true),
+            ("camera_mjpeg_stream", true),
+            ("camera_snapshot", true),
+            ("camera_webrtc_offer", true),
+            ("plug_set_power", false),
             ("some_future_command", false),
         ] {
             assert_eq!(
@@ -5294,8 +5324,12 @@ mod tests {
             "libraryFolder",
         ] {
             assert_eq!(desktop[feature], true, "{feature}");
-            // Phase 4 qualifies the file library and printer files.
-            assert_eq!(android[feature], feature == "files", "{feature}");
+            // Phase 4 qualifies files, phase 5 cameras.
+            assert_eq!(
+                android[feature],
+                matches!(feature, "files" | "cameras"),
+                "{feature}"
+            );
         }
         let active = crate::lifecycle::Access {
             foreground: true,
@@ -5307,7 +5341,7 @@ mod tests {
             "plug_set_power",
             "printer_file_upload",
             "printer_firmware_updates",
-            "camera_list",
+            "discover_printers",
         ] {
             assert!(!super::allowed_now(command, active, true), "{command}");
         }

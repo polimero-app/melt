@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-30T22:03:37+00:00",
+  "capturedAt": "2026-12-31T01:45:07+00:00",
   "scenarioTime": "2026-10-12T12:00:00Z",
-  "sourceCommit": "2750ad4a3cbff794d859fa0c3c9c191c7fb563d1",
-  "frontendSourceSha256": "4fd94c5669036878cc05d80438dabff8efbd9b904e4843f46cc9ebe39592a1bb",
+  "sourceCommit": "41b6d6b76eac9cb4147d859dc9dec118ffae7374",
+  "frontendSourceSha256": "f5fbe8edca72077d32754a7aa74524b7604939b356bc6f63f683d2c8535cd142",
   "fixtureSha256": "c00a797c7c1d5e08bdc7528ae6ccd950e5e39a1e38b4b9799a624c64483f0a89",
   "viewport": {
     "width": 1600,
@@ -230,7 +230,7 @@
         3200,
         2200
       ],
-      "sha256": "f801712288cc027f646dd8c9667f6b08dd2c94eec994b2843dbc8e925b3fa0c9",
+      "sha256": "b9907703ec364163db1dd93bb58a03919caaac5073ebea70348869c0bac17332",
       "playback": []
     },
     {
@@ -238,10 +238,12 @@
       "view": "android-control",
       "size": [
         3200,
-        3296
+        4002
       ],
-      "sha256": "76fca7a083f0cec52971cae0b4b549ee70be6b4f3bb6a309fefa992accaaf08b",
-      "playback": []
+      "sha256": "19c5c83801ed2f7eef57ae53ece654e57ca65c3e347a2d4ef423ea2c330a1f77",
+      "playback": [
+        "LIVE \u00b7 H.264"
+      ]
     },
     {
       "file": "android-file-library.png",
@@ -250,7 +252,7 @@
         3200,
         2200
       ],
-      "sha256": "2cb473a145e0d14db2d6e9f9f86cc5ef07b0c2ac4d1f76211bf3385efa52901e",
+      "sha256": "d2485185f8952f9842bc33d406c8e0bc10240c5c748a97d0ef2ebc37339a2431",
       "playback": []
     }
   ]

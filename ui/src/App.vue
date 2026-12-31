@@ -71,6 +71,9 @@ const profileError = ref<string>()
 const pendingConfirm = ref<{ title: string; description: string; confirm: string; variant: 'primary' | 'danger'; run: () => Promise<void> }>()
 const confirming = ref(false)
 const documentVisible = ref(document.visibilityState === 'visible')
+// Android refuses printer calls until it reports network access, so cameras
+// wait for that too instead of failing on resume.
+const viewersMayRun = computed(() => documentVisible.value && networkAccess.value.active)
 let monitorUnlisten: UnlistenFn | undefined
 let firmwareUpdatesUnlisten: UnlistenFn | undefined
 let presenceUnlisten: UnlistenFn | undefined
@@ -786,7 +789,7 @@ function requestPrint(file: FileEntry, printer?: string) {
         :monitoring="monitoring"
         :capabilities="capabilities"
         :cameras="cameras"
-        :document-visible="documentVisible"
+        :document-visible="viewersMayRun"
         :plugs="plugs"
         :plug-observations="plugObservations"
         :plug-activity="plugActivity"
@@ -840,7 +843,7 @@ function requestPrint(file: FileEntry, printer?: string) {
         :printers="printers"
         :cameras="cameras"
         :cameras-error="camerasError"
-        :document-visible="documentVisible"
+        :document-visible="viewersMayRun"
         :plugs="plugs"
         :plug-observations="plugObservations"
         :plug-activity="plugActivity"

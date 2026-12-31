@@ -184,14 +184,14 @@ Melt's system settings once Android stops prompting). Desktop never shows it.
 
 ## Android — printers and control
 
-Android offers only what it has qualified. The Cameras and Smart plugs views
-are absent, printers are added by address without a network scan, and
-the control view has no camera, smart plugs, or firmware. The file library is
+Android offers only what it has qualified. The Smart plugs view is absent,
+printers are added by address without a network scan, and the control view
+has no smart plugs or firmware. The file library is
 one private folder, so it has no folder picker.
 
 ![Printers view on Android with an Add a printer button and no discovery](../screenshots/android-printers.png)
 
-![Printer control view on Android with printer files but no camera or smart plugs](../screenshots/android-printer-control.png)
+![Printer control view on Android with a live camera and printer files but no smart plugs](../screenshots/android-printer-control.png)
 
 ![File library on Android without the folder picker](../screenshots/android-file-library.png)
 

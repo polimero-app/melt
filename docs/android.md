@@ -9,11 +9,11 @@ monitors printers on the local network while it is on screen, and keeps a
 private file library. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
-  in `app.rs`): profiles, status, printer controls, printer files, and the
-  file library. Everything else is
+  in `app.rs`): profiles, status, printer controls, printer files, the
+  file library, and cameras. Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
-  `features`, and the interface hides discovery, cameras, smart plugs,
-  firmware, and slicers. Printers are added by address.
+  `features`, and the interface hides discovery, smart plugs, firmware,
+  and slicers. Printers are added by address.
 - Android Back closes the topmost dialog, menu, or panel, and otherwise
   moves Melt to the background (`leave_app`) instead of finishing it.
 - Only the monitor runs on Android. Firmware, presence, and plug pollers
@@ -119,6 +119,24 @@ and printing cannot reach anything else. The folder picker is hidden.
   connections drop and reconnect when the picker closes.
 - Temporary files go to the app's cache folder; the system temp folder is not
   writable by apps.
+
+## Cameras
+
+Built-in printer cameras and added Tapo cameras play in the WebView. Melt
+tries WebRTC first, then H.264 through WebCodecs, then MJPEG, as on desktop.
+The WebView may use plain HTTP only for `127.0.0.1`, Melt's own camera proxy
+(`res/xml/network_security_config.xml`); every other cleartext load is
+refused, in debug builds too.
+
+- When Melt loses network access (background, screen off, or permission
+  revoked), every camera viewer and its camera connection is closed. The
+  interface starts the camera again once access returns, not merely when the
+  page becomes visible again.
+- Snapshots are saved through the system save dialog, written privately
+  first, like downloads.
+- The WebRTC answer offers host candidates on the LAN as well as loopback, as
+  on desktop. Media needs the ICE credentials and DTLS fingerprint exchanged
+  over IPC.
 
 ## Local network and lifecycle
 
