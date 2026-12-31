@@ -214,7 +214,9 @@ offline Tapo C510W) over WebRTC and WebCodecs. Both kept playing through
 rotation, returned within seconds of resuming from the background (their
 connections closed while in it), and WebRTC video resumed within about five
 seconds of the camera itself restarting. Snapshots saved through the save
-dialog were valid JPEGs. Notifications: the permission prompt, a system
+dialog were valid JPEGs. Later, the real Tapo C510W (H.264 Main, 2304×1296)
+played over WebRTC, closed its RTSP connection in the background and
+reopened it on resume, and gave a JPEG snapshot. Notifications: the permission prompt, a system
 notification when a printer disconnected, no system notification but an
 in-app alert after revoking the permission, printer controls still usable,
 and the path to Android settings after a permanent refusal. Discovery,
