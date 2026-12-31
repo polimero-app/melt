@@ -174,8 +174,8 @@ pub fn start_poller(app: AppHandle, manager: Arc<PlugManager>, schedule: SharedS
         loop {
             // On Android, plugs are only read while Melt is on screen with
             // local-network access; desktop is always active.
-            if crate::app::network_active() {
-                poll(&app, &manager, &schedule, &permits).await;
+            if let Some(session) = crate::app::network_session() {
+                poll(&app, &manager, &schedule, &permits, session).await;
             }
             tokio::time::sleep(monitor::DEFAULT_INTERVAL).await;
         }
@@ -190,6 +190,7 @@ async fn poll(
     manager: &Arc<PlugManager>,
     schedule: &SharedSchedule,
     permits: &Arc<Semaphore>,
+    session: u64,
 ) {
     let Ok(dir) = dir() else { return };
     let summaries = {
@@ -233,6 +234,10 @@ async fn poll(
                     let Ok(_permit) = permits.acquire_owned().await else {
                         return false;
                     };
+                    // Queued past a suspend: skip it without counting a failure.
+                    if !crate::app::network_session_is(session) {
+                        return true;
+                    }
                     manager.status(&key, true, resolve).await.is_ok()
                 }
             });

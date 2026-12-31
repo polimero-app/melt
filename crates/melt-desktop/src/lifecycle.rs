@@ -117,6 +117,11 @@ impl Lifecycle {
         self.lock().session
     }
 
+    /// Whether work admitted in `session` may still touch the network.
+    pub fn is_current(&self, session: u64) -> bool {
+        self.lock().session == Some(session)
+    }
+
     pub fn wait_for_session(&self) -> u64 {
         let mut state = self.lock();
         loop {
@@ -218,6 +223,23 @@ mod tests {
             Change::Stopped
         );
         assert_eq!(lifecycle.session(), None);
+    }
+
+    #[test]
+    fn work_admitted_in_a_session_ends_with_it() {
+        let lifecycle = Lifecycle::waiting();
+        let Change::Started(admitted) = lifecycle.update(Some(true), Some(Permission::Granted))
+        else {
+            panic!();
+        };
+        assert!(lifecycle.is_current(admitted));
+        lifecycle.update(Some(false), None);
+        assert!(!lifecycle.is_current(admitted), "suspended");
+        lifecycle.update(Some(true), None);
+        assert!(
+            !lifecycle.is_current(admitted),
+            "resumed into a new session"
+        );
     }
 
     #[test]

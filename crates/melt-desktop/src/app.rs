@@ -1158,12 +1158,19 @@ fn registered_drivers() -> Vec<drivers::DriverInfo> {
 fn discover_printers(
     state: tauri::State<'_, PresenceState>,
 ) -> Result<Vec<melt_core::bambu::DiscoveredPrinter>, CommandError> {
+    let session = network_session().ok_or_else(network_unavailable)?;
     let _scan = state
         .scan_lock
         .lock()
         .map_err(|_| CommandError::new("discoveryFailed"))?;
+    if !network_session_is(session) {
+        return Err(network_unavailable());
+    }
     let discovered = melt_core::bambu::discover(melt_core::bambu::DISCOVERY_WINDOW)
         .map_err(|_| CommandError::new("discoveryFailed"))?;
+    if !network_session_is(session) {
+        return Err(network_unavailable());
+    }
     update_presence_cache(&state, &discovered, Duration::from_secs(60));
     Ok(discovered)
 }
@@ -1612,7 +1619,12 @@ fn printer_status(
     name: String,
     state: tauri::State<'_, MonitorState>,
 ) -> Result<MonitorEntry, CommandError> {
+    let session = network_session().ok_or_else(network_unavailable)?;
     for _ in 0..2 {
+        // A suspend interrupts the first poll; do not reconnect in the background.
+        if !network_session_is(session) {
+            return Err(network_unavailable());
+        }
         let generation = state.pool.lifecycle_generation();
         let config = Config::load().map_err(|_| unreadable_config())?;
         let profile = config
@@ -1808,9 +1820,18 @@ static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(|| {
 });
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-/// Whether background work may use the network right now.
-pub(crate) fn network_active() -> bool {
-    LIFECYCLE.session().is_some()
+/// The session work is admitted in; recheck it with [`network_session_is`]
+/// before a retry, queued step, or publishing a result.
+pub(crate) fn network_session() -> Option<u64> {
+    LIFECYCLE.session()
+}
+
+pub(crate) fn network_session_is(session: u64) -> bool {
+    LIFECYCLE.is_current(session)
+}
+
+fn network_unavailable() -> CommandError {
+    CommandError::new("networkUnavailable")
 }
 
 /// Android reports from `MainActivity`: foreground state and the
@@ -2039,11 +2060,15 @@ fn start_firmware_update_worker(app: tauri::AppHandle, state: FirmwareUpdateStat
         loop {
             // On Android, a check that falls due in the background waits for
             // Melt to be on screen with local-network access again.
-            LIFECYCLE.wait_for_session();
+            let session = LIFECYCLE.wait_for_session();
             let cycle_started = Instant::now();
             if let Ok(config) = Config::load() {
                 let profiles = config.sorted_profiles();
                 for batch in profiles.chunks(usize::from(monitor::DEFAULT_WORKERS)) {
+                    // Suspended mid-cycle: the rest waits for the next session.
+                    if !LIFECYCLE.is_current(session) {
+                        break;
+                    }
                     thread::scope(|scope| {
                         for named in batch.iter().cloned() {
                             let app = &app;
@@ -2153,12 +2178,13 @@ fn start_presence_worker(app: tauri::AppHandle, state: PresenceState) {
             // On Android, scan only while Melt has local-network access.
             let session = LIFECYCLE.wait_for_session();
             let cycle_started = Instant::now();
-            let discovered = state
-                .scan_lock
-                .lock()
-                .ok()
-                .and_then(|_scan| melt_core::bambu::discover(SCAN_WINDOW).ok());
-            if let Some(discovered) = discovered {
+            let discovered = state.scan_lock.lock().ok().and_then(|_scan| {
+                LIFECYCLE
+                    .is_current(session)
+                    .then(|| melt_core::bambu::discover(SCAN_WINDOW).ok())
+                    .flatten()
+            });
+            if let Some(discovered) = discovered.filter(|_| LIFECYCLE.is_current(session)) {
                 update_presence_cache(&state, &discovered, RETENTION);
                 let _ = app.emit("presence-updated", ());
             }
