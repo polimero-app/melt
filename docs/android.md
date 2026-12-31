@@ -11,7 +11,9 @@ open. Still missing:
 
 - Android IPC accepts only the commands on an allowlist (`MOBILE_COMMANDS`
   in `app.rs`): profiles, status, printer controls, printer files, the
-  file library, cameras, smart plugs, discovery, and firmware checks.
+  file library, cameras, smart plugs, discovery, firmware checks, and
+  uploads from the library (`printer_file_upload` only reads files inside
+  it).
   Everything else is
   refused with `unsupportedOnAndroid`. `app_info` reports the matching
   `features`, and the interface hides slicers and the library folder
@@ -222,6 +224,8 @@ ran only while Melt was on screen. From another subnet a scan finds nothing,
 as on desktop. Firmware checks read alaska's installed versions over MQTT
 and fetched Bambu's public catalogue over HTTPS, verified by the Android
 certificate store through `rustls-platform-verifier`.
+An upload of a library file to alaska's storage arrived intact; a source
+outside the library was refused before anything reached the printer.
 
 Smart plugs: a Tapo P110 added on the tablet showed its relay and power
 draw, switched on (13 W) and back off by touch, and was read every second

@@ -2006,6 +2006,7 @@ const MOBILE_COMMANDS: &[&str] = &[
     "plug_observations",
     "printer_files",
     "printer_file_download",
+    "printer_file_upload",
     "printer_file_delete",
     "printer_file_preview",
     "inspect_printer_print",
@@ -3439,13 +3440,22 @@ fn cancel_file_transfer(
 }
 
 #[tauri::command(async)]
-fn printer_file_upload(request: FileUploadRequest) -> Result<u64, CommandError> {
+fn printer_file_upload(
+    request: FileUploadRequest,
+    app: tauri::AppHandle,
+) -> Result<u64, CommandError> {
+    // Android uploads only from its private library.
+    let source = if cfg!(mobile) {
+        library_path(&app, &request.source)?
+    } else {
+        std::path::PathBuf::from(&request.source)
+    };
     let printer = desktop_printer(&request.name, Operation::FileUpload)?;
     drivers::upload_file(
         &printer.driver,
         printer.access_code.as_deref(),
         printer.tls_fingerprint.as_deref(),
-        std::path::Path::new(&request.source),
+        &source,
         &request.device_path,
         request.overwrite,
     )
@@ -5322,6 +5332,7 @@ mod tests {
             ("configured_printers", true),
             ("discover_printers", true),
             ("printer_firmware_updates", true),
+            ("printer_file_upload", true),
             ("cached_firmware_updates", true),
             ("printer_public_firmware_catalogue", true),
             ("update_firmware_catalogue_preferences", true),
@@ -5405,8 +5416,8 @@ mod tests {
             permission: crate::lifecycle::Permission::Granted,
             active: true,
         };
-        // Uploads only happen inside print_library_file, from the confined library.
-        for command in ["printer_file_upload", "detect_slicers"] {
+        // Slicers are desktop applications.
+        for command in ["detect_slicers", "open_file_with_slicer"] {
             assert!(!super::allowed_now(command, active, true), "{command}");
         }
     }
