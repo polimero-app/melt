@@ -15,3 +15,14 @@ it('closes the topmost overlay with Escape before leaving the app', () => {
   handleBack({ querySelectorAll: () => [] } as unknown as Document, leave)
   expect(leave).toHaveBeenCalledOnce()
 })
+
+it('leaves full screen before closing overlays or the app', () => {
+  const exitFullscreen = vi.fn(() => Promise.resolve())
+  const dialog = { dispatchEvent: vi.fn() }
+  const leave = vi.fn()
+  const doc = { fullscreenElement: {}, exitFullscreen, querySelectorAll: () => [dialog] } as unknown as Document
+  handleBack(doc, leave)
+  expect(exitFullscreen).toHaveBeenCalledOnce()
+  expect(dialog.dispatchEvent).not.toHaveBeenCalled()
+  expect(leave).not.toHaveBeenCalled()
+})

@@ -2,7 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { save as saveFileDialog } from '@tauri-apps/plugin-dialog'
-import { PhArrowsClockwise, PhCamera, PhCornersOut, PhVideoCamera, PhWarning } from '@phosphor-icons/vue'
+import { PhArrowsClockwise, PhCamera, PhCornersIn, PhCornersOut, PhVideoCamera, PhWarning } from '@phosphor-icons/vue'
 import type { MessageKey } from '../i18n'
 import { commandDetail, commandMessage, type Translate } from '../errors'
 import { cameraViewState } from '../presentation'
@@ -355,6 +355,10 @@ async function saveSnapshot() {
   }
 }
 
+// The header is outside the stage, so full screen needs its own way out.
+const fullscreen = ref(false)
+const syncFullscreen = () => { fullscreen.value = !!stage.value && document.fullscreenElement === stage.value }
+
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen()
   else stage.value?.requestFullscreen()
@@ -380,10 +384,12 @@ function toggleFullscreen() {
     </CardHeader>
     <div
       ref="stage"
+      @fullscreenchange="syncFullscreen"
       class="relative min-h-60 overflow-hidden"
       :class="hasMedia ? 'bg-black' : 'grid place-items-center bg-gray-100 dark:bg-gray-800'"
       :style="{ aspectRatio: aspect }"
     >
+      <IconButton v-if="fullscreen" class="absolute top-[calc(1rem+env(safe-area-inset-top))] right-4 z-20 bg-black/60! text-white! hover:bg-black/80!" :title="t('camera.exitFullscreen')" :aria-label="t('camera.exitFullscreen')" @click="toggleFullscreen"><PhCornersIn class="size-5" aria-hidden="true" /></IconButton>
       <video v-if="peer" ref="video" :aria-label="label" class="absolute inset-0 size-full object-contain" autoplay muted playsinline @loadedmetadata="fit(video!.videoWidth, video!.videoHeight)" @resize="fit(video!.videoWidth, video!.videoHeight)" />
       <canvas v-else-if="canvasActive" ref="canvas" :aria-label="label" class="absolute inset-0 size-full object-contain" />
       <img v-else-if="url" :src="url" :alt="label" width="1280" height="720" class="absolute inset-0 size-full object-contain" @load="urlLoaded = true; fit(($event.target as HTMLImageElement).naturalWidth, ($event.target as HTMLImageElement).naturalHeight)" @error="url = undefined" />

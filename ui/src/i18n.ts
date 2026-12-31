@@ -434,6 +434,7 @@ export type MessageKey =
   | "camera.refresh"
   | "camera.snapshot"
   | "camera.maximize"
+  | "camera.exitFullscreen"
   | "camera.unavailable"
   | "camera.checkConnection"
   | "camera.checkCameraConnection"
@@ -1217,6 +1218,7 @@ const messages: Record<Locale, Messages> = {
     "camera.refresh": "Refresh camera",
     "camera.snapshot": "Save snapshot",
     "camera.maximize": "Maximize camera",
+    "camera.exitFullscreen": "Exit full screen",
     "camera.unavailable": "Camera unavailable",
     "camera.checkConnection": "Check the printer connection and try again.",
     "camera.checkCameraConnection": "Check the camera connection and try again.",
@@ -1997,6 +1999,7 @@ const messages: Record<Locale, Messages> = {
     "camera.refresh": "Atualizar câmera",
     "camera.snapshot": "Salvar captura",
     "camera.maximize": "Maximizar câmera",
+    "camera.exitFullscreen": "Sair da tela cheia",
     "camera.unavailable": "Câmera indisponível",
     "camera.checkConnection": "Verifique a conexão da impressora e tente novamente.",
     "camera.checkCameraConnection": "Verifique a conexão da câmera e tente novamente.",
