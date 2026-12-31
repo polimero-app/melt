@@ -1,0 +1,62 @@
+package app.polimero.melt
+
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class DocumentExportTest {
+  /** A document provider holding one document, whose next write can fail after `failAfter` bytes. */
+  private class Provider(var contents: ByteArray?) {
+    var failAfter: Int? = null
+    fun open(): OutputStream {
+      val limit = failAfter.also { failAfter = null }
+      contents = ByteArray(0) // "wt" truncates before anything is written
+      return object : OutputStream() {
+        override fun write(b: Int) {
+          if (limit != null && contents!!.size >= limit) throw IOException("provider failed")
+          contents = contents!! + b.toByte()
+        }
+      }
+    }
+    fun read() = contents?.let(::ByteArrayInputStream)
+    fun delete() { contents = null }
+  }
+
+  private val source = ByteArray(64 * 1024) { it.toByte() }
+  private val backup = File.createTempFile("export", ".backup").apply { delete() }
+
+  private fun export(provider: Provider, wasEmpty: Boolean) =
+    replaceDocument(ByteArrayInputStream(source), wasEmpty, provider::read, provider::open, provider::delete, backup)
+
+  @Test
+  fun aNewDocumentThatFailsPartwayIsRemoved() {
+    val provider = Provider(ByteArray(0)).apply { failAfter = 1000 }
+    assertThrows(IOException::class.java) { export(provider, wasEmpty = true) }
+    assertNull(provider.contents)
+  }
+
+  @Test
+  fun anExistingDocumentThatFailsPartwayGetsItsContentsBack() {
+    val original = "the user's file".toByteArray()
+    val provider = Provider(original).apply { failAfter = 1000 }
+    assertThrows(IOException::class.java) { export(provider, wasEmpty = false) }
+    assertArrayEquals(original, provider.contents)
+    assertFalse(backup.exists())
+  }
+
+  @Test
+  fun aCompleteExportReplacesTheContents() {
+    val provider = Provider("old".toByteArray())
+    export(provider, wasEmpty = false)
+    assertEquals(source.size, provider.contents!!.size)
+    assertArrayEquals(source, provider.contents)
+    assertFalse(backup.exists())
+  }
+}

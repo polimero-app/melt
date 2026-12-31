@@ -1,6 +1,6 @@
 # Android (experimental)
 
-Last-updated: 2026-12-30
+Last-updated: 2026-12-31
 
 Melt builds a native `arm64-v8a` debug APK for sideloading onto a Galaxy Tab
 S10 Ultra. It reuses the Vue UI, Tauri IPC, and Rust printer drivers. Phases 2
@@ -122,6 +122,12 @@ and printing cannot reach anything else. The folder picker is hidden.
   the expected size, and only then copied to the document picked in the save
   dialog. The save dialog creates that document up front, so a failed or
   cancelled download deletes it again.
+- **Export** writing can fail partway (a provider error, a full disk). A new
+  document is then deleted; an existing one the user chose to replace gets
+  its previous contents back from a copy kept in the cache, so a failed
+  export never leaves a truncated file that looks complete. The JVM tests
+  for this run with `./gradlew :app:testUniversalDebugUnitTest` from
+  `crates/melt-desktop/gen/android`.
 - Cancelled or failed transfers delete their staging file, and anything left
   in `.staging` after a crash is removed at the next start, so a partial file
   never appears in the library. If Melt is killed mid-download, the empty

@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.lang.ref.WeakReference
@@ -143,11 +144,27 @@ class MainActivity : TauriActivity() {
     /** Writes a finished private file to the document the user picked, replacing its contents. */
     @JvmStatic
     fun exportDocument(path: String, uri: String) {
-      val resolver = (current.get() ?: error("Melt is not running")).contentResolver
-      (resolver.openOutputStream(pickedDocument(uri), "wt") ?: error("document is unwritable")).use { output ->
-        FileInputStream(path).use { input -> input.copyTo(output) }
+      val activity = current.get() ?: error("Melt is not running")
+      val resolver = activity.contentResolver
+      val document = pickedDocument(uri)
+      // The save dialog gives a new, empty document unless the user picked an existing file.
+      val wasEmpty = documentSize(resolver, document) == 0L
+      FileInputStream(path).use { input ->
+        replaceDocument(
+          input,
+          wasEmpty,
+          { resolver.openInputStream(document) },
+          { resolver.openOutputStream(document, "wt") },
+          { DocumentsContract.deleteDocument(resolver, document) },
+          File.createTempFile("export", ".backup", activity.cacheDir),
+        )
       }
     }
+
+    private fun documentSize(resolver: ContentResolver, document: Uri): Long? =
+      resolver.query(document, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+      }
 
     /**
      * Deletes a picked document that never received its contents, so no empty
@@ -158,10 +175,7 @@ class MainActivity : TauriActivity() {
     fun discardDocument(uri: String) {
       val resolver = (current.get() ?: error("Melt is not running")).contentResolver
       val document = pickedDocument(uri)
-      val size = resolver.query(document, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
-      }
-      if (size == 0L) DocumentsContract.deleteDocument(resolver, document)
+      if (documentSize(resolver, document) == 0L) DocumentsContract.deleteDocument(resolver, document)
     }
 
     @JvmStatic
