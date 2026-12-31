@@ -224,7 +224,9 @@ ran only while Melt was on screen. From another subnet a scan finds nothing,
 as on desktop. Firmware checks read alaska's installed versions over MQTT
 and fetched Bambu's public catalogue over HTTPS, verified by the Android
 certificate store through `rustls-platform-verifier`.
-An upload of a library file to alaska's storage arrived intact; a source
+Dakota (an H2C, added from the tablet with the same TLS pin as on
+desktop) streams over WebRTC at 1680×1080 once High-profile cameras match
+Android's plain High offer. An upload of a library file to alaska's storage arrived intact; a source
 outside the library was refused before anything reached the printer.
 
 Smart plugs: a Tapo P110 added on the tablet showed its relay and power

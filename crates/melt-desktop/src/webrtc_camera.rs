@@ -391,14 +391,19 @@ fn compatible_offer_profile(offer_sdp: &str, camera_profile: &[u8]) -> Option<(u
             (key == "profile-level-id").then_some(value)
         })?;
         let bytes = decode_profile(profile)?;
-        // Constrained Baseline is profile_idc 0x42 with constraint_set1
-        // (0x40); the other flag bits vary between encoders and browsers.
-        const CONSTRAINED: u8 = 0x40;
+        // Profiles, not flag bytes, must agree (RFC 6184). Constrained
+        // Baseline is profile_idc 0x42 with constraint_set1 (0x40), however
+        // the other bits are spelled. A plain High decoder (no set4/set5,
+        // 0x0c) takes any High stream; the other High flags mean nothing.
+        const CONSTRAINED_BASELINE: u8 = 0x40;
+        const CONSTRAINED_HIGH: u8 = 0x0c;
         let constrained_baseline =
-            |profile: &[u8]| profile[0] == 0x42 && profile[1] & CONSTRAINED != 0;
+            |profile: &[u8]| profile[0] == 0x42 && profile[1] & CONSTRAINED_BASELINE != 0;
+        let plain_high_offer = bytes[0] == 0x64 && bytes[1] & CONSTRAINED_HIGH == 0;
         let same = bytes[0] == camera_profile[0]
             && (bytes[1] == camera_profile[1]
-                || (constrained_baseline(&bytes) && constrained_baseline(camera_profile)));
+                || (constrained_baseline(&bytes) && constrained_baseline(camera_profile))
+                || plain_high_offer);
         (bytes.len() == 3 && same).then_some((payload_type, [bytes[0], bytes[1], bytes[2]]))
     })
 }
@@ -568,6 +573,25 @@ mod tests {
             Some((127, [0x42, 0xe0, 0x1f]))
         );
         assert_eq!(compatible_offer_profile(offer, &[0x4d, 0x40]), None);
+    }
+
+    #[test]
+    fn high_profile_cameras_match_a_plain_high_offer_whatever_their_flags() {
+        // A Bambu H2C sends avc1.641029: High with constraint_set3, which
+        // means nothing for High. Android WebView offers plain High as 64001f.
+        let offer =
+            "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\r\n";
+        assert_eq!(
+            compatible_offer_profile(offer, &[0x64, 0x10]),
+            Some((102, [0x64, 0x00, 0x1f]))
+        );
+        // Constrained High (set4 and set5) decoders cannot take any High stream.
+        let constrained = "a=fmtp:103 packetization-mode=1;profile-level-id=640c1f\r\n";
+        assert_eq!(compatible_offer_profile(constrained, &[0x64, 0x00]), None);
+        assert_eq!(
+            compatible_offer_profile(constrained, &[0x64, 0x0c]),
+            Some((103, [0x64, 0x0c, 0x1f]))
+        );
     }
 
     #[test]
