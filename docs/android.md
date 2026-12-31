@@ -54,6 +54,8 @@ then export:
 export ANDROID_HOME=$HOME/Android/Sdk
 export NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370
 export JAVA_HOME=/opt/android-studio/jbr
+# Vendored OpenSSL looks for aarch64-linux-android-ranlib, which the NDK no longer ships.
+export RANLIB_aarch64_linux_android=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib
 ```
 
 ## Build and sideload

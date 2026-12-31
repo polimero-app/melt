@@ -82,6 +82,8 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-37.0"
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          # Vendored OpenSSL looks for aarch64-linux-android-ranlib, which the NDK no longer ships.
+          echo "RANLIB_aarch64_linux_android=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
           cargo install tauri-cli --version 2.13.1 --locked
       - run: make ui-install ui-build
       - run: cargo tree --locked -p melt-desktop --target aarch64-linux-android > /dev/null
@@ -90,6 +92,9 @@ jobs:
         run: |
           cargo tauri android build --debug --apk --target aarch64
           git diff --exit-code -- . ../../Cargo.lock
+      - name: Run the Android unit tests
+        working-directory: crates/melt-desktop/gen/android
+        run: ./gradlew --no-daemon -q :app:testUniversalDebugUnitTest
 
   native-build:
     strategy:
