@@ -102,22 +102,6 @@ impl ConnectionPool {
         self.is_current_generation(generation).then_some(result)
     }
 
-    pub fn bambu_runtime_capabilities(
-        &self,
-        name: &str,
-        profile: &drivers::Profile,
-        access_code: Option<&str>,
-        tls_fingerprint: Option<&str>,
-    ) -> Result<Option<bambu::RuntimeCapabilities>, drivers::DriverError> {
-        let drivers::Profile::Bambu(profile) = profile else {
-            return Ok(None);
-        };
-        self.with_bambu(name, profile, access_code, tls_fingerprint, |client| {
-            client.runtime_capabilities(access_code, tls_fingerprint)
-        })
-        .map(Some)
-    }
-
     pub fn firmware_update_status(
         &self,
         name: &str,
@@ -148,23 +132,103 @@ impl ConnectionPool {
         include_history: bool,
         include_public_catalogue: bool,
     ) -> Result<FirmwareUpdateReport, drivers::DriverError> {
-        match profile {
+        self.firmware_at(
+            None,
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+            refresh,
+            include_history,
+            include_public_catalogue,
+        )
+        .expect("an unconstrained pool operation is always current")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn firmware_update_status_if_current(
+        &self,
+        generation: u64,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+        refresh: bool,
+        include_history: bool,
+        include_public_catalogue: bool,
+    ) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
+        let result = self.firmware_at(
+            Some(generation),
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+            refresh,
+            include_history,
+            include_public_catalogue,
+        )?;
+        self.is_current_generation(generation).then_some(result)
+    }
+
+    /// Like [`Self::status_if_current`]: admitted only in `generation`, run
+    /// without holding the lifecycle gate (a check can take the whole printer
+    /// timeout), and discarded if the pool was cleared or changed meanwhile.
+    pub fn bambu_runtime_capabilities_if_current(
+        &self,
+        generation: u64,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+    ) -> Option<Result<Option<bambu::RuntimeCapabilities>, drivers::DriverError>> {
+        let drivers::Profile::Bambu(profile) = profile else {
+            return Some(Ok(None));
+        };
+        let client = self.bambu_client_at(
+            Some(generation),
+            name,
+            profile,
+            access_code,
+            tls_fingerprint,
+        )?;
+        let result = client
+            .runtime_capabilities(access_code, tls_fingerprint)
+            .map(Some)
+            .map_err(drivers::DriverError::Bambu);
+        self.is_current_generation(generation).then_some(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn firmware_at(
+        &self,
+        generation: Option<u64>,
+        name: &str,
+        profile: &drivers::Profile,
+        access_code: Option<&str>,
+        tls_fingerprint: Option<&str>,
+        refresh: bool,
+        include_history: bool,
+        include_public_catalogue: bool,
+    ) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
+        Some(match profile {
             drivers::Profile::Moonraker(profile) => self
-                .moonraker_client(name, profile)?
-                .firmware_update_status(access_code, refresh)
-                .map_err(drivers::DriverError::Moonraker),
-            drivers::Profile::Bambu(profile) => {
-                self.with_bambu(name, profile, access_code, tls_fingerprint, |client| {
-                    client.firmware_update_status_with_sources(
-                        access_code,
-                        tls_fingerprint,
-                        refresh,
-                        include_history,
-                        include_public_catalogue,
-                    )
-                })
-            }
-        }
+                .moonraker_client_at(generation, name, profile)?
+                .and_then(|client| {
+                    client
+                        .firmware_update_status(access_code, refresh)
+                        .map_err(drivers::DriverError::Moonraker)
+                }),
+            drivers::Profile::Bambu(profile) => self
+                .bambu_client_at(generation, name, profile, access_code, tls_fingerprint)?
+                .firmware_update_status_with_sources(
+                    access_code,
+                    tls_fingerprint,
+                    refresh,
+                    include_history,
+                    include_public_catalogue,
+                )
+                .map_err(drivers::DriverError::Bambu),
+        })
     }
 
     fn status_at(
@@ -897,6 +961,45 @@ mod tests {
             pool.with_current_generation(old_generation, |_| ())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_clear_never_waits_for_a_firmware_check_on_a_slow_printer() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (connected, accepted) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+            connected.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2)); // a printer slow to answer
+        });
+        let profile = drivers::Profile::Moonraker(
+            moonraker::Profile::new(&format!("http://{address}"), false, Duration::from_secs(5))
+                .unwrap(),
+        );
+        let pool = Arc::new(ConnectionPool::default());
+        let generation = pool.lifecycle_generation();
+        let checking = {
+            let pool = pool.clone();
+            std::thread::spawn(move || {
+                pool.firmware_update_status_if_current(
+                    generation, "printer", &profile, None, None, true, true, false,
+                )
+            })
+        };
+        accepted.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let started = std::time::Instant::now();
+        pool.clear();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        // The exchange finishes in the background; its result is discarded.
+        assert!(checking.join().unwrap().is_none());
     }
 
     #[test]

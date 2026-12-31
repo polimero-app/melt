@@ -1243,14 +1243,13 @@ fn printer_capabilities(
                 // Not after a suspend that cleared the pool meanwhile.
                 state
                     .pool
-                    .with_current_generation(generation, |pool| {
-                        pool.bambu_runtime_capabilities(
-                            &name,
-                            &driver,
-                            access_code.as_deref(),
-                            fingerprint.as_deref(),
-                        )
-                    })?
+                    .bambu_runtime_capabilities_if_current(
+                        generation,
+                        &name,
+                        &driver,
+                        access_code.as_deref(),
+                        fingerprint.as_deref(),
+                    )?
                     .ok()
                     .flatten()
             });
@@ -1524,7 +1523,8 @@ fn firmware_source_checks(
 
 /// A firmware check admitted in `generation`, refused before it connects if a
 /// suspend or profile change cleared the pool since (reading credentials can
-/// take a while); a clear waits for a check already under way.
+/// take a while). It never holds up a clear: one already under way finishes
+/// its exchange in the background and its result is discarded.
 #[allow(clippy::too_many_arguments)]
 fn firmware_report_if_current(
     pool: &ConnectionPool,
@@ -1536,17 +1536,16 @@ fn firmware_report_if_current(
     refresh: bool,
     public_catalogue: bool,
 ) -> Option<Result<FirmwareUpdateReport, drivers::DriverError>> {
-    pool.with_current_generation(generation, |pool| {
-        pool.firmware_update_status_with_sources(
-            name,
-            driver,
-            access_code,
-            fingerprint,
-            refresh,
-            true,
-            public_catalogue,
-        )
-    })
+    pool.firmware_update_status_if_current(
+        generation,
+        name,
+        driver,
+        access_code,
+        fingerprint,
+        refresh,
+        true,
+        public_catalogue,
+    )
 }
 
 fn check_firmware_updates(
@@ -4556,14 +4555,13 @@ fn diagnostics_report(
         .flatten();
         let capabilities = monitor
             .pool
-            .with_current_generation(generation, |pool| {
-                pool.bambu_runtime_capabilities(
-                    &named.name,
-                    &driver,
-                    access_code.as_deref(),
-                    fingerprint.as_deref(),
-                )
-            })
+            .bambu_runtime_capabilities_if_current(
+                generation,
+                &named.name,
+                &driver,
+                access_code.as_deref(),
+                fingerprint.as_deref(),
+            )
             .and_then(|result| result.ok().flatten())
             .unwrap_or_else(|| profile.default_capabilities());
         let selection = melt_core::bambu::select_camera_transport(profile.host(), &capabilities);
