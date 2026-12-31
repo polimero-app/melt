@@ -4475,13 +4475,30 @@ fn access_code(
     name: &str,
     driver_kind: drivers::Driver,
 ) -> Result<Option<String>, CommandError> {
-    match SystemKeychain.get(SERVICE, &account(driver, name, "access-code")) {
+    access_code_in(&SystemKeychain, cfg!(mobile), driver, name, driver_kind)
+}
+
+fn access_code_in(
+    store: &impl SecretStore,
+    mobile: bool,
+    driver: &str,
+    name: &str,
+    driver_kind: drivers::Driver,
+) -> Result<Option<String>, CommandError> {
+    match store.get(SERVICE, &account(driver, name, "access-code")) {
         Ok(access_code) => Ok(Some(access_code)),
         Err(SecretError::NotFound) if driver_kind.requires_access_code() => {
             Err(CommandError::new("accessCodeUnavailable"))
         }
         Err(SecretError::NotFound) => Ok(None),
-        Err(SecretError::Unavailable(_)) if driver_kind == drivers::Driver::Moonraker => Ok(None),
+        // Keyless trusted-LAN Moonraker must work on a desktop with no
+        // keyring. Android's sealed store always exists, so a failure there
+        // is a real one, not a keyless profile.
+        Err(SecretError::Unavailable(_))
+            if driver_kind == drivers::Driver::Moonraker && !mobile =>
+        {
+            Ok(None)
+        }
         Err(SecretError::Unavailable(_)) => Err(CommandError::new("keychainFailed")),
     }
 }
@@ -5457,6 +5474,37 @@ mod tests {
         for command in super::MOBILE_COMMANDS {
             assert!(source.contains(&format!("fn {command}(")), "{command}");
         }
+    }
+
+    #[test]
+    fn an_unreadable_moonraker_key_fails_on_android_but_not_without_a_desktop_keyring() {
+        use melt_core::keychain::{SecretError, SecretStore};
+        struct Unreadable;
+        impl SecretStore for Unreadable {
+            fn get(&self, _: &str, _: &str) -> Result<String, SecretError> {
+                Err(SecretError::Unavailable("keystore".into()))
+            }
+            fn set(&self, _: &str, _: &str, _: &str) -> Result<(), SecretError> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str, _: &str) -> Result<(), SecretError> {
+                unreachable!()
+            }
+        }
+        let moonraker = drivers::Driver::Moonraker;
+        // Desktop: keyless trusted-LAN Moonraker works with no keyring at all.
+        assert_eq!(
+            super::access_code_in(&Unreadable, false, "moonraker", "klipper", moonraker).unwrap(),
+            None
+        );
+        // Android's sealed store always exists: a failure is a real failure,
+        // not a keyless profile.
+        assert_eq!(
+            super::access_code_in(&Unreadable, true, "moonraker", "klipper", moonraker)
+                .unwrap_err()
+                .code,
+            "keychainFailed"
+        );
     }
 
     #[test]
