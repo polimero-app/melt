@@ -158,6 +158,9 @@ pub enum PlugError {
     },
     #[error("plug profile changed during the operation")]
     ProfileChanged,
+    /// The app lost local-network access (Android went to the background).
+    #[error("network access ended during the operation")]
+    Suspended,
     #[error("stored plug password is unavailable")]
     MissingSecret,
     #[error("keychain operation failed")]
